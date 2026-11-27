@@ -1,4 +1,11 @@
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS builder
+# Go-Patch fest gepinnt (Tag + Digest), nicht `golang:1.26-alpine` (2026-11-27):
+# Das offizielle golang-Image setzt GOTOOLCHAIN=local, die `toolchain`-Zeile in
+# go.mod wird hier also IGNORIERT — gebaut wird mit dem Go, das im Image steckt.
+# Der Release-Runner ist self-hosted und baut ohne `--pull`; ein einmal gecachtes
+# `1.26-alpine` bleibt stehen. v0.46.9 kam so mit go1.26.5 heraus, obwohl
+# go1.26.11 die 21 erreichbaren Stdlib-Luecken laengst schloss. Beim Toolchain-
+# Bump in go.mod diese Zeile im selben Commit mitziehen.
+FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS builder
 
 WORKDIR /app
 COPY go.mod go.sum ./

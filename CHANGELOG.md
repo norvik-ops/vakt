@@ -12,6 +12,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   (U+FFFD) umgehen; überlange Attributwerte landeten dann ungekürzt im Trace. Betrifft nur
   Instanzen mit eingeschaltetem Tracing (`OTEL_EXPORTER_OTLP_ENDPOINT` gesetzt). Mitgehoben, weil der OTLP-Exporter v1.47.0 sie
   verlangt: grpc-gateway, genproto, protobuf, otelhttp (indirekt), testify.
+- **Go-Toolchain auf go1.26.11 gehoben, Build-Image fest gepinnt.** Die Backend-Binaries bis
+  einschließlich v0.46.9 sind mit go1.26.5 gebaut (am ausgelieferten Image geprüft) und tragen
+  damit 21 erreichbare Lücken der Go-Standardbibliothek, u. a. in `net/http`, `crypto/tls`,
+  `crypto/x509` und `html/template`; go1.26.11 schließt sie. Ursache: Das golang-Image ignoriert
+  die `toolchain`-Zeile in `go.mod` (`GOTOOLCHAIN=local`), und der Release-Bau zog ein
+  zwischengespeichertes `golang:1.26-alpine`. Das Backend-Dockerfile pinnt jetzt
+  `golang:1.26.11-alpine` mit Digest. Wirksam ab dem nächsten Release.
 
 ---
 ## [0.46.9] — 2026-11-20
