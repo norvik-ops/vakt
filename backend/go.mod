@@ -2,7 +2,7 @@ module github.com/matharnica/vakt
 
 go 1.26.4
 
-toolchain go1.26.5
+toolchain go1.26.11
 
 require (
 	aidanwoods.dev/go-paseto v1.6.0
