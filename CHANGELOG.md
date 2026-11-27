@@ -6,6 +6,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Sicherheit
+- **OpenTelemetry auf v1.47.0 gehoben (GO-2026-6974, CVE-2026-128085).** Bis v1.46.x ließ sich
+  die Längenbegrenzung für Span-Attribute (`AttributeValueLengthLimit`) mit Ersatzzeichen
+  (U+FFFD) umgehen; überlange Attributwerte landeten dann ungekürzt im Trace. Betrifft nur
+  Instanzen mit eingeschaltetem Tracing (`OTEL_EXPORTER_OTLP_ENDPOINT` gesetzt). Mitgehoben, weil der OTLP-Exporter v1.47.0 sie
+  verlangt: grpc-gateway, genproto, protobuf, otelhttp (indirekt), testify.
+
 ---
 ## [0.46.9] — 2026-11-20
 
