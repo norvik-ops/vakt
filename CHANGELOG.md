@@ -20,6 +20,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   zwischengespeichertes `golang:1.26-alpine`. Das Backend-Dockerfile pinnt jetzt
   `golang:1.26.11-alpine` mit Digest. Wirksam ab dem nächsten Release.
 
+### Behoben
+- **Sitemaps der Websites:** `robots.txt` von vakt.norvikops.de verwies auf `/sitemap.xml` (404);
+  sie zeigt jetzt auf die erzeugte `/sitemap-index.xml`. dirhealth.app erzeugt jetzt ebenfalls
+  eine Sitemap (`@astrojs/sitemap`) und nennt sie in `robots.txt`.
+
 ---
 ## [0.46.9] — 2026-11-20
 
