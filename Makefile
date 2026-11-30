@@ -4,6 +4,9 @@
 # im oeffentlichen Mirror — Infra-Namen gehoeren nicht ins Kunden-Repo.
 -include Makefile.local
 
+# NODE_ENV aus der Umgebung (z. B. Codeman setzt production) würde npm ci die devDependencies nehmen und Vitest/React in den Prod-Modus zwingen — Tests und Builds hier brauchen es ungesetzt.
+unexport NODE_ENV
+
 # ── Docker-based dev (requires Docker) ─────────────────────────────────────
 dev:
 	docker compose -f docker-compose.dev.yml up --build
