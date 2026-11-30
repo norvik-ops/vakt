@@ -24,6 +24,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Sitemaps der Websites:** `robots.txt` von vakt.norvikops.de verwies auf `/sitemap.xml` (404);
   sie zeigt jetzt auf die erzeugte `/sitemap-index.xml`. dirhealth.app erzeugt jetzt ebenfalls
   eine Sitemap (`@astrojs/sitemap`) und nennt sie in `robots.txt`.
+- **Sitemap von vakt.norvikops.de ohne veraltete Änderungsdaten:** Die von Hand gepflegte
+  `lastmod`-Tabelle war veraltet (7 von 16 Seiten seitdem geändert). Die Sitemap nennt jetzt kein
+  `lastmod` mehr, statt falsche Daten zu melden.
+- **`make check` und der pre-push-Hook mit gesetztem `NODE_ENV`:** Stand in der Umgebung
+  `NODE_ENV=production` (z. B. von Codeman vererbt), liefen Frontend-Tests und Builds rot. Das
+  Makefile reicht `NODE_ENV` jetzt nicht mehr an die aufgerufenen Befehle durch.
 
 ---
 ## [0.46.9] — 2026-11-20
