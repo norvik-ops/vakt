@@ -21,17 +21,11 @@ Nicht erlaubt: Vakt als gehosteten oder verwalteten Service an Dritte verkaufen 
 
 ### Muss ich den Lizenzschlüssel jeden Monat neu eingeben?
 
-Nein — mit dem **Renewal-Token** aus der Kauf-E-Mail erneuert sich der Key vollautomatisch:
+Nein. Bei Pro erneuert sich der Key **standardmäßig automatisch** — du konfigurierst nichts, der Erneuerungs-Token steckt im signierten Key selbst. Die Instanz holt sich den nächsten Key von `api.norvikops.de` nur im letzten Viertel der Laufzeit (höchstens im letzten Monat) und aktiviert ihn im Hintergrund. Bei einer Jahreslizenz ist das etwa ein Aufruf pro Jahr. In Einstellungen → Lizenz erscheint das Badge „Auto-Renewal aktiv". Kein Neustart, kein Admin-Eingriff bei Verlängerungen.
 
-```env
-VAKT_LICENSE_TOKEN=<token aus der Kauf-E-Mail>
-```
+**Ohne ausgehende Verbindung** (`VAKT_LICENSE_AUTORENEW=false`): Die Instanz ruft nie bei uns an. Bei jeder Verlängerung kommt der neue Key per Mail. Einzutragen unter Einstellungen → Lizenz → Aktivieren.
 
-Die Instanz holt sich dann täglich den aktuellen Key von `api.norvikops.de` und aktiviert ihn im Hintergrund. In Einstellungen → Lizenz erscheint das Badge „Auto-Renewal aktiv". Kein Neustart, kein Admin-Eingriff bei Verlängerungen.
-
-**Ohne `VAKT_LICENSE_TOKEN`** (manueller Modus): Die Kauf-E-Mail enthält bei jedem Renewal einen neuen Key. Einzutragen unter Einstellungen → Lizenz → Aktivieren.
-
-**Datenschutz:** Die tägliche Verbindung zu `api.norvikops.de` überträgt ausschließlich den Token — keine Nutzungsdaten, keine Geschäftsdaten. Wer ausgehende Verbindungen strikt kontrolliert, kann `VAKT_LICENSE_TOKEN` weglassen und den manuellen Modus nutzen.
+**Datenschutz:** Die Erneuerungsanfrage an `api.norvikops.de` überträgt ausschließlich den Lizenz-Token — keine Nutzungsdaten, keine Geschäftsdaten. Wer ausgehende Verbindungen strikt kontrolliert, setzt `VAKT_LICENSE_AUTORENEW=false` und nutzt den Weg per Mail.
 
 ---
 
@@ -128,7 +122,7 @@ Vakt prüft automatisch, ob eine neue Version verfügbar ist, und zeigt es im Da
 
 In der **Community Edition** haben Benutzer feste Rollen (Admin, Analyst, Viewer, Auditor), die für alle Module gelten.
 
-Mit **Vakt Pro** lassen sich Berechtigungen granular pro Modul vergeben: Jeder Benutzer erhält separat `can_read` und `can_write` für jedes der fünf Module (Vakt Scan, Vakt Comply, Vakt Vault, Vakt Aware, Vakt Privacy). Damit kann z. B. ein Analyst Lesezugriff auf Vakt Comply erhalten, ohne Schreibrechte in Vakt Vault zu bekommen.
+Mit **Vakt Pro** lassen sich Berechtigungen granular pro Modul vergeben: Jeder Benutzer erhält separat `can_read` und `can_write` je Modul (heute nur Vakt Comply). Damit kann z. B. ein Analyst Lesezugriff auf Vakt Comply erhalten, ohne Schreibrechte zu bekommen.
 
 Verwaltung: **Einstellungen → Benutzerverwaltung → Shield-Icon** neben dem jeweiligen Benutzer.
 
@@ -146,8 +140,8 @@ mehr dafür. Details: [Archivierte Module](configuration.md#archivierte-module).
 
 Alle verschlüsselten Daten in der Datenbank werden unlesbar. Das betrifft:
 
-- Alle Secrets in Vakt Vault
-- Gespeicherte SMTP-Passwörter und API-Keys
+- TOTP-Seeds (2FA)
+- Gespeicherte SMTP-Passwörter, Integrations- und Webhook-Secrets und API-Keys
 
 Den Key vor dem ersten Start generieren (`openssl rand -hex 32`), sicher aufbewahren und danach nie mehr ändern. Wenn der Key verloren geht oder versehentlich geändert wurde, gibt es keinen Weg, die verschlüsselten Daten wiederherzustellen.
 
@@ -217,8 +211,6 @@ Was Vakt liefert: Strukturierte, auditreife Dokumentation, die einen externen Au
 
 Da Vakt selbst gehostet wird und keine Daten an Dritte übermittelt, ist die Datenschutz-Situation einfach: Du bist der alleinige Verantwortliche für die Daten in deiner Instanz. Es gibt keinen Auftragsverarbeiter.
 
-Für die eigene DSGVO-Dokumentation (VVT, DPIA, AVV) stellt Vakt das Privacy-Modul zur Verfügung.
-
 ---
 
 ### Warum gibt es keine Jira-Integration?
@@ -236,11 +228,3 @@ Einstellungen → Webhooks → "Webhook hinzufügen". Gib URL und optionales Sec
 ### Kann ich Berichte automatisch versenden?
 
 Ja: Einstellungen → Geplante Berichte. Wähle Typ, Zeitplan und Empfänger. Voraussetzung: SMTP konfiguriert (`VAKT_SMTP_HOST`).
-
----
-
-### Funktioniert Vakt Aware ohne Betriebsvereinbarung?
-
-Im Betriebsrat-Modus (Standard) werden keine individuellen Klickdaten gespeichert — nur Abteilungs-Aggregationen. In dieser Konfiguration ist in der Regel keine gesonderte Betriebsvereinbarung erforderlich.
-
-Wenn du individuelles Tracking aktivieren möchtest, ist eine Betriebsvereinbarung mit dem Betriebsrat notwendig. Vakt selbst erzwingt das nicht technisch — das liegt in der Verantwortung des Betreibers.

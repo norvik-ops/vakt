@@ -165,8 +165,8 @@ Terraform) copy of the host configuration. The Vakt repo only ships the
 application; the host posture (UFW rules, fail2ban, Caddy / Nginx config,
 node_exporter, Zabbix agent) is the operator's responsibility.
 
-Smoke-test after rebuild: `docs/CLAUDE.md` → "Vor jedem Release-Tag" curl
-sequence (health, demo/start, login, dashboard).
+Smoke-test after rebuild: `curl -sk https://<host>/health | jq '.status, .version'`,
+then log in through the UI and open the dashboard.
 
 ---
 
@@ -174,8 +174,8 @@ sequence (health, demo/start, login, dashboard).
 
 Master Key (VAKT_SECRET_KEY) leaked, suspected leaked, or rotated on schedule.
 
-The key encrypts all Vault entries (so_secrets) and a small number of other
-columns. Rotation re-wraps every ciphertext under a new key in a single
+The key encrypts TOTP seeds, integration and webhook secrets, SAML keys and the
+left-over data of the archived Vault module (so_secrets). Rotation re-wraps every ciphertext under a new key in a single
 transaction.
 
 ```bash
@@ -198,7 +198,7 @@ docker compose exec vakt-api ./rotate-key \
 sed -i "s/^VAKT_SECRET_KEY=.*/VAKT_SECRET_KEY=$NEW_KEY/" .env
 docker compose up -d --force-recreate vakt-api vakt-worker
 
-# 5. Verify: open one Vault entry in the UI; it must decrypt.
+# 5. Verify: log in with a 2FA-enabled account; the TOTP code must be accepted.
 # 6. Take ANOTHER backup with the new key.
 ./scripts/backup.sh /backups/vakt
 # 7. Securely destroy the old key from any operator-side store
@@ -226,8 +226,8 @@ The freshest archive is corrupt and no copy survived.
    - Org configuration: re-onboard the customer; no shortcut.
    - Compliance evidence: lost permanently if no backup. Inform customer
      and document in their incident register (Vakt Comply → Incidents).
-   - Vault secrets: lost — bcrypted hashes cannot be reversed. Re-issue
-     all credentials via the rotation page.
+   - Encrypted secrets (TOTP, integration credentials): lost. Users re-enrol
+     2FA; admins re-enter integration credentials.
 
 Document the incident in `Vakt Comply → Internal Audits` with a copy of
 this section + the actual decisions taken, for the next ISMS review.

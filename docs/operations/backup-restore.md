@@ -13,10 +13,10 @@ Ausführlichere Skript-Referenz: [`docs/backup-restore.md`](../backup-restore.md
 |---|---|---|
 | **PostgreSQL** | Alle Anwendungsdaten (Controls, Findings, Evidence, Incidents, …) | `pg_dump --format=custom` |
 | **`uploads_data` Volume** | Hochgeladene Anhänge (Evidence-Dateien, Richtlinien-PDFs, …) | Docker-Volume-Export via `tar` |
-| **VAKT_SECRET_KEY** | AES-256-Master-Key für Vault-Secrets | Passphrase-verschlüsselt im Archiv |
+| **VAKT_SECRET_KEY** | AES-256-Master-Key für verschlüsselte Secrets (TOTP, Integrationen, Webhooks) | Passphrase-verschlüsselt im Archiv |
 | **Redis** | Session-Tokens, Rate-Limit-State | Kein Backup nötig — wird beim Neustart regeneriert |
 
-> **VAKT_SECRET_KEY ist der wichtigste Backup-Inhalt — ohne ihn sind alle im Vakt Vault-Modul gespeicherten Secrets dauerhaft unentschlüsselbar.** Kein Secret-Key-Backup = Datenverlust bei Vault-Inhalten, auch wenn der PostgreSQL-Dump vollständig ist.
+> **VAKT_SECRET_KEY ist der wichtigste Backup-Inhalt — ohne ihn sind alle verschlüsselt gespeicherten Secrets (TOTP-Seeds, Integrations- und Webhook-Secrets, Altdaten des archivierten Vakt Vault) dauerhaft unentschlüsselbar.** Kein Secret-Key-Backup = Datenverlust bei diesen Secrets, auch wenn der PostgreSQL-Dump vollständig ist.
 
 ---
 
@@ -188,7 +188,7 @@ Reihenfolge bei einer vollständigen Wiederherstellung:
 ## Sicherheitshinweise
 
 - **VAKT_SECRET_KEY niemals im Klartext auf demselben Medium wie der DB-Dump** — bei Kompromittierung wäre alles verloren.
-- **Passphrase separat aufbewahren** — Passwort-Manager oder physisch gesicherter Tresor. Ohne Passphrase ist der Key und damit das Vault-Modul nicht wiederherstellbar.
+- **Passphrase separat aufbewahren** — Passwort-Manager oder physisch gesicherter Tresor. Ohne Passphrase ist der Key und damit jedes verschlüsselte Secret nicht wiederherstellbar.
 - **Backup-Medien verschlüsseln** — bei externer Übertragung (rsync, S3) Transportverschlüsselung nutzen.
 - **Zugriffsrechte restriktiv halten:**
   ```bash

@@ -174,7 +174,7 @@ service_completed_successfully`).
 ## 3. Schlüssel-Rotation (`VAKT_SECRET_KEY`)
 
 > **Warnung:** `VAKT_SECRET_KEY` ist der Masterschlüssel für alle
-> verschlüsselten Geheimnisse in Vakt Vault und TOTP-Secrets. Den Schlüssel
+> verschlüsselten Geheimnisse (TOTP-Secrets, Integrations- und Webhook-Secrets). Den Schlüssel
 > **nur** rotieren, wenn er kompromittiert wurde oder dies von internen
 > Richtlinien vorgeschrieben wird.
 
@@ -182,7 +182,7 @@ service_completed_successfully`).
 
 Das Rotationsskript (`scripts/rotate-key.sh` + `backend/cmd/rotate-key`) übernimmt die Bulk-Re-Verschlüsselung automatisch. Es re-verschlüsselt:
 
-- Alle `so_secrets.encrypted_value` (Vakt Vault-Secrets)
+- Alle `so_secrets.encrypted_value` (Altdaten des archivierten Vakt Vault)
 - Alle `totp_secrets.secret` (TOTP-Secrets der Nutzer)
 
 Plaintexts werden ausschließlich im RAM gehalten.
@@ -231,10 +231,11 @@ VAKT_SECRET_KEY=<neuer 64-Zeichen-Hex-Schlüssel>
 
 ```bash
 docker compose up -d
-# Smoke-Test: Vault-Secret lesen und Secret-Wert dekodieren
-curl -s -H "Authorization: Bearer <token>" \
-  http://localhost/api/v1/vaktvault/projects/<id>/envs/<id>/secrets/<key>
+curl -s http://localhost/health | jq .
 ```
+
+Danach mit einem Konto mit aktivierter 2FA anmelden: Der TOTP-Code muss angenommen werden —
+damit ist belegt, dass die Secrets unter dem neuen Schlüssel lesbar sind.
 
 #### Schritt 6: Alten Schlüssel vernichten
 

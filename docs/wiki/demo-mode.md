@@ -32,11 +32,6 @@ Die Login-Daten werden **nicht** persistent gespeichert — beim nächsten Conta
 | Modul | Beispieldaten |
 |-------|---------------|
 | Vakt Comply | NIS2/ISO/BSI-Frameworks, 60 Controls in verschiedenen Status, gemischte Evidenzen |
-| Vakt Scan | 3 Beispiel-Assets, 50 simulierte Findings (Severities low–critical) |
-| Vakt Vault | 2 Beispiel-Projekte mit Secrets |
-| Vakt Aware | 1 abgeschlossene Phishing-Kampagne, 3 Trainings-Module |
-| Vakt Privacy | 12 VVT-Einträge, 2 DPIAs, 3 AVVs, 1 Datenpanne, 2 DSR-Anträge |
-| Vakt HR | 8 Mitarbeiter, 2 Onboarding- und 1 Offboarding-Checkliste |
 
 Alle Daten sind **fiktiv** — keine echten Personen, Unternehmen oder Sicherheitsereignisse.
 
@@ -55,7 +50,7 @@ Wenn du eine öffentlich zugängliche Demo betreiben willst (z.B. `demo.deine-fi
    docker compose -f /opt/vakt/docker-compose.yml down -v
    docker compose -f /opt/vakt/docker-compose.yml up -d
    ```
-3. **Kein SMTP-Versand** — Demo-Instanz auf `VAKT_SMTP_HOST=mailpit` lassen (intern), damit Phishing-Templates nicht versehentlich an reale Adressen rausgehen.
+3. **Kein SMTP-Versand** — Demo-Instanz auf `VAKT_SMTP_HOST=mailpit` lassen (intern), damit Benachrichtigungs-Mails nicht versehentlich an reale Adressen rausgehen.
 4. **Pro-Features deaktivieren** — `VAKT_LICENSE_KEY=` leer lassen, damit Demo-User Pro-Features nicht ausprobieren und sich wundern, dass sie sie selbst hosten nicht haben.
 
 ### Sandbox-Hinweis

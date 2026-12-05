@@ -8,9 +8,9 @@
 ## Überblick
 
 Vakt speichert alle Compliance-Daten in PostgreSQL. Zusätzlich existiert ein
-**VAKT\_SECRET\_KEY** (AES-256-Master-Key), der alle im Vakt Vault-Modul gespeicherten
-Secrets verschlüsselt. Dieser Key muss separat und sicher aufbewahrt werden —
-ohne ihn sind verschlüsselte Vault-Einträge nicht wiederherstellbar.
+**VAKT\_SECRET\_KEY** (AES-256-Master-Key), der alle verschlüsselt gespeicherten
+Secrets (TOTP-Seeds, Integrations- und Webhook-Secrets) schützt. Dieser Key muss separat und sicher aufbewahrt werden —
+ohne ihn sind diese Secrets nicht wiederherstellbar.
 
 | Datei | Inhalt | Backup-Methode |
 |---|---|---|

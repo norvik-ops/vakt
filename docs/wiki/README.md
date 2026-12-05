@@ -2,7 +2,7 @@
 
 Willkommen im Vakt-Wiki. Hier findest du alles, was du für Installation, Konfiguration und Betrieb der Plattform brauchst.
 
-Vakt ist eine selbst gehostete Security- & Compliance-Plattform für KMU im DACH-Raum. Lizenz: [Elastic License 2.0 (ELv2)](../../LICENSE). Quellcode offen lesbar, kostenlos für den Eigenbetrieb.
+Vakt ist eine selbst gehostete Security- & Compliance-Plattform für KMU im DACH-Raum. Lizenz: [Elastic License 2.0 (ELv2)](https://github.com/norvik-ops/vakt/blob/main/LICENSE). Quellcode offen lesbar, kostenlos für den Eigenbetrieb.
 
 ---
 
@@ -25,10 +25,10 @@ Aufgabenorientierte Schritt-für-Schritt-Anleitungen für die tägliche ISMS-Arb
 
 | Guide | Aufgabe |
 |-------|---------|
-| [Schutzbedarfsfeststellung](../guides/schutzbedarfsfeststellung.md) | CIA-Schutzbedarf je Zielobjekt bestimmen (BSI-Maximumprinzip) |
-| [Vom Risiko zur Maßnahme](../guides/risiko-zu-massnahme.md) | Risiko bewerten → Behandlungsstrategie → Control verknüpfen → Restrisiko |
-| [Internes Audit vorbereiten](../guides/internes-audit-vorbereiten.md) | Audit-Programm → Findings → CAPA → Audit-Paket-Export (ISO 9.2) |
-| [NIS2-Vorfall melden](../guides/nis2-vorfall-melden.md) | Vorfall erfassen → Meldepflicht prüfen → T+24h/72h/30d dokumentieren |
+| [Schutzbedarfsfeststellung](https://github.com/norvik-ops/vakt/blob/main/docs/guides/schutzbedarfsfeststellung.md) | CIA-Schutzbedarf je Zielobjekt bestimmen (BSI-Maximumprinzip) |
+| [Vom Risiko zur Maßnahme](https://github.com/norvik-ops/vakt/blob/main/docs/guides/risiko-zu-massnahme.md) | Risiko bewerten → Behandlungsstrategie → Control verknüpfen → Restrisiko |
+| [Internes Audit vorbereiten](https://github.com/norvik-ops/vakt/blob/main/docs/guides/internes-audit-vorbereiten.md) | Audit-Programm → Findings → CAPA → Audit-Paket-Export (ISO 9.2) |
+| [NIS2-Vorfall melden](https://github.com/norvik-ops/vakt/blob/main/docs/guides/nis2-vorfall-melden.md) | Vorfall erfassen → Meldepflicht prüfen → T+24h/72h/30d dokumentieren |
 
 ### Module
 

@@ -121,7 +121,7 @@ VAKT_CORS_ORIGINS=https://vakt.meine-firma.de
 VAKT_FORCE_SECURE_COOKIES=true            # Produktion hinter HTTPS-Proxy
 ```
 
-> **Wichtig:** Der Master-Key wird zur AES-256-GCM-Verschlüsselung aller Secrets (Vakt-Vault-Einträge, SMTP-Passwörter, API-Keys) verwendet. Wird der Key nach dem ersten Deployment geändert, sind alle verschlüsselten Daten dauerhaft unlesbar. Key sicher in einem Passwortmanager oder Vault aufbewahren, niemals in Git committen.
+> **Wichtig:** Der Master-Key wird zur AES-256-GCM-Verschlüsselung aller Secrets (TOTP-Seeds, SMTP-Passwörter, Integrations- und Webhook-Secrets, API-Keys) verwendet. Wird der Key nach dem ersten Deployment geändert, sind alle verschlüsselten Daten dauerhaft unlesbar. Key sicher in einem Passwortmanager oder Vault aufbewahren, niemals in Git committen.
 
 ---
 
@@ -136,9 +136,9 @@ VAKT_FORCE_SECURE_COOKIES=true            # Produktion hinter HTTPS-Proxy
 | `VAKT_MODULES_ENABLED` | — | `vaktcomply` | Aus Kompatibilitätsgründen weiter gelesen. Vakt Comply ist das einzige Modul und immer aktiv; die früheren Module `vaktscan`, `vaktvault`, `vaktaware`, `vaktprivacy`, `vakthr` sind archiviert und lösen beim Start eine Warnung aus. Siehe [Archivierte Module](#archivierte-module). |
 | `AUTO_MIGRATE` | — | `false` | Wenn `true`, führt der API-Container beim Start automatisch ausstehende Datenbankmigrationen aus. |
 | `VAKT_DEMO` | — | `false` | Wenn `true`: Beispieldaten + öffentlich erreichbarer `/api/v1/demo/start`-Endpoint. **Nur für Test-/Demo-Umgebungen — niemals mit echten Compliance-Daten.** |
-| `VAKT_FRONTEND_URL` | — | `http://localhost:5173` | Öffentlich erreichbare URL des Frontends. Wird für E-Mail-Links in Benachrichtigungen, Vakt-Aware-Kampagnen und Policy-Akzeptanz-E-Mails verwendet. In Produktion auf die echte Domain setzen. |
+| `VAKT_FRONTEND_URL` | — | `http://localhost:5173` | Öffentlich erreichbare URL des Frontends. Wird für E-Mail-Links in Benachrichtigungen und Policy-Akzeptanz-E-Mails verwendet. In Produktion auf die echte Domain setzen. |
 | `VAKT_UPLOAD_DIR` | — | `/data/uploads` | Verzeichnis für hochgeladene Dateien (Evidence-Anhänge). Im Docker-Compose-Stack als Volume `uploads_data` gemountet — nicht als Host-Pfad ändern. |
-| `VAKT_WORKER_CONCURRENCY` | — | `8` | Anzahl paralleler Asynq-Hintergrund-Jobs im Worker-Container. Bei vielen gleichzeitigen Scans/Reports ggf. erhöhen, auf kleinen VMs senken. |
+| `VAKT_WORKER_CONCURRENCY` | — | `8` | Anzahl paralleler Asynq-Hintergrund-Jobs im Worker-Container. Bei vielen gleichzeitigen Reports ggf. erhöhen, auf kleinen VMs senken. |
 | `WORKER_HEALTH_PORT` | — | `9090` | Port des Worker-internen Health-Endpoints (`/health`, `/health/ready`, `/metrics`). Nur im Docker-Netzwerk erreichbar — nicht extern exponiert. |
 | `WORKER_REPLICAS` | — | `1` | Anzahl Worker-Replicas für horizontale Skalierung (`deploy.replicas` in docker-compose.yml). Jede Replica benötigt ~200 MB RAM. Redis `maxclients` muss ≥ `VAKT_WORKER_CONCURRENCY` × `WORKER_REPLICAS` sein. Asynq stellt sicher, dass Tasks exakt einmal ausgeführt werden. |
 
@@ -161,9 +161,9 @@ VAKT_UPLOAD_DIR=/data/uploads
 
 ---
 
-## SMTP (Benachrichtigungen und Vakt Aware)
+## SMTP (Benachrichtigungen)
 
-SMTP wird für Benachrichtigungs-E-Mails, Phishing-Simulations-Kampagnen (Vakt Aware) und Policy-Akzeptanz-Links (Vakt Comply) benötigt.
+SMTP wird für Benachrichtigungs-E-Mails und Policy-Akzeptanz-Links (Vakt Comply) benötigt.
 
 | Variable | Pflicht | Standard | Beschreibung |
 |----------|---------|----------|--------------|
@@ -171,7 +171,7 @@ SMTP wird für Benachrichtigungs-E-Mails, Phishing-Simulations-Kampagnen (Vakt A
 | `VAKT_SMTP_PORT` | — | `1025` | SMTP-Port. `1025` für Mailpit (Entwicklung), `587` für STARTTLS, `465` für SSL/TLS. |
 | `VAKT_SMTP_USER` | — | — | SMTP-Benutzername. Erforderlich für Port 587/465. |
 | `VAKT_SMTP_PASS` | — | — | SMTP-Passwort. Erforderlich für Port 587/465. |
-| `VAKT_SMTP_FROM` | — | `vaktaware@vakt.local` | Absenderadresse für alle E-Mails. Muss eine gültige Adresse sein, die der SMTP-Server akzeptiert. |
+| `VAKT_SMTP_FROM` | — | `noreply@vakt.local` | Absenderadresse für alle E-Mails. Muss eine gültige Adresse sein, die der SMTP-Server akzeptiert. |
 
 **Beispiel Entwicklung (Mailpit):**
 
@@ -271,15 +271,6 @@ Admins können die Update-Prüfung auch zur Laufzeit unter **Einstellungen → U
 
 ---
 
-## Vakt Scan (optional)
-
-| Variable | Pflicht | Standard | Beschreibung |
-|----------|---------|----------|--------------|
-| `VAKT_SCAN_ALLOW_PRIVATE` | — | `false` | Wenn `true`, darf Vakt Scan auch interne IP-Adressen (RFC-1918, Loopback, Link-Local) als Scan-Ziele akzeptieren. **Standardmäßig blockiert (SSRF-Schutz).** Nur in vollständig isolierten internen Netzwerken setzen, in denen Scanner-Zugriff auf interne Hosts erwünscht ist. |
-| `VAKT_SCAN_CONCURRENCY` | — | `2` | Max. gleichzeitig laufende Scanner-Subprozesse (Trivy/Nuclei/Syft) pro Worker. Jeder Subprozess puffert seine komplette Ausgabe im Speicher — der Wert ist auf das Worker-Memory-Limit (768m) abgestimmt. Auf größeren Hosts zusammen mit dem Memory-Limit erhöhen. |
-
----
-
 ## Benutzerverwaltung & Rollen
 
 Vakt unterscheidet zwischen der kostenlosen **Community Edition** mit vier festen Rollen und der **Pro**-Edition mit granularen Modul-Berechtigungen.
@@ -295,7 +286,7 @@ Vakt unterscheidet zwischen der kostenlosen **Community Edition** mit vier feste
 
 ### Pro: Granulare Modul-Berechtigungen
 
-Mit einer Pro-Lizenz können Benutzerrechte zusätzlich auf einzelne Module eingeschränkt werden. Jeder Benutzer erhält pro Modul (Vakt Scan, Vakt Comply, Vakt Vault, Vakt Aware, Vakt Privacy) eine separate `can_read`- und `can_write`-Berechtigung.
+Mit einer Pro-Lizenz können Benutzerrechte zusätzlich auf einzelne Module eingeschränkt werden. Jeder Benutzer erhält pro Modul (heute nur Vakt Comply) eine separate `can_read`- und `can_write`-Berechtigung.
 
 **Verwaltung:** Einstellungen → Benutzerverwaltung → Shield-Icon neben dem jeweiligen Benutzer.
 
@@ -356,7 +347,8 @@ Self-Hosted-Instanzen laufen standardmäßig als **Community Edition** (kostenlo
 | Variable | Pflicht | Standard | Beschreibung |
 |----------|---------|----------|--------------|
 | `VAKT_LICENSE_KEY` | — | — | Pro License Key. Nach dem Kauf per E-Mail erhalten. Kann auch direkt unter **Einstellungen → Lizenz** eingetragen werden — dann ist kein Neustart nötig. |
-| `VAKT_LICENSE_TOKEN` | — | — | Renewal-Token für automatische Key-Erneuerung (ebenfalls in der Kauf-E-Mail). Wenn gesetzt, holt die Instanz täglich den aktuellen Key von `api.norvikops.de` — kein manueller Eingriff bei Verlängerungen nötig. Opt-in, siehe unten. |
+| `VAKT_LICENSE_AUTORENEW` | — | `true` | Automatische Key-Erneuerung für Pro. Die Instanz fragt `api.norvikops.de` nur im letzten Viertel der Key-Laufzeit an (höchstens im letzten Monat) — bei einer Jahreslizenz etwa einmal pro Jahr. `false` = nie eine Verbindung zu uns, der Key kommt per Mail. Siehe unten. |
+| `VAKT_LICENSE_TOKEN` | — | — | Nur für ältere Keys ohne eingebetteten Erneuerungs-Token: Renewal-Token aus der Kauf-E-Mail als Rückfall. Neue Keys tragen den Token selbst — dann leer lassen. |
 | `VAKT_LICENSE_REFRESH_URL` | — | `https://api.norvikops.de` | Überschreibt den Renewal-Endpunkt (nur für Air-Gap-/Eigenbetrieb des Lizenzservers nötig — normalerweise leer lassen). |
 | `VAKT_PORTAL_BASE_URL` | — | `https://lizenz.norvikops.de` | **Nur für den Norvik-eigenen Billing-Dienst.** Basis-URL des Lizenzportals, in dem ein Kunde (typisch ein MSP) seine gekauften Plätze sieht und Schlüssel für Endkunden ausstellt. Gehört **nicht** in eine Kunden-Konfiguration. |
 | `VAKT_BILLING_METRICS_PORT` | — | `9099` | **Nur für den Norvik-eigenen Billing-Dienst.** Port des Prometheus-Endpunkts (`/metrics`). Wird per Compose auf `127.0.0.1` des Hosts gemappt — Zabbix zieht ihn von dort, aus dem Internet ist er nicht erreichbar. Gehört **nicht** in eine Kunden-Konfiguration. |
@@ -410,9 +402,9 @@ VAKT_LICENSE_TOKEN=550e8400-e29b-41d4-a716-446655440000
 
 **Testphase:** Der Kauf über Polar startet mit einer 30-tägigen kostenlosen Testphase. Während des Trials ist der Key ~45 Tage gültig (30 Tage Trial + Puffer für die manuelle Aktivierung). Wandelt sich die Testphase in ein bezahltes Abo um, wird automatisch ein Key mit voller Laufzeit ausgestellt und per Mail zugeschickt; kündigst du vor Trial-Ende, läuft der Key einfach aus.
 
-**Laufzeit & Auto-Renewal:** Pro-Keys haben ein Ablaufdatum (35 Tage bei Monatsabo, 395 Tage bei Jahresabo). **Primär (offline):** Nach jedem Kauf/jeder Verlängerung kommt der Key per Mail — unter **Einstellungen → Lizenz** eintragen, keine ausgehende Verbindung nötig. **Optional (Opt-in):** Mit `VAKT_LICENSE_TOKEN` erneuert sich der Key täglich automatisch von `api.norvikops.de` — bequem, aber eine ausgehende Verbindung (siehe Datenschutz-Hinweis unten). Ohne Token erscheint ab 30 Tage vor Ablauf ein Banner mit Hinweis auf die Kauf-E-Mail.
+**Laufzeit & Auto-Renewal:** Pro-Keys haben ein Ablaufdatum (35 Tage bei Monatsabo, 395 Tage bei Jahresabo). **Standard:** Die Instanz holt den nächsten Key selbst von `api.norvikops.de`, nur im letzten Viertel der Laufzeit (höchstens im letzten Monat) — eine ausgehende Verbindung, siehe Datenschutz-Hinweis unten. **Mit `VAKT_LICENSE_AUTORENEW=false`:** Nach jeder Verlängerung kommt der Key per Mail — unter **Einstellungen → Lizenz** eintragen, keine ausgehende Verbindung nötig.
 
-**Datenschutz-Hinweis zu `VAKT_LICENSE_TOKEN`:** Die Instanz stellt einmal täglich eine ausgehende HTTPS-Verbindung zu `api.norvikops.de` her. Dabei wird ausschließlich der Token übertragen — keine Geschäftsdaten, keine Nutzungsdaten. Wer ausgehende Verbindungen in der Firewall kontrolliert (typisch für ISO 27001 / NIS2 Umgebungen), muss `api.norvikops.de:443` in der Egress-Whitelist eintragen oder `VAKT_LICENSE_TOKEN` weglassen und die manuelle Aktivierung nutzen.
+**Datenschutz-Hinweis zur Auto-Erneuerung:** Die Instanz stellt nur im Erneuerungsfenster (letztes Viertel der Key-Laufzeit, höchstens der letzte Monat) eine ausgehende HTTPS-Verbindung zu `api.norvikops.de` her. Dabei wird ausschließlich der Lizenz-Token übertragen — keine Geschäftsdaten, keine Nutzungsdaten. Wer ausgehende Verbindungen in der Firewall kontrolliert (typisch für ISO 27001 / NIS2 Umgebungen), muss `api.norvikops.de:443` in der Egress-Whitelist eintragen oder `VAKT_LICENSE_AUTORENEW=false` setzen und den Key per Mail nutzen.
 
 **Hinweis zu `VAKT_BSI_FEED_ENABLED`, `VAKT_EOL_CHECK_ENABLED` und `VAKT_EPSS_ENABLED`:** Alle drei
 gehörten zu Vakt Scan (BSI-CERT-Bund-Feed, `endoflife.date` bei SBOM-Scans, EPSS-Anreicherung von
@@ -503,7 +495,8 @@ VAKT_LDAP_TLS=false
 
 # ── Lizenz (Vakt Pro, optional) ───────────────────────────────────────────────
 # VAKT_LICENSE_KEY=      # Pro License Key — nach Kauf per E-Mail erhalten
-# VAKT_LICENSE_TOKEN=    # Renewal-Token — aktiviert Auto-Renewal (ebenfalls in der Kauf-E-Mail)
+# VAKT_LICENSE_AUTORENEW=true  # Auto-Erneuerung (Standard an); false = Key kommt per Mail
+# VAKT_LICENSE_TOKEN=    # nur für ältere Keys ohne eingebetteten Token (Kauf-E-Mail)
 ```
 
 ---
@@ -663,7 +656,8 @@ Vakt verschlüsselt sensible Zugangsdaten auf Anwendungsebene mit dem `VAKT_SECR
 
 | Datenkategorie | Speicherort | Verschlüsselung |
 |---|---|---|
-| Vakt-Vault-Einträge (Secrets, API-Keys, Passwörter) | `so_vault_entries.encrypted_value` | AES-256-GCM |
+| TOTP-Seeds (2FA) | `totp_secrets.secret` | AES-256-GCM |
+| Altdaten des archivierten Vakt Vault | `so_secrets.encrypted_value` | AES-256-GCM (bleibt beim Schlüsselwechsel lesbar) |
 | SMTP-Passwörter und Integration-Credentials | `integration_credentials.*` | AES-256-GCM |
 | Webhook-Signing-Secrets | `webhooks.secret` | AES-256-GCM |
 | OIDC-/SAML-Client-Secrets | `sso_configs.*` | AES-256-GCM |
@@ -676,7 +670,7 @@ ISMS-Inhaltsdaten liegen unverschlüsselt in der Datenbank:
 |---|---|
 | Controls, Risiken, Incidents, Maßnahmen (CAPAs) | Kein Zugangsdaten-Charakter; Klartext ermöglicht Volltextsuche und Reporting |
 | Policies und Evidence-Metadaten | ISO-Auditoren müssen Inhalte einsehen; kein Vorteil durch Feldverschlüsselung |
-| Personenbezogene Daten (DSGVO-Modul: VVT, DSRs) | Werden durch organisatorische Maßnahmen + Zugriffsschutz geschützt (s.u.) |
+| Personenbezogene Daten (z. B. Altdaten des archivierten DSGVO-Moduls) | Werden durch organisatorische Maßnahmen + Zugriffsschutz geschützt (s.u.) |
 
 **Vertretbare Entscheidung:** Vakt ist ein Self-Hosted-Produkt. Die Verantwortung für
 Disk-Encryption liegt beim Betreiber — nicht bei der Anwendung. ISO 27001 A.8.24 fordert
@@ -694,9 +688,11 @@ muss der Betreiber auf Infrastrukturebene absichern:
 | **Netzwerk-Isolation** | PostgreSQL-Port nur im internen Docker-Netzwerk; nie nach außen exponieren |
 | **Zugriffsprotokoll PostgreSQL** | `log_connections = on`, `log_disconnections = on` in PostgreSQL-Config |
 
-### Opt-in: Lizenzerneuerung
+### Lizenzerneuerung (Pro, abschaltbar)
 
-Einzige ausgehende Verbindung von Vakt: wenn `VAKT_LICENSE_TOKEN` gesetzt ist, kontaktiert
-die Instanz täglich `api.norvikops.de` zur Lizenzerneuerung — es werden ausschließlich der
-Lizenz-Token übertragen, keine Geschäfts- oder Personendaten.
+Einzige ausgehende Verbindung von Vakt zu uns: Eine Pro-Instanz kontaktiert `api.norvikops.de`
+zur Lizenzerneuerung — nur im letzten Viertel der Key-Laufzeit (höchstens im letzten Monat), bei
+einer Jahreslizenz etwa einmal pro Jahr. Übertragen wird ausschließlich der Lizenz-Token, keine
+Geschäfts- oder Personendaten. `VAKT_LICENSE_AUTORENEW=false` schaltet das ab; die Community
+Edition ruft nie an.
 

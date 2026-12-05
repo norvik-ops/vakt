@@ -403,27 +403,21 @@ Funktioniert auch mit OpenAI, Groq, LM Studio oder jedem anderen OpenAI-kompatib
 
 Vakt Community ist kostenlos und für immer nutzbar. **Pro** schaltet spezialisierte Frameworks, erweiterte Module und Integrationen frei — Bestellung über [vakt.norvikops.de](https://vakt.norvikops.de/#preise): Kauf auf Rechnung, Zahlung per Überweisung, kein Zahlungsanbieter.
 
-Nach dem Kauf bekommst du deinen License Key per E-Mail. Es gibt **zwei Wege**, ihn zu aktivieren:
+Nach dem Kauf bekommst du deinen License Key per E-Mail. Aktiviert wird er einmal von Hand:
 
-### Primär: manuell (offline, keine ausgehende Verbindung)
-
-Der empfohlene Weg für ein self-hosted Produkt — nichts verlässt deine Infrastruktur.
+### Aktivieren
 
 1. License Key aus der Kauf-E-Mail kopieren.
 2. In Vakt einloggen (Admin), **Einstellungen → Lizenz** öffnen.
 3. Key einfügen → **Aktivieren**.
 
-Bei jeder Verlängerung (und bei Umwandlung der Testphase in ein bezahltes Abo) kommt automatisch ein neuer Key per Mail — einmal einfügen, fertig. Ab 30 Tage vor Ablauf erinnert ein Banner in der Oberfläche.
+### Verlängerung: automatisch (Standard) oder per Mail
 
-### Optional: automatische Erneuerung (Opt-in, ausgehende Verbindung)
+**Automatisch (Standard für Pro):** Der Erneuerungs-Token steckt im signierten Key selbst — du konfigurierst nichts. Die Instanz holt sich den nächsten Key von `api.norvikops.de`, **wenn der aktuelle zur Neige geht**: nur im letzten Viertel seiner Laufzeit, höchstens im letzten Monat. Bei einer Jahreslizenz ist das etwa **ein Aufruf pro Jahr**, dazwischen kein einziger. Übertragen wird ausschließlich der Lizenz-Token, keine Geschäfts- oder Nutzungsdaten. In Umgebungen mit strikter Egress-Kontrolle (ISO 27001 / NIS2) `api.norvikops.de:443` in die Whitelist eintragen.
 
-Wer den manuellen Schritt sparen will, setzt in der `.env`:
+**Ohne ausgehende Verbindung:** `VAKT_LICENSE_AUTORENEW=false` setzen. Dann spricht die Instanz nie mit uns; bei jeder Verlängerung (und bei Umwandlung der Testphase in ein bezahltes Abo) kommt der neue Key per Mail — unter **Einstellungen → Lizenz** einfügen, fertig.
 
-```env
-VAKT_LICENSE_TOKEN=<Renewal-Token aus der Kauf-E-Mail>
-```
-
-Die Instanz holt sich dann täglich den aktuellen Key von `api.norvikops.de` — kein Handanlegen bei Verlängerungen. **Das ist eine bewusste Opt-in-Ausnahme vom No-Phone-Home-Prinzip:** es wird ausschließlich der Token übertragen, keine Geschäfts- oder Nutzungsdaten. In Umgebungen mit strikter Egress-Kontrolle (ISO 27001 / NIS2) entweder `api.norvikops.de:443` in die Whitelist eintragen — oder den Token weglassen und beim manuellen Weg bleiben. Details: [Konfiguration → VAKT_LICENSE_TOKEN](wiki/configuration.md).
+Die Community Edition hat keinen Key und ruft nie an. Details: [Konfiguration → Lizenz](wiki/configuration.md#lizenz-vakt-pro).
 
 ---
 

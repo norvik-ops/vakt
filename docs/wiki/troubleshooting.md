@@ -50,7 +50,7 @@ redis-cli KEYS 'login_fail_ip_email:*' | xargs redis-cli DEL
 - Sekundär: 50 Fehlversuche von einer IP insgesamt → 15 Minuten gesperrt (alle Konten dieser IP).
 - Lösung: Warten oder Redis-Key löschen (siehe IP-Lockout oben).
 
-**Load-Tests / CI:** Load-Tests gegen Demo-Endpoints brauchen Sleep zwischen Requests. Produktive Last-Tests auf einer privaten Staging-Instanz mit höheren Limits durchführen. Siehe [`loadtest/README.md`](../../loadtest/README.md).
+**Load-Tests / CI:** Load-Tests gegen Demo-Endpoints brauchen Sleep zwischen Requests. Produktive Last-Tests auf einer privaten Staging-Instanz mit höheren Limits durchführen.
 
 ---
 

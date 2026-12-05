@@ -61,7 +61,7 @@ VAKT_LICENSE_KEY=<pro-license-key-kunde-a>
 # Optionale AI-Features (Ollama lokal oder externer Anbieter)
 VAKT_AI_PROVIDER=disabled
 
-# SMTP für Vakt Aware Phishing-Simulationen
+# SMTP für Benachrichtigungen
 VAKT_SMTP_HOST=
 VAKT_SMTP_PORT=587
 VAKT_SMTP_FROM=vakt@kunde-a.example.com
@@ -123,8 +123,8 @@ Jede Kunden-Instanz benötigt vollständig getrennte Infrastruktur:
 openssl rand -hex 32
 ```
 
-Der `VAKT_SECRET_KEY` verschlüsselt alle in der Datenbank gespeicherten Secrets (Vault-Einträge,
-API-Keys, Webhooks) mit AES-256-GCM. Ein verlorener Key macht die verschlüsselten Daten
+Der `VAKT_SECRET_KEY` verschlüsselt alle in der Datenbank gespeicherten Secrets (TOTP-Seeds,
+Integrations-Zugangsdaten, Webhooks) mit AES-256-GCM. Ein verlorener Key macht die verschlüsselten Daten
 dauerhaft unlesbar. Key sicher aufbewahren — außerhalb der Vakt-Instanz (z.B. in einem
 Passwort-Manager oder einem KMS).
 
@@ -237,7 +237,7 @@ Das Backup beinhaltet:
 - Redis-RDB-Snapshot (Queue-State, Cache)
 - `.env`-Datei (ohne Passwörter — diese separat sichern!)
 
-**VAKT_SECRET_KEY separat sichern** — ohne diesen Key sind verschlüsselte Vault-Daten
+**VAKT_SECRET_KEY separat sichern** — ohne diesen Key sind die verschlüsselten Secrets
 im Backup unlesbar. Key niemals im selben Backup wie die verschlüsselten Daten ablegen.
 
 ### Backup wiederherstellen

@@ -1,26 +1,26 @@
-# Vakt — Early Access: Status, Support & Erwartungsmanagement
+# Vakt — Status, Support & Erwartungsmanagement
 
-**Status: Early Access.** Vakt ist funktional umfangreich und wird aktiv
-weiterentwickelt, befindet sich aber noch in der **Early-Access-Phase**. Dieses
-Dokument macht transparent, was das für Support, Betrieb und
-Geschäftskontinuität bedeutet — damit es vorab klar ist, statt im Fragebogen.
+Vakt ist live und wird verkauft; Vakt Pro läuft unter der veröffentlichten
+[SLA](https://vakt.norvikops.de/sla). Dieses Dokument macht transparent, was das für
+Support, Betrieb und Geschäftskontinuität bedeutet — damit es vorab klar ist, statt
+im Fragebogen.
 
-## Was „Early Access" bedeutet
+## Stabilität & Upgrades
 
-- **Funktionsumfang:** breit und produktiv nutzbar (NIS2, ISO 27001:2022, BSI
-  IT-Grundschutz, DSGVO), aber einzelne Workflows können sich noch ändern.
+- **Funktionsumfang:** Vakt Comply mit Asset-Inventar (NIS2, ISO 27001:2022, BSI
+  IT-Grundschutz, DSGVO).
 - **Stabilität:** Kern-Pfade (Auth, Krypto, Migrationen, Audit-Log) sind getestet
-  und durch CI-Gates abgesichert. Trotzdem gilt Beta-Vorbehalt: vor Produktivnutzung
-  eigene Tests fahren und **Backups** einrichten (siehe unten).
-- **Breaking Changes:** werden im `CHANGELOG.md` dokumentiert; Migrationen laufen
+  und durch CI-Gates abgesichert. Vor Produktivnutzung **Backups** einrichten
+  (siehe unten).
+- **Änderungen:** werden im `CHANGELOG.md` dokumentiert; Migrationen laufen
   über `golang-migrate`. Vor Upgrades das Changelog lesen.
 
-## Support — Erwartungsmanagement
+## Support
 
-- **Best-Effort-Support, keine zugesicherte Reaktionszeit, kein 24/7-SLA.**
-  Im Early Access gibt es **keine** vertragliche Service-Level-Zusage.
-- Kanal: Issues/Anfragen werden best-effort und in der Regel innerhalb weniger
-  Werktage bearbeitet — ohne Garantie.
+- **Vakt Pro:** Support nach der [SLA](https://vakt.norvikops.de/sla) (E-Mail, Ziel
+  für die erste Antwort: 3 Werktage).
+- **Community Edition:** Best-Effort über GitHub Issues, ohne zugesicherte
+  Reaktionszeit.
 - Sicherheitsrelevante Meldungen siehe `SECURITY.md` /
   `/.well-known/security.txt`.
 
@@ -38,8 +38,7 @@ Datensicherung liegt damit in **deiner** Verantwortung.
 ## Geschäftskontinuität (ehrlich, kein Vertrag)
 
 Vakt wird aktuell maßgeblich von **einer Schlüsselperson** entwickelt und
-betrieben (niedriger „Bus-Faktor"). Das ist im Early Access vertretbar,
-ist aber transparent zu nennen:
+betrieben (niedriger „Bus-Faktor"). Das ist transparent zu nennen:
 
 - Der Quellcode ist **source-available** (Elastic License v2). Selbst im Fall, dass
   der Maintainer ausfällt, bleibt dein Self-Hosted-Betrieb lauffähig, und der Code
@@ -53,8 +52,8 @@ ist aber transparent zu nennen:
 
 ## Kurzfassung für Procurement/Security-Fragebögen
 
-> Vakt befindet sich in Early Access. Es gibt aktuell keinen vertraglichen
-> Support-SLA (Best-Effort). Datensicherung und Restore liegen beim Betreiber
+> Vakt Pro hat einen vertraglichen Support nach SLA (vakt.norvikops.de/sla); die
+> Community Edition wird best-effort unterstützt. Datensicherung und Restore liegen beim Betreiber
 > (Skripte + Runbook mitgeliefert). Der Code ist source-available (ELv2), self-
 > hosted, ohne Telemetrie — Geschäftskontinuität ist dadurch unabhängig vom
 > Anbieter gegeben.
