@@ -258,6 +258,7 @@ gates:
 	python3 scripts/check_defect_ledger.py
 	python3 scripts/check_defect_ledger_test.py
 	python3 scripts/check_release_gate_test.py
+	python3 scripts/check_npm_audit_test.py
 	python3 scripts/check_interface_ratchet.py
 	python3 scripts/check_sqlc_frozen.py
 	python3 scripts/check_module_isolation.py

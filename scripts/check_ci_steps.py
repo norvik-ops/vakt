@@ -198,7 +198,7 @@ green run over an unnamed subset is a false signal. So, explicitly:
 # danebenstand. Beide sind jetzt aufgenommen; die Zahlen unten sind mit der
 # Vorschrift nachgemessen, nicht fortgeschrieben.
 #
-# 33 scripts are invoked by a workflow; 31 of them gate a PR (ci.yml, docs.yml):
+# 35 scripts are invoked by a workflow; 33 of them gate a PR (ci.yml, docs.yml):
 #
 #   ci.yml / backend (28)
 #     lint-orgid-queries.py            lint-sql-shapes.py
@@ -216,8 +216,9 @@ green run over an unnamed subset is a false signal. So, explicitly:
 #     infra/server/scripts/backup-offsite_test.sh
 #     lint_orgid_queries_test.py       ci_status_test.sh
 #     check_workflow_exit_capture.py   check_mirror_make_test.py
-#   ci.yml / frontend (1)
+#   ci.yml / frontend (3)
 #     check_fe_csrf.py
+#     check_npm_audit.py               check_npm_audit_test.py   (2026-12-05)
 #   docs.yml / doc-consistency (2)
 #     check-docs.py                    check-i18n-drift.py
 #   release.yml only — gates a release, not a merge (2)
@@ -355,6 +356,8 @@ REQUIRED_STEPS = {
         "Test (Vitest)",
         "Build",
         "CSRF-Gate (jeder FE-Write durch apiFetch)",
+        "npm-audit-Gate Selbsttest",
+        "Dependency audit (npm)",
     ],
     # integration and helm-chart used to have NO entries at all, so their steps
     # hung on check D alone — the one check that goes vacuous on exactly the runs
