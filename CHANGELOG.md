@@ -6,6 +6,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Geändert
+- **Pro-Bestellung auf vakt.norvikops.de wieder geöffnet.** Preisseite und `/angebot` zeigen
+  wieder das Bestellformular statt „Bestellungen sind gerade pausiert“. Seit 2026-10-12 pausiert,
+  bis die Kernwege grün sind; das sind jetzt alle zehn. Der Schalter in
+  `sites/vakt/src/data/bestellung.ts` bleibt als Notbremse.
+
 ---
 ## [0.46.10] — 2026-12-05
 
