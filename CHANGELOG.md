@@ -6,6 +6,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+---
+## [0.46.10] — 2026-12-05
+
 ### Sicherheit
 - **OpenTelemetry auf v1.47.0 gehoben (GO-2026-6974, CVE-2026-128085).** Bis v1.46.x ließ sich
   die Längenbegrenzung für Span-Attribute (`AttributeValueLengthLimit`) mit Ersatzzeichen
@@ -14,11 +17,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   verlangt: grpc-gateway, genproto, protobuf, otelhttp (indirekt), testify.
 - **Go-Toolchain auf go1.26.11 gehoben, Build-Image fest gepinnt.** Die Backend-Binaries bis
   einschließlich v0.46.9 sind mit go1.26.5 gebaut (am ausgelieferten Image geprüft) und tragen
-  damit 21 erreichbare Lücken der Go-Standardbibliothek, u. a. in `net/http`, `crypto/tls`,
+  damit 22 Lücken der Go-Standardbibliothek (Binär-Scan mit govulncheck v1.10.0), u. a. in `net/http`, `crypto/tls`,
   `crypto/x509` und `html/template`; go1.26.11 schließt sie. Ursache: Das golang-Image ignoriert
   die `toolchain`-Zeile in `go.mod` (`GOTOOLCHAIN=local`), und der Release-Bau zog ein
   zwischengespeichertes `golang:1.26-alpine`. Das Backend-Dockerfile pinnt jetzt
-  `golang:1.26.11-alpine` mit Digest. Wirksam ab dem nächsten Release.
+  `golang:1.26.11-alpine` mit Digest. Wirksam ab diesem Release.
+- **govulncheck in der CI fest auf v1.10.0 gepinnt** statt einer Action, die `@latest` zieht.
+  Die Sicherheitsprüfung ändert sich damit nur noch per Commit, nicht still über Nacht.
 - **npm-Audit im CI: vier react-router-Advisories befristet ausgenommen (intern).** react-router
   6.x ist von GHSA-wrjc-x8rr-h8h6, GHSA-7m2v-44vx-v55w, GHSA-337j-9hxr-rhxg und
   GHSA-x8j4-g9rr-8j87 (high) betroffen; einen Fix gibt es erst in react-router 7.18.3. In Vakt sind
