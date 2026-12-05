@@ -4675,7 +4675,7 @@ export interface paths {
         };
         /**
          * Update SoA entry (applicability, justification, exclusion reason, evidence reference)
-         * @description Updates the SoA-owned fields. The implementation status is not stored here: it is the status of the linked control (PATCH /vaktcomply/controls/{id}). `implementation_status` and `manually_set` are still accepted for compatibility and ignored.
+         * @description Updates the SoA-owned fields (justification, evidence reference, notes). The implementation status is not stored here: it is the status of the linked control (PATCH /vaktcomply/controls/{id}). `implementation_status` and `manually_set` are still accepted for compatibility and ignored. For an entry linked to a control, `applicable` and `exclusion_reason` belong to the control (ADR-0094). The request is compared with what the entry shows: in a draft the live state of the control, in an approved version the state frozen at approval. If it differs, applicability and exclusion reason are set on the control with the same approval rule as PATCH /vaktcomply/controls/{id}; control, new draft version and SoA entry are written in one transaction, change log and audit log only after it succeeded. If it equals the frozen state of an approved version, the control is never written — notes and the other SoA-owned fields can be saved without moving the control. Without a linked control they stay SoA-owned. Editing an approved version opens a new draft. `ck_control_id` cannot be changed through the SoA: omit it (or send null) to keep the link, or send the linked control.
          */
         put: {
             parameters: {
@@ -4703,15 +4703,57 @@ export interface paths {
                          * @description Ignored.
                          */
                         manually_set?: boolean;
-                        ck_control_id?: string;
+                        /** @description Round-trip only. Null or absent keeps the stored link; any other control than the linked one is rejected with 422 CK_SOA_LINK_CHANGE_FORBIDDEN (no re-linking through the SoA). */
+                        ck_control_id?: string | null;
                         evidence_reference?: string;
                         notes?: string;
                     };
                 };
             };
             responses: {
-                /** @description Updated SoA entry */
-                200: {
+                /** @description SoA entry updated */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid input; code CK_SOA_EXCLUSION_REASON_MISSING: excluded without exclusion_reason */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden — requires Admin or SecurityAnalyst; or code CK_APPROVAL_REQUIRED: the organisation has approval_required set and a non-admin tried to include or exclude a linked control or change its exclusion reason. Request it on the control page. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description SoA not initialized (CK_SOA_NOT_INITIALIZED) or unknown control_ref (CK_SOA_ENTRY_NOT_FOUND) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description CK_SOA_LINK_CHANGE_FORBIDDEN — ck_control_id names another control than the linked one; re-linking through the SoA is not allowed */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description CK_SOA_UPDATE_FAILED — the entry could not be saved; nothing was written (details only in the server log) */
+                500: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -29196,7 +29238,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Set SoA applicability and justifications for a control */
+        /**
+         * Set SoA applicability and justifications for a control
+         * @description Legacy column-based SoA interface. The applicability is set on the control through the same service path as PATCH /vaktcomply/controls/{id} (approval rule, change log, audit log; ADR-0094); `justification_not_applicable` becomes the control's exclusion reason. Both justification texts are also kept in the control's SoA columns.
+         */
         patch: {
             parameters: {
                 query?: never;
@@ -29238,8 +29283,17 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Forbidden — requires Admin or SecurityAnalyst */
+                /** @description Forbidden — requires Admin or SecurityAnalyst; or code CK_APPROVAL_REQUIRED: the organisation has approval_required set and a non-admin tried to change the applicability. */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Control not found */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -31006,8 +31060,10 @@ export interface components {
             control_name: string;
             /** @enum {string} */
             control_group: "5" | "6" | "7" | "8";
+            /** @description Draft with a linked control: NOT not_applicable of the control (ADR-0094). Approved version: frozen at approval. No control linked: the stored value. */
             applicable: boolean;
             justification?: string;
+            /** @description Draft with a linked control: not_applicable_reason of the control when it is not applicable, else empty (ADR-0094). Approved version: frozen at approval. */
             exclusion_reason?: string;
             /**
              * @description Draft: the status of the linked control (implemented → implemented, in progress → partial, open → not_started). Approved version: the snapshot frozen at approval. `planned` only occurs in snapshots approved before the status came from the control.
@@ -31015,7 +31071,7 @@ export interface components {
              */
             implementation_status: "not_started" | "planned" | "partial" | "implemented";
             /**
-             * @description control = live from the linked control; snapshot = frozen at approval; soa = no control linked, stored value.
+             * @description control = status, title, applicability and exclusion reason live from the linked control; snapshot = frozen at approval; soa = no control linked, stored value.
              * @enum {string}
              */
             status_source: "control" | "snapshot" | "soa";

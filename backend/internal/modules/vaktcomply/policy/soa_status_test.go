@@ -70,6 +70,28 @@ func TestResolveSoAEntry_DraftWithoutControlKeepsStored(t *testing.T) {
 	assert.Nil(t, e.LinkedControlID)
 }
 
+// ADR-0094: Im Entwurf liest die SoA auch die Anwendbarkeit und die
+// Ausschlussbegründung aus der Kontrolle — nicht aus ck_soa_entries.
+func TestResolveSoAEntry_DraftReadsApplicabilityFromControl(t *testing.T) {
+	e := SoADedicatedEntry{ControlRef: "A.7.4", Applicable: true, ExclusionReason: ""}
+	resolveSoAEntry(&e, false, &soaControlLink{ID: "ctrl-1", FrameworkID: "fw-1", NotApplicable: true, Reason: "nur Homeoffice"})
+	assert.False(t, e.Applicable, "Kontrolle nicht anwendbar → SoA-Entwurf ausgeschlossen")
+	assert.Equal(t, "nur Homeoffice", e.ExclusionReason)
+
+	// Gegenrichtung: in ck_soa_entries steht noch ein alter Ausschluss, die Kontrolle ist anwendbar.
+	e = SoADedicatedEntry{ControlRef: "A.7.4", Applicable: false, ExclusionReason: "alt"}
+	resolveSoAEntry(&e, false, &soaControlLink{ID: "ctrl-1", FrameworkID: "fw-1"})
+	assert.True(t, e.Applicable, "Kontrolle anwendbar → SoA-Entwurf anwendbar")
+	assert.Empty(t, e.ExclusionReason)
+}
+
+func TestResolveSoAEntry_ApprovedKeepsApplicabilitySnapshot(t *testing.T) {
+	e := SoADedicatedEntry{ControlRef: "A.7.4", Applicable: false, ExclusionReason: "bei Freigabe"}
+	resolveSoAEntry(&e, true, &soaControlLink{ID: "ctrl-1", FrameworkID: "fw-1"})
+	assert.False(t, e.Applicable, "freigegebene Version behält ihren Ausschluss")
+	assert.Equal(t, "bei Freigabe", e.ExclusionReason)
+}
+
 // summarizeSoA follows the shared counting rule (ReadinessScore): implemented
 // counts fully, partial half; excluded entries are outside the denominator.
 func TestSummarizeSoA_CountingRule(t *testing.T) {
@@ -88,6 +110,24 @@ func TestSummarizeSoA_CountingRule(t *testing.T) {
 	assert.Equal(t, 1, s.NotStartedCount)
 	assert.InDelta(t, ReadinessScore(1, 1, 4), s.ImplementationPct, 0.0001)
 	assert.InDelta(t, 37.5, s.ImplementationPct, 0.0001)
+}
+
+// SoAApplicabilityDiffers entscheidet, ob ein SoA-Speichern die Anwendbarkeit
+// der Kontrolle ändern will (dann Kontroll-Pfad mit Freigabepflicht) oder nur
+// SoA-eigene Felder (dann frei).
+func TestSoAApplicabilityDiffers(t *testing.T) {
+	live := func(applicable bool, reason string) SoADedicatedEntry {
+		return SoADedicatedEntry{Applicable: applicable, ExclusionReason: reason}
+	}
+	in := func(applicable bool, reason string) UpdateSoAEntryInput {
+		return UpdateSoAEntryInput{Applicable: applicable, ExclusionReason: reason, Justification: "egal"}
+	}
+	assert.False(t, SoAApplicabilityDiffers(live(true, ""), in(true, "")), "nur Begründung der Aufnahme geändert")
+	assert.False(t, SoAApplicabilityDiffers(live(true, ""), in(true, "Rest aus altem Ausschluss")), "anwendbar trägt keine Ausschlussbegründung")
+	assert.True(t, SoAApplicabilityDiffers(live(true, ""), in(false, "Homeoffice")), "Ausschluss")
+	assert.True(t, SoAApplicabilityDiffers(live(false, "Homeoffice"), in(true, "")), "Wiedereinschluss")
+	assert.True(t, SoAApplicabilityDiffers(live(false, "alt"), in(false, "neu")), "geänderte Ausschlussbegründung")
+	assert.False(t, SoAApplicabilityDiffers(live(false, "gleich"), in(false, "gleich")))
 }
 
 func TestSummarizeSoA_Empty(t *testing.T) {

@@ -38,6 +38,9 @@ interface SoADedicatedEntry {
   control_ref: string
   control_name: string
   control_group: string
+  // Draft with a linked control: applicable and exclusion_reason are the
+  // control's (not_applicable / not_applicable_reason, ADR-0094), like the
+  // status; an approved version shows them as frozen at approval.
   applicable: boolean
   justification?: string
   exclusion_reason?: string
@@ -119,6 +122,11 @@ function useUpdateSoAEntry() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['vaktcomply', 'soa-dedicated'] })
       void qc.invalidateQueries({ queryKey: ['vaktcomply', 'soa-dedicated-summary'] })
+      // The applicability of a linked entry is saved on the control (ADR-0094):
+      // control page, framework counts and dashboard change with it.
+      void qc.invalidateQueries({ queryKey: ['vaktcomply', 'controls'] })
+      void qc.invalidateQueries({ queryKey: ['vaktcomply', 'frameworks'] })
+      void qc.invalidateQueries({ queryKey: ['dashboard'] })
     },
   })
 }
@@ -134,11 +142,15 @@ function useApproveSoA() {
 }
 
 // policy.UpdateSoAEntryInput — same name as the Go struct so the gate can pair
-// them. The PUT is a FULL overwrite — the handler
+// them. For an entry linked to a control the server sets `applicable` and
+// `exclusion_reason` on the control (same path and approval rule as PATCH
+// /controls/:id, ADR-0094). The PUT is a FULL overwrite — the handler
 // writes every one of these columns unconditionally (repository_soa_dedicated.go:
 // UpdateSoAEntry), so a field the dialog does not carry through is a field the
 // save DELETES. `notes` and `ck_control_id` are therefore round-tripped even
-// though the dialog does not edit them. The implementation status is NOT part
+// though the dialog does not edit them; the server rejects a ck_control_id
+// other than the linked control (422 CK_SOA_LINK_CHANGE_FORBIDDEN — re-linking
+// through the SoA is not allowed, ADR-0094). The implementation status is NOT part
 // of it any more: it belongs to the control and is saved there (see
 // ControlStatusChoice below).
 interface UpdateSoAEntryInput {
@@ -212,6 +224,13 @@ export default function SoAPage() {
     in_progress: t('vaktcomply.controlDetailPage.statusInProgress'),
     implemented: t('vaktcomply.controlDetailPage.statusImplemented'),
   }
+  // The applicability of a linked entry is a control status (ADR-0094): with
+  // approval_required, non-admins request it on the control page.
+  const applicabilityNeedsApproval = statusNeedsApproval && !!editEntry?.linked_control_id
+  // An approved version shows the frozen state; saving opens a new draft. The
+  // server never writes that frozen state back to the control (ADR-0094) —
+  // only an applicability changed here goes to the control.
+  const versionApproved = summary?.status === 'approved'
   const currentControlStatus = linkedControl ? toControlStatusChoice(linkedControl.status) : null
   const statusEditable = !!linkedControl && !linkedControl.not_applicable && !statusNeedsApproval
 
@@ -240,7 +259,10 @@ export default function SoAPage() {
   function saveSoAEntry(entry: SoADedicatedEntry) {
     updateMut.mutate(
       { ref: entry.control_ref, input: editForm },
-      { onSuccess: () => { setEditEntry(null); } },
+      {
+        onSuccess: () => { setEditEntry(null); },
+        onError: (err) => toast(handleApiError(err), 'error'),
+      },
     )
   }
 
@@ -504,6 +526,7 @@ export default function SoAPage() {
               <Select
                 value={editForm.applicable ? 'yes' : 'no'}
                 onValueChange={(v) => { setEditForm(f => ({ ...f, applicable: v === 'yes' })); }}
+                disabled={applicabilityNeedsApproval}
               >
                 <SelectTrigger>
                   <SelectValue />
@@ -513,6 +536,18 @@ export default function SoAPage() {
                   <SelectItem value="no">{t('vaktcomply.soaPage.editApplicableNo')}</SelectItem>
                 </SelectContent>
               </Select>
+              {editEntry?.linked_control_id && (
+                <p className="text-xs text-muted" data-testid="soa-applicability-hint">
+                  {applicabilityNeedsApproval
+                    ? t('vaktcomply.soaPage.applicabilityApprovalRequired')
+                    : t('vaktcomply.soaPage.applicabilityFromControlHint')}
+                </p>
+              )}
+              {editEntry?.linked_control_id && versionApproved && (
+                <p className="text-xs text-muted" data-testid="soa-approved-version-hint">
+                  {t('vaktcomply.soaPage.applicabilityApprovedVersionHint')}
+                </p>
+              )}
             </div>
             {editForm.applicable ? (
               <>
@@ -581,6 +616,7 @@ export default function SoAPage() {
                 <Textarea
                   rows={3}
                   placeholder={t('vaktcomply.soaPage.editPlaceholderJustificationExcluded')}
+                  disabled={applicabilityNeedsApproval}
                   value={editForm.exclusion_reason}
                   onChange={(e) => { setEditForm(f => ({ ...f, exclusion_reason: e.target.value })); }}
                 />

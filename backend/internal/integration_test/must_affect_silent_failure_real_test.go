@@ -50,8 +50,8 @@ func TestMustAffect_SilentFailureHandlersReturnNotFound(t *testing.T) {
 		{"vaktcomply UpdateIncidentReportability (assess-reportability phantom)", func() error {
 			return complyRepo.UpdateIncidentReportability(ctx, org, id, "not_required", "", false, []byte("{}"))
 		}},
-		{"vaktcomply/policy UpdateSoAApplicability", func() error {
-			return policyRepo.UpdateSoAApplicability(ctx, org, id, true, "", "")
+		{"vaktcomply/policy UpdateSoAJustifications", func() error {
+			return policyRepo.UpdateSoAJustifications(ctx, org, id, "", "")
 		}},
 		{"vaktcomply/risk LinkAssetToPNA", func() error {
 			return riskRepo.LinkAssetToPNA(ctx, org, id, nil)

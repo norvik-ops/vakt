@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-pdf/fpdf"
+	"github.com/jackc/pgx/v5"
 	"github.com/rs/zerolog/log"
 
 	"github.com/matharnica/vakt/internal/shared/pdfutil"
@@ -23,6 +24,25 @@ var ErrSoANotInitialized = errors.New("SoA not initialized — call POST /soa/in
 
 // ErrExclusionReasonRequired is returned when applicable=false entries lack an exclusion_reason.
 var ErrExclusionReasonRequired = errors.New("all excluded controls must have an exclusion_reason")
+
+// ErrSoAApplicabilityOnControl meldet: Der Eintrag ist mit einer Kontrolle
+// verknüpft, und die Anfrage will Anwendbarkeit oder Ausschlussbegründung
+// anders setzen, als die Kontrolle sie trägt. Beides gehört der Kontrolle
+// (ADR-0094); ohne Aufrufer (UpdateDedicatedSoAEntry) darf die SoA es nicht
+// ändern. Mit Aufrufer läuft es über UpdateDedicatedSoAEntryDecided.
+var ErrSoAApplicabilityOnControl = errors.New("applicability of a linked SoA entry is set on its control")
+
+// ErrSoALinkChangeForbidden meldet: Die Anfrage nennt in ck_control_id eine
+// andere Kontrolle als die, mit der der Eintrag verknüpft ist. Umhängen über
+// die SoA ist für alle verboten (Entscheid 2026-12-05, ADR-0094) — es würde
+// still ändern, aus welcher Kontrolle die SoA ihren Stand liest.
+var ErrSoALinkChangeForbidden = errors.New("ck_control_id of a SoA entry cannot be changed")
+
+// ErrSoAExclusionReasonMissing meldet: applicable=false ohne exclusion_reason.
+var ErrSoAExclusionReasonMissing = errors.New("exclusion_reason is required when applicable = false")
+
+// ErrSoAEntryNotFound meldet: kein Eintrag mit dieser control_ref in der aktuellen Version.
+var ErrSoAEntryNotFound = errors.New("SoA entry not found")
 
 // InitDedicatedSoA creates version 1 with all 93 Annex A controls for the org.
 // It is idempotent — calling it again when entries exist is a no-op.
@@ -68,38 +88,140 @@ func (s *Service) GetDedicatedSoAEntry(ctx context.Context, orgID, controlRef st
 	return s.repo.GetSoAEntry(ctx, orgID, controlRef, version)
 }
 
-// UpdateDedicatedSoAEntry updates a single entry. Returns an error if the current version is approved.
+func normLink(p *string) *string {
+	if p == nil || *p == "" {
+		return nil
+	}
+	return p
+}
+
+// UpdateDedicatedSoAEntry writes the SoA-owned fields of a single entry without
+// an actor. It cannot change the applicability of an entry linked to a control
+// (ErrSoAApplicabilityOnControl); see UpdateDedicatedSoAEntryDecided.
 func (s *Service) UpdateDedicatedSoAEntry(ctx context.Context, orgID, controlRef string, in UpdateSoAEntryInput) error {
+	_, err := s.UpdateDedicatedSoAEntryDecided(ctx, orgID, controlRef, in, nil)
+	return err
+}
+
+// UpdateDedicatedSoAEntryDecided speichert einen SoA-Eintrag (PUT
+// /soa/entries/:control_ref, ADR-0094).
+//
+// Verglichen wird mit dem Stand, den die Seite zeigt (GetSoAEntry): im
+// Entwurf der Live-Stand der verknüpften Kontrolle, in einer freigegebenen
+// Version der eingefrorene Stand.
+//
+//   - ck_control_id: Eine andere Kontrolle als die verknüpfte →
+//     ErrSoALinkChangeForbidden. Fehlt das Feld (oder ist es leer), bleibt die
+//     gespeicherte Verknüpfung.
+//   - Freigegebene Version: Entsprechen Anwendbarkeit und Begründung dem
+//     eingefrorenen Stand, wird die Kontrolle NIE geschrieben (Entscheid
+//     2026-12-05) — so lassen sich Notizen, Begründung und Nachweis-Referenz
+//     ändern, ohne dass der eingefrorene Stand die Kontrolle überschreibt.
+//     Weicht die Anfrage davon ab, ist das eine bewusste neue Anwendbarkeit:
+//     Sie gilt für den neuen Entwurf und damit für die Kontrolle, wie im
+//     Entwurf. Gleicht sie dem Live-Stand, bleibt die Kontrolle unberührt.
+//   - Entwurf mit verknüpfter Kontrolle: Weicht die Anfrage vom Live-Stand ab,
+//     wird die Anwendbarkeit an der Kontrolle gesetzt. decide entscheidet unter
+//     Zeilensperre (Freigabepflicht); decide == nil verbietet das
+//     (ErrSoAApplicabilityOnControl).
+//
+// Kontrolle, neue Entwurfsversion und SoA-Eintrag werden in EINER Transaktion
+// geschrieben: scheitert ein Schritt, bleibt nichts davon stehen. Die Rückgabe
+// nennt, was sich an der Kontrolle geändert hat (nil = nichts); Changelog und
+// Audit-Log schreibt der Aufrufer erst danach, also nur bei Erfolg.
+func (s *Service) UpdateDedicatedSoAEntryDecided(ctx context.Context, orgID, controlRef string, in UpdateSoAEntryInput, decide StatusDecider) (*SoAControlChange, error) {
 	version, err := s.repo.GetCurrentSoAVersion(ctx, orgID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if version == 0 {
-		return ErrSoANotInitialized
+		return nil, ErrSoANotInitialized
 	}
-
-	// If not applicable, exclusion_reason is required for save
 	if !in.Applicable && strings.TrimSpace(in.ExclusionReason) == "" {
-		return errors.New("exclusion_reason is required when applicable = false")
+		return nil, ErrSoAExclusionReasonMissing
 	}
 
-	// If current version is approved, create a new draft first
-	versions, err := s.repo.ListSoAVersions(ctx, orgID)
+	approved, err := s.repo.isSoAVersionApproved(ctx, orgID, version)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if len(versions) > 0 && versions[0].Status == "approved" {
-		newVersion := version + 1
-		if err := s.repo.CreateSoAVersion(ctx, orgID, newVersion); err != nil {
-			return fmt.Errorf("create draft version: %w", err)
-		}
-		if err := s.repo.CopyVersionEntries(ctx, orgID, version, newVersion); err != nil {
-			return fmt.Errorf("copy version entries: %w", err)
-		}
-		version = newVersion
+	shown, err := s.repo.GetSoAEntry(ctx, orgID, controlRef, version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrSoAEntryNotFound
+	}
+	if err != nil {
+		return nil, err
 	}
 
-	return s.repo.UpdateSoAEntry(ctx, orgID, controlRef, version, in)
+	if req := normLink(in.CKControlID); req != nil {
+		if shown.LinkedControlID == nil || *req != *shown.LinkedControlID {
+			return nil, ErrSoALinkChangeForbidden
+		}
+	} else {
+		in.CKControlID = shown.CKControlID
+	}
+	linked := shown.LinkedControlID != nil
+
+	var ctl *soaControlWrite
+	if linked && SoAApplicabilityDiffers(*shown, in) {
+		// Im Entwurf ist shown der Live-Stand. In einer freigegebenen Version ist
+		// shown eingefroren; die Anfrage weicht also bewusst davon ab, und
+		// setApplicabilityLocked vergleicht unter Sperre noch mit dem Live-Stand.
+		if decide == nil {
+			return nil, ErrSoAApplicabilityOnControl
+		}
+		ctl = &soaControlWrite{
+			ControlID:     *shown.LinkedControlID,
+			NotApplicable: !in.Applicable,
+			Reason:        in.ExclusionReason,
+			Decide:        decide,
+		}
+	}
+
+	change, err := s.repo.UpdateSoAEntryTx(ctx, orgID, controlRef, version, approved, in, !linked, ctl)
+	if err != nil {
+		return nil, err
+	}
+	if change != nil {
+		ctrl, err := s.afterStatusWrite(ctx, orgID, change.ControlID, change.After, true)
+		if err != nil {
+			return nil, err
+		}
+		change.Title = ctrl.Title
+	}
+	return change, nil
+}
+
+// SetControlApplicabilityDecided setzt Anwendbarkeit und (bei einem
+// Ausschluss) die Ausschlussbegründung einer Kontrolle und dazu die beiden
+// SoA-Begründungstexte ihrer Legacy-Spalten — in einer Transaktion, unter
+// Zeilensperre (PATCH /soa/:control_id, ADR-0094). Verantwortlicher,
+// Reifegrad, Fälligkeit und manual_status werden nicht geschrieben.
+func (s *Service) SetControlApplicabilityDecided(ctx context.Context, orgID, controlID string, applicable bool, reason, justYes, justNo string, decide StatusDecider) (*SoAControlChange, error) {
+	change, err := s.repo.SetControlApplicabilityTx(ctx, orgID, &soaControlWrite{
+		ControlID: controlID, NotApplicable: !applicable, Reason: reason, Decide: decide,
+	}, justYes, justNo)
+	if err != nil {
+		return nil, err
+	}
+	if change != nil {
+		ctrl, err := s.afterStatusWrite(ctx, orgID, change.ControlID, change.After, true)
+		if err != nil {
+			return nil, err
+		}
+		change.Title = ctrl.Title
+	}
+	return change, nil
+}
+
+// SoAApplicabilityDiffers says whether in sets applicability or exclusion
+// reason differently from the (live) entry. The reason only counts for an
+// exclusion; an applicable entry carries none.
+func SoAApplicabilityDiffers(live SoADedicatedEntry, in UpdateSoAEntryInput) bool {
+	if live.Applicable != in.Applicable {
+		return true
+	}
+	return !in.Applicable && live.ExclusionReason != in.ExclusionReason
 }
 
 // ApproveDedicatedSoA approves the current draft version.
@@ -113,18 +235,22 @@ func (s *Service) ApproveDedicatedSoA(ctx context.Context, orgID, approverID str
 		return ErrSoANotInitialized
 	}
 
-	missing, err := s.repo.CountExcludedWithoutReason(ctx, orgID, version)
-	if err != nil {
-		return err
-	}
-	if missing > 0 {
-		return fmt.Errorf("%w: %d excluded controls have no reason", ErrExclusionReasonRequired, missing)
-	}
-
-	// The draft shows the live control status; approval freezes exactly that.
+	// The draft shows the live control state (status and applicability);
+	// approval checks and freezes exactly that. Counting the stored column
+	// instead would miss an exclusion set on the control — e.g. one granted by
+	// an approval request, which carries no reason.
 	entries, err := s.repo.ListSoAEntries(ctx, orgID, version)
 	if err != nil {
 		return err
+	}
+	missing := 0
+	for _, e := range entries {
+		if !e.Applicable && strings.TrimSpace(e.ExclusionReason) == "" {
+			missing++
+		}
+	}
+	if missing > 0 {
+		return fmt.Errorf("%w: %d excluded controls have no reason", ErrExclusionReasonRequired, missing)
 	}
 	return s.repo.ApproveSoAVersion(ctx, orgID, version, approverID, entries)
 }

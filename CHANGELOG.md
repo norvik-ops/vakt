@@ -22,6 +22,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Fälligkeit keinen Status mehr mit — so bleibt das auch für Kontrollen änderbar, die per
   Sammeländerung oder NIS2-Assistent auf „nicht umgesetzt“ bzw. „teilweise“ stehen.
 
+### Behoben
+- **Ein Ausschluss in der Anwendbarkeitserklärung (SoA) zählt jetzt überall als „nicht
+  anwendbar".** Bisher landete „Nein — nicht anwendbar" nur in der SoA; Kontrolle,
+  Framework-Übersicht, Dashboard, Audit-Paket (`controls.csv`) und Compliance-PDF zählten die
+  Kontrolle weiter als offene Lücke. Jetzt setzt der SoA-Dialog Anwendbarkeit und Begründung an
+  der Kontrolle — über denselben Weg wie die Kontrollseite, mit Änderungshistorie,
+  Audit-Log und Freigabepflicht. Der SoA-Entwurf zeigt den Stand der Kontrollen, die Freigabe
+  friert ihn ein; ältere freigegebene Versionen bleiben, wie sie sind. Mit Freigabepflicht
+  beantragen Nicht-Admins das Ein- oder Ausschließen auf der Kontrollseite. Bearbeiten einer
+  freigegebenen Version schreibt deren eingefrorenen Stand nie an die Kontrolle zurück — nur
+  eine bewusst geänderte Anwendbarkeit gilt für den neuen Entwurf. Kontrolle und SoA werden in
+  einer Transaktion gespeichert; die Verknüpfung mit der Kontrolle lässt sich über die SoA nicht
+  umhängen (422). Unbekannte Speicherfehler zeigen eine allgemeine Meldung statt interner
+  Details. (ADR-0094)
+- **`PATCH /vaktcomply/soa/:control_id` umgeht die Freigabepflicht nicht mehr.** Die ältere
+  SoA-Schnittstelle setzte „nicht anwendbar" direkt; sie läuft jetzt über den Kontroll-Service
+  (403 `CK_APPROVAL_REQUIRED` für Nicht-Admins mit Freigabepflicht).
+
 ### Geändert
 - **Pro-Bestellung auf vakt.norvikops.de wieder geöffnet.** Preisseite und `/angebot` zeigen
   wieder das Bestellformular statt „Bestellungen sind gerade pausiert“. Seit 2026-10-12 pausiert,

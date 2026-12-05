@@ -30,6 +30,7 @@ type soaControlLink struct {
 	FrameworkID   string
 	Title         string
 	NotApplicable bool
+	Reason        string
 	ManualStatus  string
 	EvidenceCount int
 }
@@ -55,10 +56,13 @@ func SoAStatusFromControl(notApplicable bool, manualStatus string, evidenceCount
 	}
 }
 
-// resolveSoAEntry sets ImplementationStatus, ControlName and StatusSource of e.
+// resolveSoAEntry sets ImplementationStatus, ControlName, Applicable,
+// ExclusionReason and StatusSource of e.
 //
 //   - approved version: the stored values stay untouched (snapshot);
-//   - draft with a linked control: status and title of the control;
+//   - draft with a linked control: status, title, applicability and the
+//     exclusion reason of the control (ADR-0094: the applicability is set on
+//     the control, like the status — one source);
 //   - draft without a control: the stored values (nothing else to read).
 //
 // The linked control is reported in every case, so the page can link to it.
@@ -74,6 +78,11 @@ func resolveSoAEntry(e *SoADedicatedEntry, versionApproved bool, link *soaContro
 	case link != nil:
 		e.StatusSource = SoAStatusSourceControl
 		e.ImplementationStatus = SoAStatusFromControl(link.NotApplicable, link.ManualStatus, link.EvidenceCount)
+		e.Applicable = !link.NotApplicable
+		e.ExclusionReason = ""
+		if link.NotApplicable {
+			e.ExclusionReason = link.Reason
+		}
 		if link.Title != "" {
 			e.ControlName = link.Title
 		}

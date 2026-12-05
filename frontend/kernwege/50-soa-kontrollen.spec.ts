@@ -275,7 +275,6 @@ test.describe('KW6 Anwendbarkeit & Kontrollen', () => {
 
     // 3. Befund: überall dieselbe Zählung wie in der SoA. Heute rot (R1-KW-113).
     expect(frameworkId).toMatch(UUID)
-    test.fail(true, 'R1-KW-113: SoA-Ausschluss schreibt nur ck_soa_entries — Kontrolle, Framework-Kopf, Dashboard, controls.csv und Compliance-PDF zählen die Kontrolle weiter als anwendbar')
     expect.soft(controlNA, 'GET /controls/:id: not_applicable wie in der SoA').toEqual({ 'A.7.3': true, 'A.7.4': true })
     expect.soft(headNA, 'Framework-Kopf „Nicht anwendbar" = SoA „Ausgeschlossen"').toBe(soaExcluded)
     expect.soft(headApplicable, 'Framework-Kopf „X / Y umgesetzt": Y = 93 − ausgeschlossen').toBe(93 - soaExcluded)

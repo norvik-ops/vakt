@@ -89,7 +89,7 @@ func TestCSVFormulaInjection_SoAAndAuditPackage(t *testing.T) {
 
 	t.Run("SoA-Export", func(t *testing.T) {
 		// Der Schreibweg, den der Befund benutzt hat: PATCH /vaktcomply/soa/:id.
-		require.NoError(t, svc.UpdateSoAApplicability(ctx, orgID, ctrlID, true, payload, ""))
+		require.NoError(t, svc.UpdateSoAApplicabilityAs(ctx, orgID, ctrlID, vaktcomply.ControlActor{IsAdmin: true}, true, payload, ""))
 
 		// Beweis, dass die Nutzlast wirklich in der Datenbank steht — sonst
 		// koennte die Zusicherung unten auch bei einem leeren Export gruen sein.

@@ -1757,9 +1757,19 @@ components:
         control_ref: { type: string, example: "A.5.2" }
         control_name: { type: string, description: "Draft: title of the linked control; approved version: title frozen at approval." }
         control_group: { type: string, enum: ["5", "6", "7", "8"] }
-        applicable: { type: boolean }
+        applicable:
+          type: boolean
+          description: >-
+            Draft with a linked control: NOT not_applicable of the control
+            (ADR-0094). Approved version: frozen at approval. No control
+            linked: the stored value.
         justification: { type: string }
-        exclusion_reason: { type: string }
+        exclusion_reason:
+          type: string
+          description: >-
+            Draft with a linked control: not_applicable_reason of the control
+            when it is not applicable, else empty (ADR-0094). Approved version:
+            frozen at approval.
         implementation_status:
           type: string
           enum: [not_started, planned, partial, implemented]
@@ -1771,7 +1781,7 @@ components:
         status_source:
           type: string
           enum: [control, snapshot, soa]
-          description: "control = live from the linked control; snapshot = frozen at approval; soa = no control linked, stored value."
+          description: "control = status, title, applicability and exclusion reason live from the linked control; snapshot = frozen at approval; soa = no control linked, stored value."
         linked_control_id: { type: string, format: uuid }
         linked_framework_id: { type: string, format: uuid }
         manually_set: { type: boolean, deprecated: true }
@@ -5343,10 +5353,24 @@ paths:
     put:
       summary: Update SoA entry (applicability, justification, exclusion reason, evidence reference)
       description: >-
-        Updates the SoA-owned fields. The implementation status is not stored
-        here: it is the status of the linked control (PATCH
-        /vaktcomply/controls/{id}). `implementation_status` and `manually_set`
-        are still accepted for compatibility and ignored.
+        Updates the SoA-owned fields (justification, evidence reference,
+        notes). The implementation status is not stored here: it is the status
+        of the linked control (PATCH /vaktcomply/controls/{id}).
+        `implementation_status` and `manually_set` are still accepted for
+        compatibility and ignored. For an entry linked to a control,
+        `applicable` and `exclusion_reason` belong to the control (ADR-0094).
+        The request is compared with what the entry shows: in a draft the live
+        state of the control, in an approved version the state frozen at
+        approval. If it differs, applicability and exclusion reason are set on
+        the control with the same approval rule as PATCH
+        /vaktcomply/controls/{id}; control, new draft version and SoA entry
+        are written in one transaction, change log and audit log only after
+        it succeeded. If it equals the frozen state of an approved version,
+        the control is never written — notes and the other SoA-owned fields
+        can be saved without moving the control. Without a linked control
+        they stay SoA-owned. Editing an approved version opens a new draft.
+        `ck_control_id` cannot be changed through the SoA: omit it (or send
+        null) to keep the link, or send the linked control.
       tags: [vaktcomply]
       requestBody:
         required: true
@@ -5360,12 +5384,46 @@ paths:
                 exclusion_reason: { type: string }
                 implementation_status: { type: string, enum: [not_started, planned, partial, implemented], deprecated: true, description: "Ignored." }
                 manually_set: { type: boolean, deprecated: true, description: "Ignored." }
-                ck_control_id: { type: string }
+                ck_control_id:
+                  type: string
+                  nullable: true
+                  description: >-
+                    Round-trip only. Null or absent keeps the stored link; any
+                    other control than the linked one is rejected with 422
+                    CK_SOA_LINK_CHANGE_FORBIDDEN (no re-linking through the SoA).
                 evidence_reference: { type: string }
                 notes: { type: string }
       responses:
-        '200':
-          description: Updated SoA entry
+        '204':
+          description: SoA entry updated
+        '400':
+          description: >-
+            Invalid input; code CK_SOA_EXCLUSION_REASON_MISSING: excluded
+            without exclusion_reason
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: >-
+            Forbidden — requires Admin or SecurityAnalyst; or code
+            CK_APPROVAL_REQUIRED: the organisation has approval_required set
+            and a non-admin tried to include or exclude a linked control or
+            change its exclusion reason. Request it on the control page.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: SoA not initialized (CK_SOA_NOT_INITIALIZED) or unknown control_ref (CK_SOA_ENTRY_NOT_FOUND)
+        '422':
+          description: CK_SOA_LINK_CHANGE_FORBIDDEN — ck_control_id names another control than the linked one; re-linking through the SoA is not allowed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: CK_SOA_UPDATE_FAILED — the entry could not be saved; nothing was written (details only in the server log)
 
   # --- Sprint 68: Interessierte Parteien (ISO 27001 Clause 4.2) ---
 
@@ -25673,6 +25731,13 @@ paths:
   /vaktcomply/soa/{control_id}:
     patch:
       summary: Set SoA applicability and justifications for a control
+      description: >-
+        Legacy column-based SoA interface. The applicability is set on the
+        control through the same service path as PATCH
+        /vaktcomply/controls/{id} (approval rule, change log, audit log;
+        ADR-0094); `justification_not_applicable` becomes the control's
+        exclusion reason. Both justification texts are also kept in the
+        control's SoA columns.
       tags:
       - vaktcomply
       parameters:
@@ -25704,7 +25769,16 @@ paths:
         '401':
           description: Unauthorized
         '403':
-          description: Forbidden — requires Admin or SecurityAnalyst
+          description: >-
+            Forbidden — requires Admin or SecurityAnalyst; or code
+            CK_APPROVAL_REQUIRED: the organisation has approval_required set
+            and a non-admin tried to change the applicability.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Control not found
 
   /vaktcomply/supplier/{token}:
     get:

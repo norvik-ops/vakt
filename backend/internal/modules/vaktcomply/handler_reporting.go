@@ -252,7 +252,17 @@ func (h *Handler) UpdateSoAApplicability(c echo.Context) error {
 	if err := c.Bind(&in); err != nil {
 		return errResp(c, http.StatusBadRequest, "invalid request body", "CK_BAD_REQUEST")
 	}
-	if err := h.service.UpdateSoAApplicability(c.Request().Context(), orgID(c), c.Param("control_id"), in.Applicable, in.JustificationApplicable, in.JustificationNotApplicable); err != nil {
+	actor, err := h.controlActor(c)
+	if err != nil {
+		log.Error().Err(err).Msg("check admin role for soa applicability")
+		return errResp(c, http.StatusInternalServerError, "role check failed", "CK_INTERNAL")
+	}
+	// ADR-0094: die Anwendbarkeit läuft über den Kontroll-Service (Freigabepflicht,
+	// Changelog, Audit-Log) statt direkt nach ck_controls.
+	if err := h.service.UpdateSoAApplicabilityAs(c.Request().Context(), orgID(c), c.Param("control_id"), actor, in.Applicable, in.JustificationApplicable, in.JustificationNotApplicable); err != nil {
+		if errors.Is(err, ErrControlStatusNeedsApproval) {
+			return approvalRequiredResp(c)
+		}
 		if isNotFound(err) { // S131-A1: 0 rows = control does not exist → 404 (sibling /controls/:id/soa already did this)
 			return errResp(c, http.StatusNotFound, "control not found", "CK_CONTROL_NOT_FOUND")
 		}
@@ -308,14 +318,48 @@ func (h *Handler) UpdateDedicatedSoAEntry(c echo.Context) error {
 	if err := h.validate.Struct(in); err != nil {
 		return c.JSON(http.StatusUnprocessableEntity, map[string]string{"error": "Ungültige Eingabe", "code": "VALIDATION_ERROR"})
 	}
-	if err := h.service.UpdateDedicatedSoAEntry(c.Request().Context(), orgID(c), c.Param("control_ref"), in); err != nil {
+	actor, err := h.controlActor(c)
+	if err != nil {
+		log.Error().Err(err).Msg("check admin role for soa entry update")
+		return errResp(c, http.StatusInternalServerError, "role check failed", "CK_INTERNAL")
+	}
+	// ADR-0094: Anwendbarkeit und Ausschlussbegründung eines verknüpften Eintrags
+	// gehen an die Kontrolle, über denselben Weg wie PATCH /controls/:id.
+	if err := h.service.UpdateDedicatedSoAEntryAs(c.Request().Context(), orgID(c), c.Param("control_ref"), actor, in); err != nil {
+		if errors.Is(err, ErrControlStatusNeedsApproval) {
+			return soaApprovalRequiredResp(c)
+		}
 		if errors.Is(err, ErrSoANotInitialized) {
 			return errResp(c, http.StatusNotFound, err.Error(), "CK_SOA_NOT_INITIALIZED")
 		}
-		log.Error().Err(err).Msg("update dedicated soa entry")
-		return errResp(c, http.StatusBadRequest, err.Error(), "CK_SOA_UPDATE_FAILED")
+		if errors.Is(err, ErrSoALinkChangeForbidden) {
+			return errResp(c, http.StatusUnprocessableEntity,
+				"Die Verknüpfung eines SoA-Eintrags mit seiner Kontrolle lässt sich in der SoA nicht ändern.",
+				"CK_SOA_LINK_CHANGE_FORBIDDEN")
+		}
+		if errors.Is(err, ErrSoAEntryNotFound) {
+			return errResp(c, http.StatusNotFound, "SoA entry not found", "CK_SOA_ENTRY_NOT_FOUND")
+		}
+		if errors.Is(err, ErrSoAExclusionReasonMissing) {
+			return errResp(c, http.StatusBadRequest,
+				"Für „nicht anwendbar“ ist eine Ausschlussbegründung Pflicht.",
+				"CK_SOA_EXCLUSION_REASON_MISSING")
+		}
+		// Alles Übrige (etwa ein Datenbankfehler) geht nur ins Log, nicht an den
+		// Client — keine internen Details nach außen.
+		log.Error().Err(err).Str("control_ref", c.Param("control_ref")).Msg("update dedicated soa entry")
+		return errResp(c, http.StatusInternalServerError, "SoA-Eintrag konnte nicht gespeichert werden.", "CK_SOA_UPDATE_FAILED")
 	}
 	return c.NoContent(http.StatusNoContent)
+}
+
+// soaApprovalRequiredResp antwortet, wenn ein Nicht-Admin bei approval_required
+// in der SoA eine Kontrolle aus- oder einschließen will. Die Anwendbarkeit
+// gehört der Kontrolle (ADR-0094); dort läuft der Freigabeantrag.
+func soaApprovalRequiredResp(c echo.Context) error {
+	return errResp(c, http.StatusForbidden,
+		"Die Anwendbarkeit gehört zur Kontrolle und braucht in dieser Organisation eine Freigabe. Bitte auf der Kontrollseite einen Freigabeantrag stellen.",
+		"CK_APPROVAL_REQUIRED")
 }
 
 // ApproveDedicatedSoA handles POST /api/v1/vaktcomply/soa/approve
