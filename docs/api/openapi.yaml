@@ -3802,6 +3802,15 @@ paths:
           description: Controls updated
         '401':
           description: Unauthorized
+        '403':
+          description: >-
+            Forbidden — requires Admin or SecurityAnalyst; or code
+            CK_APPROVAL_REQUIRED: the organisation has approval_required set,
+            and a bulk status change is reserved to admins.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /vaktcomply/controls/{id}:
     get:
@@ -3838,14 +3847,29 @@ paths:
           application/json:
             schema:
               type: object
+              description: >-
+                Partial update. The three status fields (not_applicable, reason,
+                manual_status) are optional: a field that is omitted (or null)
+                keeps its stored value. Sending any of them counts as a status
+                change and is subject to approval_required (403
+                CK_APPROVAL_REQUIRED for non-admins).
               properties:
                 not_applicable:
                   type: boolean
+                  nullable: true
+                  description: Omitted or null keeps the stored value.
                 reason:
                   type: string
+                  nullable: true
+                  description: Reason for not_applicable. Omitted or null keeps the stored value.
                 manual_status:
                   type: string
+                  nullable: true
+                  description: >-
+                    Empty string resets to the evidence-derived status. Omitted
+                    or null keeps the stored value.
                   enum:
+                  - ''
                   - in_progress
                   - implemented
                 maturity_score:
@@ -3947,7 +3971,16 @@ paths:
         '401':
           description: Unauthorized
         '403':
-          description: Forbidden — requires Admin or SecurityAnalyst
+          description: >-
+            Forbidden — requires Admin or SecurityAnalyst; or code
+            CK_APPROVAL_REQUIRED: the organisation has approval_required set and
+            a non-admin tried to change the status (not_applicable,
+            manual_status, or the reason of a not-applicable control). Use
+            POST /vaktcomply/controls/{id}/approval-request instead.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           description: Control not found
         '422':

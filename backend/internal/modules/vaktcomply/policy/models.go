@@ -90,13 +90,40 @@ type RecordReviewInput struct {
 
 // UpdateControlInput holds input for PATCH /vaktcomply/controls/:id.
 // not_applicable takes precedence over manual_status; set manual_status="" to reset to computed.
+//
+// Die drei Statusfelder sind optional: Fehlt eins im Body (nil), bleibt der
+// Wert in der Datenbank unverändert. So kann die Oberfläche Reifegrad,
+// Verantwortlichen oder Fälligkeit speichern, ohne den Status mitzuschicken —
+// sonst müsste sie ihn aus dem wirksamen Status zurückrechnen, und das geht bei
+// manual_status='not_implemented' (Sammeländerung, NIS2-Assistent) schief.
 type UpdateControlInput struct {
-	NotApplicable bool    `json:"not_applicable"`
-	Reason        string  `json:"reason"`
-	ManualStatus  string  `json:"manual_status" validate:"omitempty,oneof=in_progress implemented"`
+	NotApplicable *bool   `json:"not_applicable"`
+	Reason        *string `json:"reason"`
+	ManualStatus  *string `json:"manual_status" validate:"omitnil,max=0|oneof=in_progress implemented"`
 	MaturityScore *int    `json:"maturity_score" validate:"omitempty,min=0,max=3"`
 	Owner         string  `json:"owner"          validate:"omitempty,max=200"`
 	DueDate       *string `json:"due_date"      validate:"omitempty,datetime=2006-01-02"`
+}
+
+// StatusFields legt die gesendeten Statusfelder über den aktuellen Stand:
+// Was die Anfrage nicht mitschickt, bleibt wie in current.
+func (in UpdateControlInput) StatusFields(current ControlStatusFields) ControlStatusFields {
+	next := current
+	if in.NotApplicable != nil {
+		next.NotApplicable = *in.NotApplicable
+	}
+	if in.Reason != nil {
+		next.Reason = *in.Reason
+	}
+	if in.ManualStatus != nil {
+		next.ManualStatus = *in.ManualStatus
+	}
+	return next
+}
+
+// HasStatusFields sagt, ob die Anfrage mindestens ein Statusfeld mitschickt.
+func (in UpdateControlInput) HasStatusFields() bool {
+	return in.NotApplicable != nil || in.Reason != nil || in.ManualStatus != nil
 }
 
 // BulkUpdateControlsInput holds input for PATCH /vaktcomply/controls/bulk.

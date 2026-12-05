@@ -89,6 +89,70 @@ func (r *Repository) UpdateControl(ctx context.Context, orgID, controlID string,
 	return nil
 }
 
+// ControlStatusFields ist der freigabepflichtige Teil einer Kontrolle: die drei
+// Spalten, aus denen ResolveStatus (zusammen mit den Nachweisen) den wirksamen
+// Status bildet und die UpdateCKControl immer gemeinsam schreibt.
+type ControlStatusFields struct {
+	NotApplicable bool
+	Reason        string
+	ManualStatus  string
+}
+
+// UpdateControlLocked schreibt eine Kontrolle wie UpdateControl, liest aber
+// vorher in derselben Transaktion die Statusfelder mit FOR UPDATE und lässt
+// decide entscheiden, welche Statusfelder geschrieben werden (oder abbrechen).
+// So kann zwischen Prüfung und Schreiben kein anderer Schreiber den Status
+// ändern, und die Prüfung arbeitet nie auf einem veralteten Stand.
+func (r *Repository) UpdateControlLocked(ctx context.Context, orgID, controlID string,
+	decide func(current ControlStatusFields) (ControlStatusFields, error),
+	owner string, maturityScore *int, dueDate *string,
+) (ControlStatusFields, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return ControlStatusFields{}, fmt.Errorf("begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op when Commit succeeded
+
+	var cur ControlStatusFields
+	err = tx.QueryRow(ctx, `
+		SELECT not_applicable, COALESCE(not_applicable_reason, ''), COALESCE(manual_status, '')
+		FROM ck_controls
+		WHERE id = $1::uuid AND org_id = $2::uuid
+		FOR UPDATE`, controlID, orgID).Scan(&cur.NotApplicable, &cur.Reason, &cur.ManualStatus)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return ControlStatusFields{}, ErrNotFound
+		}
+		return ControlStatusFields{}, fmt.Errorf("lock control %s: %w", controlID, err)
+	}
+
+	next, err := decide(cur)
+	if err != nil {
+		return ControlStatusFields{}, err
+	}
+
+	n, err := r.q.WithTx(tx).UpdateCKControl(ctx, db.UpdateCKControlParams{
+		ID:            controlID,
+		OrgID:         orgID,
+		NotApplicable: next.NotApplicable,
+		Reason:        ckOptText(next.Reason),
+		ManualStatus:  ckOptText(next.ManualStatus),
+		Owner:         ckOptText(owner),
+		MaturityScore: ckOptIntPtr(maturityScore),
+		DueDate:       ckOptDatePtr(dueDate),
+	})
+	if err != nil {
+		return ControlStatusFields{}, fmt.Errorf("update control: %w", err)
+	}
+	if n == 0 {
+		return ControlStatusFields{}, ErrNotFound
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ControlStatusFields{}, fmt.Errorf("commit control update: %w", err)
+	}
+	return next, nil
+}
+
 // ListControls returns all controls for a framework within an organisation.
 // Uses ListCKControlsPaged with an explicit ceiling of 10 000 rows to prevent
 // silent truncation on large BSI-Grundschutz or custom-control sets.

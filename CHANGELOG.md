@@ -6,6 +6,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Sicherheit
+- **Freigabepflicht für Kontroll-Statusänderungen jetzt auch im Server durchgesetzt.** Ist in
+  der Organisation „Statusänderungen brauchen eine Freigabe“ eingeschaltet, durfte bisher nur
+  die Kontrollseite Nicht-Admins in den Freigabeantrag leiten. Per API (`PATCH
+  /vaktcomply/controls/:id`, `PATCH /vaktcomply/controls/bulk`) und über die Status-Auswahl der
+  Framework-Übersicht konnte ein Sicherheitsanalyst den Status trotzdem direkt ändern, auch auf
+  „nicht anwendbar“. Jetzt antwortet der Server darauf mit 403 (`CK_APPROVAL_REQUIRED`) und
+  einem Hinweis auf den Freigabeantrag. Admins ändern weiter direkt; Reifegrad,
+  Verantwortlicher und Fälligkeit bleiben ohne Freigabe änderbar. Die Sammeländerung ist mit
+  Freigabepflicht nur noch Admins erlaubt.
+- **`PATCH /vaktcomply/controls/:id` nimmt Teil-Updates an.** `not_applicable`, `reason` und
+  `manual_status` sind optional; ein fehlendes Feld bleibt unverändert (bisher setzte es den
+  Wert zurück). Die Kontrollseite schickt beim Speichern von Reifegrad, Verantwortlichem und
+  Fälligkeit keinen Status mehr mit — so bleibt das auch für Kontrollen änderbar, die per
+  Sammeländerung oder NIS2-Assistent auf „nicht umgesetzt“ bzw. „teilweise“ stehen.
+
 ### Geändert
 - **Pro-Bestellung auf vakt.norvikops.de wieder geöffnet.** Preisseite und `/angebot` zeigen
   wieder das Bestellformular statt „Bestellungen sind gerade pausiert“. Seit 2026-10-12 pausiert,

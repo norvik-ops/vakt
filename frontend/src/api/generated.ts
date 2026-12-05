@@ -1913,6 +1913,15 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description Forbidden — requires Admin or SecurityAnalyst; or code CK_APPROVAL_REQUIRED: the organisation has approval_required set, and a bulk status change is reserved to admins. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         trace?: never;
@@ -1965,10 +1974,15 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
-                        not_applicable?: boolean;
-                        reason?: string;
-                        /** @enum {string} */
-                        manual_status?: "in_progress" | "implemented";
+                        /** @description Omitted or null keeps the stored value. */
+                        not_applicable?: boolean | null;
+                        /** @description Reason for not_applicable. Omitted or null keeps the stored value. */
+                        reason?: string | null;
+                        /**
+                         * @description Empty string resets to the evidence-derived status. Omitted or null keeps the stored value.
+                         * @enum {string|null}
+                         */
+                        manual_status?: "" | "in_progress" | "implemented" | null;
                         maturity_score?: number | null;
                         owner?: string;
                         /** Format: date */
@@ -2038,12 +2052,14 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Forbidden — requires Admin or SecurityAnalyst */
+                /** @description Forbidden — requires Admin or SecurityAnalyst; or code CK_APPROVAL_REQUIRED: the organisation has approval_required set and a non-admin tried to change the status (not_applicable, manual_status, or the reason of a not-applicable control). Use POST /vaktcomply/controls/{id}/approval-request instead. */
                 403: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 /** @description Control not found */
                 404: {

@@ -32,7 +32,7 @@ import { Comments } from '../../../shared/components/Comments'
 import { EvidenceFileUpload } from '../components/EvidenceFileUpload'
 import { ControlReviewPanel } from '../components/ControlReviewPanel'
 import { EvidenceExpiryBadge } from '../components/EvidenceExpiryBadge'
-import type { Evidence, EvidenceKind, Control, UpdateControlInput } from '../types'
+import type { Evidence, EvidenceKind, Control } from '../types'
 import { maturityLabel, maturityColor } from '../utils/tisax'
 import { ControlMappingsBadge } from '../components/ControlMappingsBadge'
 import { useTranslation } from 'react-i18next'
@@ -474,11 +474,9 @@ export default function ControlDetailPage() {
 
   function saveDueDate() {
     if (!control) return
+    // Keine Statusfelder: Fehlen sie, bleibt der Status im Backend unverändert.
     updateControl.mutate({
       controlId: control.id,
-      not_applicable: control.not_applicable,
-      reason: control.not_applicable_reason ?? '',
-      manual_status: (control.manual_status as UpdateControlInput['manual_status']) ?? '',
       owner: control.owner,
       due_date: dueDateDraft || null,
     })
@@ -493,12 +491,10 @@ export default function ControlDetailPage() {
     if (!control) return
     updateControl.mutate(
       {
+        // Keine Statusfelder: Der Status wird hier nicht geändert. Aus dem
+        // wirksamen Status zurückgerechnet würde er bei manual_status
+        // 'not_implemented'/'partial' abweichen und bei Freigabepflicht 403 auslösen.
         controlId: control.id,
-        not_applicable: control.not_applicable,
-        reason: control.not_applicable_reason ?? '',
-        manual_status: (['in_progress', 'implemented'] as const).includes(control.status as 'in_progress' | 'implemented')
-          ? control.status as 'in_progress' | 'implemented'
-          : '',
         owner: ownerDraft,
       },
       {
@@ -613,10 +609,8 @@ export default function ControlDetailPage() {
   function handleMaturityChange(score: number) {
     if (!control) return
     updateControl.mutate({
+      // Keine Statusfelder — siehe handleOwnerSave.
       controlId: control.id,
-      not_applicable: control.not_applicable,
-      reason: control.not_applicable_reason ?? '',
-      manual_status: (['in_progress', 'implemented'] as const).includes(control.status as 'in_progress' | 'implemented') ? control.status as 'in_progress' | 'implemented' : '',
       maturity_score: score,
     })
   }
