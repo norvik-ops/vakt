@@ -2,12 +2,11 @@
 
 **Self-hosted Security & Compliance Platform — NIS2, ISO 27001, BSI-Grundschutz, EU AI Act. Deploy in 5 minutes. Local AI — your data never leaves your server.**
 
-![Status: Early Access](https://img.shields.io/badge/status-Early_Access-6366f1)
 ![License: ELv2](https://img.shields.io/badge/license-Elastic_License_2.0-blue)
 ![Go](https://img.shields.io/badge/go-1.26%2B-blue)
 ![Docker](https://img.shields.io/badge/docker-compose%20v2-blue)
 
-> **Early Access** — Vakt is under active development. Expect rough edges and breaking changes between releases. Support: Vakt Pro per the [SLA](https://vakt.norvikops.de/sla) (e-mail, target first response within 3 business days); Community is best-effort via GitHub Issues. As a self-hosted product, **backups/restore are your responsibility** (scripts + runbook included). See the [Early Access Disclaimer](docs/wiki/beta-disclaimer.md) for details. Feedback welcome: [hello@norvikops.de](mailto:hello@norvikops.de)
+> **Support and updates:** Vakt Pro per the [SLA](https://vakt.norvikops.de/sla) (e-mail, target first response within 3 business days); Community is best-effort via GitHub Issues. How releases are versioned and how to upgrade safely is described in the [Upgrade Guide](docs/UPGRADE.md). As a self-hosted product, **backups/restore are your responsibility** (scripts + runbook included). Feedback welcome: [hello@norvikops.de](mailto:hello@norvikops.de)
 
 **Try it locally** — `docker compose up -d` and open [http://localhost](http://localhost). No sign-up, no cloud, no data leaving your machine.
 
@@ -47,7 +46,6 @@ Free-to-self-host alternative to Vanta, Drata, or DataGuard. Those vendors don't
 - Data retention policies
 - 2FA / TOTP
 - Session management
-- Admin CLI
 - Public Trust Pages
 
 ---
@@ -172,7 +170,7 @@ The AI advisor runs locally via Ollama on CPU — no GPU, no cloud API key requi
 | SCIM provisioning | — | ✅ |
 | SIEM export (Splunk, Elastic, Webhook) | — | ✅ |
 
-**Get a license key:** [request a quote](https://vakt.norvikops.de/angebot) — you receive an invoice by email, and your licence key once it is paid. Activate it in **Settings → License**. Payment is by bank transfer; no payment processor sits between you and us.
+**Get a license key:** [request a quote](https://vakt.norvikops.de/angebot) — you receive the invoice by email together with a 45-day licence key, so you can start right away; once your payment arrives, the key for the full term follows automatically. Activate it in **Settings → License**. Payment is by bank transfer; no payment processor sits between you and us.
 
 ---
 
@@ -202,18 +200,18 @@ The most important environment variables:
 | `VAKT_DB_URL` | — | PostgreSQL connection string (required) |
 | `VAKT_REDIS_URL` | — | Redis connection string (required) |
 | `VAKT_SECRET_KEY` | — | 32-byte hex master encryption key (required) |
-| `VAKT_MODULES_ENABLED` | all (`.env.example`: `vaktcomply`) | Comma-separated list of enabled modules; `vaktcomply` is always on |
+| `VAKT_MODULES_ENABLED` | `vaktcomply` | Compatibility only — `vaktcomply` is the single module and always on; names of archived modules are ignored and logged as a warning |
 | `AUTO_MIGRATE` | `false` | Run DB migrations automatically on startup |
 | `VAKT_DEMO` | `false` | Enable demo mode for local try-out (auto-generates login credentials) |
 | `VAKT_AI_PROVIDER` | `ollama` | AI provider: `ollama` (default, local) · `openai` (OpenAI-compatible) · `disabled` |
-| `VAKT_AI_BASE_URL` | — | Base URL of the AI API |
+| `VAKT_AI_BASE_URL` | `http://ollama:11434/v1` | Base URL of the AI API (OpenAI-compatible) |
 | `VAKT_AI_API_KEY` | — | API key for the AI provider |
-| `VAKT_AI_MODEL` | — | Model name (e.g. `mistral-small-latest`) |
+| `VAKT_AI_MODEL` | `qwen2.5:7b` | Model name (e.g. `mistral-small-latest` for a cloud provider) |
 | `VAKT_SMTP_HOST` | — | SMTP host for notifications, invitations and policy acceptance mails |
 | `VAKT_SMTP_PORT` | — | SMTP port |
 | `VAKT_SMTP_USER` | — | SMTP username (required for port 587/465) |
 | `VAKT_SMTP_PASS` | — | SMTP password (required for port 587/465) |
-| `VAKT_SMTP_FROM` | — | From address for campaign emails |
+| `VAKT_SMTP_FROM` | `noreply@vakt.local` | Sender address for notification and invitation emails |
 
 See [`docs/wiki/configuration.md`](docs/wiki/configuration.md) for the full reference.
 
@@ -238,7 +236,7 @@ docker compose restart api worker
 | Model | RAM | License | Note |
 |-------|-----|---------|------|
 | `qwen2.5:7b` | 4.5 GB | Apache 2.0 | Default — best DE compliance quality |
-| `qwen2.5:3b` | 1.9 GB | Apache 2.0 | Lighter — for servers with < 16 GB RAM |
+| `qwen2.5:3b` | 1.9 GB | Apache 2.0 | Lighter — for servers with < 8 GB RAM |
 | `llama3.2:1b` | 1.3 GB | Llama Comm. | Most economical |
 | `llama3.2:3b` | 2.0 GB | Llama Comm. | Meta, balanced |
 | `phi3.5:mini` | 2.3 GB | MIT | Microsoft, structured outputs |
@@ -260,9 +258,9 @@ To disable entirely: `VAKT_AI_PROVIDER=disabled`
 
 ```mermaid
 graph TD
-    Browser["User Browser"] -->|HTTPS| Nginx["Nginx\n(TLS · Static files)"]
-    Nginx -->|/api/*| API["API Service\n(Go / Echo v4)"]
-    Nginx -->|/*| SPA["Frontend SPA\n(React / Vite)"]
+    Browser["User Browser"] -->|HTTPS| Caddy["Caddy\n(automatic HTTPS)"]
+    Caddy -->|/api/*| API["API Service\n(Go / Echo v4)"]
+    Caddy -->|/*| SPA["Frontend SPA\n(React / Vite, static files)"]
     API --> DB["PostgreSQL 16"]
     API --> Redis["Redis 7\n(Queue · Sessions)"]
     Redis --> Worker["Worker\n(Go / Asynq)"]
@@ -270,7 +268,7 @@ graph TD
     Worker --> DB
 ```
 
-All services run in Docker containers. **No telemetry, no usage tracking, no analytics.** Vakt makes exactly one outbound call of its own, switchable, carrying none of your compliance data — the complete list, with what each one sends, is in [SECURITY.md](SECURITY.md#data-protection):
+All services run in Docker containers. **No telemetry, no usage tracking, no analytics.** Vakt makes exactly one outbound call of its own, switchable, carrying none of your compliance data — the complete list, with what each one sends, is in [SECURITY.md](SECURITY.md#security-architecture):
 
 - `api.norvikops.de` — fetches the next licence key when yours is running out. **Only in the last quarter of the key's life** — about **one call a year** on an annual plan, none in between. Sends the licence token, nothing else. `VAKT_LICENSE_AUTORENEW=false` to switch it off; we then mail you the key. **Community Edition never calls at all.**
 
@@ -290,9 +288,6 @@ cd backend && go run ./cmd/worker
 # Frontend
 cd frontend && npm install && npm run dev
 
-# Admin CLI
-cd backend && go run ./cmd/admin --help
-
 # Tests and linting
 make test
 make lint
@@ -304,7 +299,7 @@ make lint
 
 See [`docs/wiki/installation.md`](docs/wiki/installation.md) for:
 
-- HTTPS with Let's Encrypt (included Nginx configuration)
+- Automatic HTTPS with Let's Encrypt (bundled Caddy)
 - PostgreSQL backup strategies
 - Kubernetes deployment via Helm chart (`/helm/vakt`)
 - Upgrade procedure between versions
@@ -328,12 +323,12 @@ For MSPs deploying Vakt per customer, see [`docs/wiki/msp-onboarding.md`](docs/w
 Issues and pull requests are welcome.
 
 - Run `make lint` before opening a PR
-- Write tests for service-layer functions with domain invariants — especially auth, crypto, compliance, and migration logic (see ADR-0012)
+- Write tests for service-layer functions with domain invariants — especially auth, crypto, compliance, and migration logic; plain view components need no unit tests
 - Do not commit secrets — use `.env.example` as a template
-- Follow the module isolation rules described in `CLAUDE.md`
+- Respect module isolation: Vakt Comply owns the `ck_` tables plus `vb_assets`; never write to tables of the archived modules (`vb_` other than `vb_assets`, `so_`, `sr_`, `po_`, `hr_`)
 
 ---
 
 ## License
 
-[Elastic License 2.0 (ELv2)](LICENSE) — the source code is publicly available for reading and auditing. Self-hosting for your own organization is free and unrestricted. You may not offer Vakt as a hosted or managed service to third parties. No telemetry, no usage tracking. The optional `VAKT_LICENSE_TOKEN` feature contacts `api.norvikops.de` daily for license renewal (license token only, no business data).
+[Elastic License 2.0 (ELv2)](LICENSE) — the source code is publicly available for reading and auditing. Self-hosting for your own organization is free and unrestricted. You may not offer Vakt as a hosted or managed service to third parties. No telemetry, no usage tracking. A Pro instance contacts `api.norvikops.de` only to fetch its next licence key, and only in the last quarter of the key's life (at most 30 days, about once a year on an annual plan) — renewal token only, no business data. On by default for Pro, off with `VAKT_LICENSE_AUTORENEW=false`; the Community Edition never calls.

@@ -22,19 +22,7 @@
 # Die Liste kann damit schrumpfen, aber nicht stillschweigend wachsen.
 #
 # Stand: 2026-08-02, 24 Zeilen, gemessen am gebauten Mirror.
-CONTRIBUTING.md::docs/adr
-CONTRIBUTING.md::docs/adr/0000-template.md
-CONTRIBUTING.md::docs/adr/README.md
-CONTRIBUTING.md::docs/dev/api-contract-checklist.md
-CONTRIBUTING.md::docs/dev/service-pattern.md
-SECURITY.md::docs/security/pentest-intern.md
-SECURITY.md::docs/security/pentest-rfp.md
-SECURITY.md::docs/security/pentest-scope.md
-SECURITY.md::docs/security/responsible-disclosure.md
-SECURITY.md::docs/security/scim-verification.md
-SECURITY.md::docs/security/subprocessors.md
-SECURITY.md::docs/security/tom.md
-SECURITY.md::docs/security/vvt.md
+# 2026-12-05: 11 Zeilen — README/SECURITY/CONTRIBUTING verweisen nicht mehr auf Ungespiegeltes.
 docs/SECURITY-ASSESSMENT.md::docs/security/pentest-intern.md
 docs/SECURITY-ASSESSMENT.md::docs/security/tom.md
 docs/UPGRADE.md::docs/concepts/api-key-scopes.md
