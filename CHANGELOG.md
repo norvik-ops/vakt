@@ -27,6 +27,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   wieder das Bestellformular statt „Bestellungen sind gerade pausiert“. Seit 2026-10-12 pausiert,
   bis die Kernwege grün sind; das sind jetzt alle zehn. Der Schalter in
   `sites/vakt/src/data/bestellung.ts` bleibt als Notbremse.
+- **vakt.norvikops.de: Schnellstart erzeugt die Secrets, Fakten an den Code angeglichen.** Der
+  Installationsweg auf der Startseite ließ Datenbank- und Redis-Passwort auf dem öffentlich
+  bekannten Platzhalter aus `.env.example`; jetzt erzeugt er alle drei Secrets per
+  `openssl rand` wie der README-Quick-Start. Außerdem: `llms.txt` nennt nur noch Vakt Comply,
+  Blog-Artikel versprechen keinen Schulungsnachweis mehr und kennzeichnen BSI, EU AI Act, CRA
+  und DSGVO-TOM als Pro, Hardware-Empfehlung wie im README (4 Kerne, 8 GB RAM, 40 GB),
+  `security.txt` (RFC 9116) angelegt, zwei ungenutzte GIFs archivierter Module entfernt,
+  „Early Adopter"-Badges in Kopfzeile, Hero und Preiskarte entfernt (Vakt ist live und wird mit
+  SLA verkauft).
 
 ### Intern
 - **Sites-Deploy ohne Root-SSH.** „Build & Deploy Sites" läuft auf dem self-hosted Runner direkt
