@@ -12,6 +12,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   bis die Kernwege grün sind; das sind jetzt alle zehn. Der Schalter in
   `sites/vakt/src/data/bestellung.ts` bleibt als Notbremse.
 
+### Intern
+- **Sites-Deploy ohne Root-SSH.** „Build & Deploy Sites" läuft auf dem self-hosted Runner direkt
+  auf dem Deploy-Server und kopiert jetzt lokal, statt sich per SSH mit einem unbeschränkten
+  Root-Schlüssel auf dieselbe Maschine zu verbinden. Ein Wächter-Schritt bricht ab, wenn der Job
+  woanders landet. Der Schlüssel und sein GitHub-Secret können danach entfernt werden.
+
 ---
 ## [0.46.10] — 2026-12-05
 
