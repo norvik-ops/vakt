@@ -177,15 +177,14 @@ func (h *Handler) UpdateControl(c echo.Context) error {
 		return c.JSON(http.StatusUnprocessableEntity, map[string]string{"error": "Ungültige Eingabe", "code": "VALIDATION_ERROR"})
 	}
 
-	// Snapshot old values for changelog comparison.
-	oldCtrl, _ := h.service.GetControl(c.Request().Context(), orgID(c), c.Param("id"))
-
-	admin, err := h.isOrgAdmin(c)
+	actor, err := h.controlActor(c)
 	if err != nil {
 		log.Error().Err(err).Msg("check admin role for control update")
 		return errResp(c, http.StatusInternalServerError, "role check failed", "CK_INTERNAL")
 	}
-	ctrl, err := h.service.UpdateControlAs(c.Request().Context(), orgID(c), c.Param("id"), admin, in)
+	// Freigabepflicht, Changelog und Audit-Log liegen im Service
+	// (UpdateControlAudited) — derselbe Weg, den die SoA nimmt (ADR-0094).
+	ctrl, err := h.service.UpdateControlAudited(c.Request().Context(), orgID(c), c.Param("id"), actor, in, nil)
 	if err != nil {
 		if errors.Is(err, ErrControlStatusNeedsApproval) {
 			return approvalRequiredResp(c)
@@ -199,42 +198,18 @@ func (h *Handler) UpdateControl(c echo.Context) error {
 		log.Error().Err(err).Msg("update control")
 		return errResp(c, http.StatusInternalServerError, "failed to update control", "CK_UPDATE_CONTROL_FAILED")
 	}
-
-	// Append changelog entries for each changed field.
-	if oldCtrl != nil {
-		uid := userID(c)
-		uemail, _ := c.Get("user_email").(string)
-		appendIfChanged := func(field, oldVal, newVal string) {
-			if oldVal != newVal {
-				h.service.repo.AppendControlChange(c.Request().Context(), orgID(c), ctrl.ID, uid, uemail, field, oldVal, newVal)
-			}
-		}
-		oldNA := "false"
-		newNA := "false"
-		if oldCtrl.NotApplicable {
-			oldNA = "true"
-		}
-		if ctrl.NotApplicable {
-			newNA = "true"
-		}
-		appendIfChanged("not_applicable", oldNA, newNA)
-		appendIfChanged("not_applicable_reason", oldCtrl.NotApplicableReason, ctrl.NotApplicableReason)
-		appendIfChanged("manual_status", oldCtrl.ManualStatus, ctrl.ManualStatus)
-		oldScore := strconv.Itoa(oldCtrl.MaturityScore)
-		newScore := strconv.Itoa(ctrl.MaturityScore)
-		appendIfChanged("maturity_score", oldScore, newScore)
-	}
-
-	audit.Write(c.Request().Context(), h.db, audit.WriteEntry{
-		OrgID:        orgID(c),
-		UserID:       userID(c),
-		Action:       "update",
-		ResourceType: "vakt-comply/control",
-		ResourceID:   ctrl.ID,
-		ResourceName: ctrl.Title,
-		IPAddress:    c.RealIP(),
-	})
 	return c.JSON(http.StatusOK, ctrl)
+}
+
+// controlActor liest den Aufrufer für eine Kontrolländerung aus dem Kontext.
+// Admin wird wie im Freigabeantrag über org_members bestimmt (isOrgAdmin).
+func (h *Handler) controlActor(c echo.Context) (ControlActor, error) {
+	admin, err := h.isOrgAdmin(c)
+	if err != nil {
+		return ControlActor{}, err
+	}
+	email, _ := c.Get("user_email").(string)
+	return ControlActor{UserID: userID(c), Email: email, IP: c.RealIP(), IsAdmin: admin}, nil
 }
 
 // approvalRequiredResp antwortet, wenn ein Nicht-Admin bei approval_required den

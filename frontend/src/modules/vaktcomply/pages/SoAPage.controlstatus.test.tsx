@@ -172,6 +172,32 @@ describe('SoAPage — Status der Kontrolle', () => {
     expect(screen.getByTestId('soa-control-status')).toBeDisabled()
   })
 
+  // ADR-0094: Die Anwendbarkeit eines verknüpften Eintrags ist ein Kontrollstatus.
+  // Nicht-Admins können sie bei Freigabepflicht nicht direkt setzen (der Server
+  // antwortet 403); die Seite sperrt Auswahl und Begründung und sagt, wo es weitergeht.
+  it('sperrt die Anwendbarkeit, wenn eine Freigabe nötig ist (kein Admin)', async () => {
+    useAuthStore.setState({ user: { id: 'u-1', email: 'e@x.test', roles: ['SecurityAnalyst'] } as never })
+    stubApi({ approvalRequired: true })
+    renderPage()
+    await screen.findByText('A.5.2')
+    fireEvent.click(within(row('A.5.2')).getByRole('button'))
+    const hint = await screen.findByTestId('soa-applicability-hint')
+    await waitFor(() => { expect(hint.textContent).toContain('vaktcomply.soaPage.applicabilityApprovalRequired') })
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getAllByRole('combobox')[0]).toBeDisabled()
+  })
+
+  it('Admin: Anwendbarkeit bleibt wählbar und gilt als Wert der Kontrolle', async () => {
+    stubApi({ approvalRequired: true })
+    renderPage()
+    await screen.findByText('A.5.2')
+    fireEvent.click(within(row('A.5.2')).getByRole('button'))
+    const hint = await screen.findByTestId('soa-applicability-hint')
+    await waitFor(() => { expect(hint.textContent).toContain('vaktcomply.soaPage.applicabilityFromControlHint') })
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getAllByRole('combobox')[0]).not.toBeDisabled()
+  })
+
   it('weist ohne verknüpfte Kontrolle darauf hin', async () => {
     stubApi()
     renderPage()
@@ -186,5 +212,28 @@ describe('SoAPage — Status der Kontrolle', () => {
     stubApi({ summary: { ...SUMMARY, status: 'approved' } })
     renderPage()
     expect(await screen.findByTestId('soa-snapshot-hint')).toBeTruthy()
+  })
+
+  // Entscheid 2026-12-05: Der Dialog einer freigegebenen Version zeigt den
+  // eingefrorenen Stand; der Server schreibt ihn nie an die Kontrolle zurück.
+  // Der Dialog sagt das, statt die Auswahl zu sperren (Kernweg 6 ändert die
+  // Anwendbarkeit bewusst aus einer freigegebenen Version heraus).
+  it('weist im Dialog einer freigegebenen Version auf den neuen Entwurf hin', async () => {
+    stubApi({ summary: { ...SUMMARY, status: 'approved' } })
+    renderPage()
+    await screen.findByText('A.5.2')
+    fireEvent.click(within(row('A.5.2')).getByRole('button'))
+    const hint = await screen.findByTestId('soa-approved-version-hint')
+    expect(hint.textContent).toBe('vaktcomply.soaPage.applicabilityApprovedVersionHint')
+    expect(within(screen.getByRole('dialog')).getAllByRole('combobox')[0]).not.toBeDisabled()
+  })
+
+  it('zeigt den Hinweis im Entwurf nicht', async () => {
+    stubApi()
+    renderPage()
+    await screen.findByText('A.5.2')
+    fireEvent.click(within(row('A.5.2')).getByRole('button'))
+    await screen.findByTestId('soa-applicability-hint')
+    expect(screen.queryByTestId('soa-approved-version-hint')).toBeNull()
   })
 })

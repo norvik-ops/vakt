@@ -6,10 +6,13 @@ package policy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	shareddb "github.com/matharnica/vakt/internal/shared/db"
 )
 
 // SoADedicatedEntry is a row in ck_soa_entries.
@@ -147,13 +150,13 @@ const soaEntrySelect = `
 	       e.implementation_status, e.manually_set, e.ck_control_id, COALESCE(e.evidence_reference,''),
 	       e.is_approved, e.approved_by, e.approved_at, COALESCE(e.notes,''), e.created_at, e.updated_at,
 	       lc.id::text, lc.framework_id::text, COALESCE(lc.title,''), COALESCE(lc.not_applicable,false),
-	       COALESCE(lc.manual_status,''),
+	       COALESCE(lc.not_applicable_reason,''), COALESCE(lc.manual_status,''),
 	       COALESCE((SELECT COUNT(*) FROM ck_evidence ev
 	                 WHERE ev.control_id = lc.id AND ev.org_id = e.org_id
 	                   AND ev.status IN ('approved','pending')), 0)::int
 	FROM ck_soa_entries e
 	LEFT JOIN LATERAL (
-		SELECT c.id, c.framework_id, c.title, c.not_applicable, c.manual_status
+		SELECT c.id, c.framework_id, c.title, c.not_applicable, c.not_applicable_reason, c.manual_status
 		FROM ck_controls c
 		JOIN ck_frameworks f ON f.id = c.framework_id AND f.org_id = c.org_id
 		WHERE c.org_id = e.org_id
@@ -166,13 +169,18 @@ const soaEntrySelect = `
 	WHERE e.org_id = $1 AND e.version = $2`
 
 // ListSoAEntries returns all entries for the org at the given version, with the
-// implementation status resolved by resolveSoAEntry: a draft shows the status of
-// the linked control, an approved version its frozen snapshot.
+// implementation status and the applicability resolved by resolveSoAEntry: a
+// draft shows the state of the linked control, an approved version its frozen
+// snapshot.
 func (r *Repository) ListSoAEntries(ctx context.Context, orgID string, version int) ([]SoADedicatedEntry, error) {
 	approved, err := r.isSoAVersionApproved(ctx, orgID, version)
 	if err != nil {
 		return nil, err
 	}
+	return r.listSoAEntries(ctx, orgID, version, approved)
+}
+
+func (r *Repository) listSoAEntries(ctx context.Context, orgID string, version int, approved bool) ([]SoADedicatedEntry, error) {
 	rows, err := r.db.Query(ctx, soaEntrySelect+`
 		ORDER BY e.control_group, e.control_ref`,
 		orgID, version,
@@ -195,7 +203,7 @@ func (r *Repository) ListSoAEntries(ctx context.Context, orgID string, version i
 			&e.Applicable, &e.Justification, &e.ExclusionReason,
 			&e.ImplementationStatus, &e.ManuallySet, &ckCtrl, &e.EvidenceReference,
 			&e.IsApproved, &approvedBy, &approvedAt, &e.Notes, &e.CreatedAt, &e.UpdatedAt,
-			&linkID, &linkFW, &link.Title, &link.NotApplicable, &link.ManualStatus, &link.EvidenceCount,
+			&linkID, &linkFW, &link.Title, &link.NotApplicable, &link.Reason, &link.ManualStatus, &link.EvidenceCount,
 		); err != nil {
 			return nil, err
 		}
@@ -252,33 +260,170 @@ func (r *Repository) GetSoAEntry(ctx context.Context, orgID, controlRef string, 
 	return nil, pgx.ErrNoRows
 }
 
-// UpdateSoAEntry updates the SoA-owned fields of a single entry by control_ref.
+// soaControlWrite is the applicability a SoA write sets on a control.
+type soaControlWrite struct {
+	ControlID     string
+	NotApplicable bool
+	// Reason is written only for an exclusion; including a control keeps its
+	// stored reason (as PATCH /controls/:id does).
+	Reason string
+	// Decide runs under the row lock (approval rule); it may refuse.
+	Decide StatusDecider
+}
+
+// SoAControlChange says what a SoA write changed on a control. The caller
+// writes change log and audit log from it after the commit.
+type SoAControlChange struct {
+	ControlID string
+	Title     string
+	Before    ControlStatusFields
+	After     ControlStatusFields
+}
+
+// setApplicabilityLocked sets applicability and exclusion reason of a control
+// inside tx, under SELECT ... FOR UPDATE. Only these two columns are written:
+// owner, maturity, due date and manual_status stay as they are, so a
+// concurrent edit of them is not lost. nil = nothing to change.
+func setApplicabilityLocked(ctx context.Context, tx pgx.Tx, orgID string, w *soaControlWrite) (*SoAControlChange, error) {
+	var cur ControlStatusFields
+	err := tx.QueryRow(ctx, `
+		SELECT not_applicable, COALESCE(not_applicable_reason, ''), COALESCE(manual_status, '')
+		FROM ck_controls
+		WHERE id = $1::uuid AND org_id = $2::uuid
+		FOR UPDATE`, w.ControlID, orgID).Scan(&cur.NotApplicable, &cur.Reason, &cur.ManualStatus)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("lock control %s: %w", w.ControlID, err)
+	}
+	req := cur
+	req.NotApplicable = w.NotApplicable
+	if w.NotApplicable {
+		req.Reason = w.Reason
+	}
+	if req == cur {
+		return nil, nil
+	}
+	next := req
+	if w.Decide != nil {
+		if next, err = w.Decide(cur, req); err != nil {
+			return nil, err
+		}
+	}
+	if next == cur {
+		return nil, nil
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE ck_controls
+		SET not_applicable = $3, not_applicable_reason = NULLIF($4, '')
+		WHERE id = $1::uuid AND org_id = $2::uuid`,
+		w.ControlID, orgID, next.NotApplicable, next.Reason)
+	if err := shareddb.MustAffect(tag, err); err != nil {
+		return nil, err
+	}
+	return &SoAControlChange{ControlID: w.ControlID, Before: cur, After: next}, nil
+}
+
+// UpdateSoAEntryTx writes one SoA entry in a single transaction: first the
+// applicability on the linked control (ctl, may be nil), then, if the current
+// version is approved, a new draft version with the entries copied, then the
+// SoA-owned fields of the entry. Any failure rolls back all of it.
+//
 // implementation_status and manually_set are deliberately not written: the
-// status comes from the control (resolveSoAEntry) and is frozen only on approval.
-func (r *Repository) UpdateSoAEntry(ctx context.Context, orgID, controlRef string, version int, in UpdateSoAEntryInput) error {
-	_, err := r.db.Exec(ctx, `
+// status comes from the control (resolveSoAEntry) and is frozen only on
+// approval. ownApplicability says whether applicable and exclusion_reason
+// belong to the entry: only when no control is linked. With a linked control
+// they are the control's (ADR-0094) and the two columns are the approval
+// snapshot, written by ApproveSoAVersion, not here.
+func (r *Repository) UpdateSoAEntryTx(ctx context.Context, orgID, controlRef string, version int, openDraft bool, in UpdateSoAEntryInput, ownApplicability bool, ctl *soaControlWrite) (*SoAControlChange, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op after Commit
+
+	var change *SoAControlChange
+	if ctl != nil {
+		if change, err = setApplicabilityLocked(ctx, tx, orgID, ctl); err != nil {
+			return nil, err
+		}
+	}
+
+	if openDraft {
+		newVersion := version + 1
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO ck_soa_versions (org_id, version, status) VALUES ($1, $2, 'draft')`,
+			orgID, newVersion); err != nil {
+			return nil, fmt.Errorf("create draft version: %w", err)
+		}
+		if _, err := tx.Exec(ctx, copyVersionEntriesSQL, newVersion, orgID, version); err != nil {
+			return nil, fmt.Errorf("copy version entries: %w", err)
+		}
+		version = newVersion
+	}
+
+	tag, err := tx.Exec(ctx, `
 		UPDATE ck_soa_entries SET
-			applicable         = $1,
+			applicable         = CASE WHEN $10 THEN $1 ELSE applicable END,
 			justification      = NULLIF($2, ''),
-			exclusion_reason   = NULLIF($3, ''),
+			exclusion_reason   = CASE WHEN $10 THEN NULLIF($3, '') ELSE exclusion_reason END,
 			ck_control_id      = $4,
 			evidence_reference = NULLIF($5, ''),
 			notes              = NULLIF($6, ''),
 			updated_at         = NOW()
 		WHERE org_id = $7 AND control_ref = $8 AND version = $9`,
 		in.Applicable, in.Justification, in.ExclusionReason,
-		in.CKControlID, in.EvidenceReference,
-		in.Notes, orgID, controlRef, version,
+		normLink(in.CKControlID), in.EvidenceReference,
+		in.Notes, orgID, controlRef, version, ownApplicability,
 	)
-	return err
+	if err := shareddb.MustAffect(tag, err); err != nil {
+		return nil, fmt.Errorf("update soa entry: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit soa entry: %w", err)
+	}
+	return change, nil
+}
+
+// SetControlApplicabilityTx sets the applicability of a control (ctl) and the
+// two SoA justification texts of its legacy columns in one transaction
+// (PATCH /soa/:control_id). An unknown control is ErrNotFound.
+func (r *Repository) SetControlApplicabilityTx(ctx context.Context, orgID string, ctl *soaControlWrite, justYes, justNo string) (*SoAControlChange, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op after Commit
+
+	change, err := setApplicabilityLocked(ctx, tx, orgID, ctl)
+	if err != nil {
+		return nil, err
+	}
+	// soa_applicable is derived from not_applicable (GENERATED, ADR-0082).
+	tag, err := tx.Exec(ctx, `
+		UPDATE ck_controls
+		SET soa_justification_yes = NULLIF($1,''),
+		    soa_justification_no  = NULLIF($2,'')
+		WHERE id = $3::uuid AND org_id = $4::uuid`,
+		justYes, justNo, ctl.ControlID, orgID)
+	if err := shareddb.MustAffect(tag, err); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit control applicability: %w", err)
+	}
+	return change, nil
 }
 
 // ApproveSoAVersion marks all entries for the version as approved and sets version status.
 //
 // freeze carries the entries as the draft showed them (resolved from their
-// controls). Their status and title are written into ck_soa_entries in the same
-// transaction, so the approved version is a snapshot: later changes on the
-// control no longer move it (an audit document must not change afterwards).
+// controls). Their status, title, applicability and exclusion reason are
+// written into ck_soa_entries in the same transaction, so the approved version
+// is a snapshot: later changes on the control no longer move it (an audit
+// document must not change afterwards). Only rows of this version are written;
+// older approved versions keep what they froze.
 func (r *Repository) ApproveSoAVersion(ctx context.Context, orgID string, version int, approverID string, freeze []SoADedicatedEntry) error {
 	now := time.Now().UTC()
 	tx, err := r.db.Begin(ctx)
@@ -295,9 +440,11 @@ func (r *Repository) ApproveSoAVersion(ctx context.Context, orgID string, versio
 		// snapshot twice yields the same state, so the CommandTag is not checked.
 		//idempotent: freeze of rows just read from this version, re-run yields the same snapshot
 		if _, err := tx.Exec(ctx, `
-			UPDATE ck_soa_entries SET implementation_status = $1, control_name = $2, updated_at = NOW()
+			UPDATE ck_soa_entries SET implementation_status = $1, control_name = $2,
+				applicable = $6, exclusion_reason = NULLIF($7, ''), updated_at = NOW()
 			WHERE org_id = $3 AND version = $4 AND control_ref = $5`,
 			e.ImplementationStatus, e.ControlName, orgID, version, e.ControlRef,
+			e.Applicable, e.ExclusionReason,
 		); err != nil {
 			return err
 		}
@@ -322,9 +469,8 @@ func (r *Repository) ApproveSoAVersion(ctx context.Context, orgID string, versio
 	return tx.Commit(ctx)
 }
 
-// CopyVersionEntries copies all entries from srcVersion to dstVersion (for new draft after approve).
-func (r *Repository) CopyVersionEntries(ctx context.Context, orgID string, srcVersion, dstVersion int) error {
-	_, err := r.db.Exec(ctx, `
+// copyVersionEntriesSQL copies all entries of version $3 to version $1.
+const copyVersionEntriesSQL = `
 		INSERT INTO ck_soa_entries
 			(org_id, version, control_ref, control_name, control_group, applicable,
 			 justification, exclusion_reason, implementation_status, manually_set,
@@ -334,11 +480,7 @@ func (r *Repository) CopyVersionEntries(ctx context.Context, orgID string, srcVe
 			   ck_control_id, evidence_reference, notes
 		FROM ck_soa_entries
 		WHERE org_id = $2 AND version = $3
-		ON CONFLICT DO NOTHING`,
-		dstVersion, orgID, srcVersion,
-	)
-	return err
-}
+		ON CONFLICT DO NOTHING`
 
 // ListSoAVersions returns all versions for the org.
 func (r *Repository) ListSoAVersions(ctx context.Context, orgID string) ([]SoAVersion, error) {
@@ -391,15 +533,4 @@ func (r *Repository) GetSoASummary(ctx context.Context, orgID string, version in
 		s.Status = "approved"
 	}
 	return &s, nil
-}
-
-// CountExcludedWithoutReason returns how many excluded entries lack an exclusion_reason.
-func (r *Repository) CountExcludedWithoutReason(ctx context.Context, orgID string, version int) (int, error) {
-	var count int
-	err := r.db.QueryRow(ctx, `
-		SELECT COUNT(*) FROM ck_soa_entries
-		WHERE org_id = $1 AND version = $2 AND applicable = false AND (exclusion_reason IS NULL OR exclusion_reason = '')`,
-		orgID, version,
-	).Scan(&count)
-	return count, err
 }

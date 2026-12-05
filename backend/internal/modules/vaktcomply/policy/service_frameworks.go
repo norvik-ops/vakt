@@ -765,6 +765,14 @@ func (s *Service) UpdateControlDecided(ctx context.Context, orgID, controlID str
 	if err != nil {
 		return nil, fmt.Errorf("update control: %w", err)
 	}
+	return s.afterStatusWrite(ctx, orgID, controlID, written, input.HasStatusFields())
+}
+
+// afterStatusWrite läuft nach einem erfolgreichen Schreiben einer Kontrolle:
+// Dashboard-Cache leeren, Kontrolle neu lesen und — bei einer Statusänderung —
+// Webhook und Meilenstein-Prüfung. Auch die SoA (ADR-0094) nutzt das, damit
+// beide Schreibwege dieselben Folgen haben.
+func (s *Service) afterStatusWrite(ctx context.Context, orgID, controlID string, written ControlStatusFields, statusRequested bool) (*Control, error) {
 	s.invalidateDashboardCache(ctx, orgID)
 	ctrl, err := s.GetControl(ctx, orgID, controlID)
 	if err != nil {
@@ -772,7 +780,7 @@ func (s *Service) UpdateControlDecided(ctx context.Context, orgID, controlID str
 	}
 	// Nur eine Anfrage mit Statusfeldern ist eine Statusänderung; Reifegrad,
 	// Verantwortlicher und Fälligkeit allein lösen den Webhook nicht aus.
-	if input.HasStatusFields() && (written.ManualStatus != "" || written.NotApplicable) {
+	if statusRequested && (written.ManualStatus != "" || written.NotApplicable) {
 		s.triggerWebhook(ctx, orgID, "control.status_changed", map[string]any{
 			"id":     ctrl.ID,
 			"title":  ctrl.Title,

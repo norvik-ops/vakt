@@ -85,6 +85,14 @@ var (
 	ISO27001AnnexAControls = policy.ISO27001AnnexAControls
 	// ErrExclusionReasonRequired signals a SoA exclusion lacks a justification.
 	ErrExclusionReasonRequired = policy.ErrExclusionReasonRequired
+	// ErrSoAApplicabilityOnControl: applicability of a linked SoA entry belongs to its control (ADR-0094).
+	ErrSoAApplicabilityOnControl = policy.ErrSoAApplicabilityOnControl
+	// ErrSoALinkChangeForbidden: the SoA cannot re-link an entry to another control.
+	ErrSoALinkChangeForbidden = policy.ErrSoALinkChangeForbidden
+	// ErrSoAExclusionReasonMissing: applicable=false without exclusion_reason.
+	ErrSoAExclusionReasonMissing = policy.ErrSoAExclusionReasonMissing
+	// ErrSoAEntryNotFound: no SoA entry with this control_ref in the current version.
+	ErrSoAEntryNotFound = policy.ErrSoAEntryNotFound
 )
 
 func (s *Service) ReseedBuiltinControls(ctx context.Context) {
@@ -273,11 +281,6 @@ func (s *Service) GetSoAEntries(ctx context.Context, orgID string) ([]SoAEntry, 
 	return s.Policy.GetSoAEntries(ctx, orgID)
 }
 
-// UpdateSoAApplicability updates the applicability of a SoA control.
-func (s *Service) UpdateSoAApplicability(ctx context.Context, orgID, controlID string, applicable bool, justYes, justNo string) error {
-	return s.Policy.UpdateSoAApplicability(ctx, orgID, controlID, applicable, justYes, justNo)
-}
-
 // InitDedicatedSoA initialises the dedicated SoA for the org.
 func (s *Service) InitDedicatedSoA(ctx context.Context, orgID string) error {
 	return s.Policy.InitDedicatedSoA(ctx, orgID)
@@ -288,7 +291,10 @@ func (s *Service) GetDedicatedSoAEntry(ctx context.Context, orgID, controlRef st
 	return s.Policy.GetDedicatedSoAEntry(ctx, orgID, controlRef)
 }
 
-// UpdateDedicatedSoAEntry updates a dedicated SoA entry.
+// UpdateDedicatedSoAEntry writes the SoA-owned fields of a dedicated SoA entry
+// without an actor. It cannot change the applicability of an entry linked to a
+// control (policy.ErrSoAApplicabilityOnControl); the handler uses
+// UpdateDedicatedSoAEntryAs, which sets it on the control first (ADR-0094).
 func (s *Service) UpdateDedicatedSoAEntry(ctx context.Context, orgID, controlRef string, in UpdateSoAEntryInput) error {
 	return s.Policy.UpdateDedicatedSoAEntry(ctx, orgID, controlRef, in)
 }

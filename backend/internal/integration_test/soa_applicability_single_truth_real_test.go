@@ -59,11 +59,17 @@ import (
 // einem statischen ISO-27001-Annex-A-Katalog befuellt wird
 // (policy/soa_controls_seed.go). Der fruehere automatische Abgleich nach
 // ck_controls (SyncSoAImplementationStatus) war tot und wurde entfernt
-// (R1-SA25-02); ck_soa_entries ist damit ein bewusst getrenntes Dokument, das
-// die Anwendbarkeit in ck_controls nie beruehrt, und bleibt deshalb aussen vor.
+// (R1-SA25-02).
+//
+// Hinweis (2026-12-05, ADR-0094): Die Aussage „ck_soa_entries beruehrt die
+// Anwendbarkeit in ck_controls nie" gilt nicht mehr. Die SoA setzt die
+// Anwendbarkeit eines verknuepften Eintrags jetzt ueber den Kontroll-Service
+// an der Kontrolle; der Entwurf liest sie live von dort, die Freigabe friert
+// sie ein. Das pinnt TestSoAApplicabilityViaControl. Dieser Test bleibt beim
+// Fallback-Pfad ohne initialisierte SoA.
 //
 // Nicht-Vakuitaet: dreht man Migration 264 zurueck (soa_applicable wieder als
-// frei beschreibbare Spalte) und laesst UpdateSoAApplicability wieder
+// frei beschreibbare Spalte) und laesst UpdateSoAApplicabilityAs wieder
 // soa_applicable schreiben, faellt die Zusicherung fuer CTRL-B in der PDF.
 //
 // Hinweis (2026-09-18, R1-36a-D02 / ADR-0091): Seit ck_soa_entries als kanonische
@@ -118,8 +124,8 @@ func TestSoAApplicability_AllExportsAgree(t *testing.T) {
 
 	// Der echte Schreibweg hinter PATCH /vaktcomply/soa/:control_id.
 	// CTRL-A bleibt anwendbar, CTRL-B wird ausgeschlossen.
-	require.NoError(t, svc.UpdateSoAApplicability(ctx, orgID, ctrlA, true, "wird angewendet", ""))
-	require.NoError(t, svc.UpdateSoAApplicability(ctx, orgID, ctrlB, false, "", "kein Rechenzentrum im Betrieb"))
+	require.NoError(t, svc.UpdateSoAApplicabilityAs(ctx, orgID, ctrlA, vaktcomply.ControlActor{IsAdmin: true}, true, "wird angewendet", ""))
+	require.NoError(t, svc.UpdateSoAApplicabilityAs(ctx, orgID, ctrlB, vaktcomply.ControlActor{IsAdmin: true}, false, "", "kein Rechenzentrum im Betrieb"))
 
 	t.Run("beide Spalten koennen sich nicht mehr widersprechen", func(t *testing.T) {
 		var mismatches int

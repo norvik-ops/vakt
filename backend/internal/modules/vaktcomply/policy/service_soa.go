@@ -9,8 +9,3 @@ import "context"
 func (s *Service) GetSoAEntries(ctx context.Context, orgID string) ([]SoAEntry, error) {
 	return s.repo.GetSoAEntries(ctx, orgID)
 }
-
-// UpdateSoAApplicability sets the applicability and justification for a control.
-func (s *Service) UpdateSoAApplicability(ctx context.Context, orgID, controlID string, applicable bool, justYes, justNo string) error {
-	return s.repo.UpdateSoAApplicability(ctx, orgID, controlID, applicable, justYes, justNo)
-}
