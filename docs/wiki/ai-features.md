@@ -2,7 +2,7 @@
 
 Vakt enthält einen **lokalen KI-Berater**, der auf deiner eigenen Infrastruktur läuft — **kein Cloud-API-Key, kein GPU, keine Daten verlassen die Instanz** (siehe ADR-0001, Design-Entscheidung im Entwicklungs-Repo).
 
-> **Community-Feature:** Seit v0.6.x sind alle KI-Funktionen in jeder Vakt-Instanz enthalten — keine Pro-Lizenz nötig. Mit dem Default-Modell `qwen2.5:7b` (Apache 2.0, ~4.5 GB RAM, CPU-tauglich, 8 GB RAM) läuft die KI lokal — auf VMs mit < 8 GB RAM alternativ `qwen2.5:3b` (~1.9 GB); ein Pro-Gate würde nur Marketing-Limit ohne echten Schutz bedeuten. **Premium-Compliance-Features** (NIS2-Meldungsassistent, EU AI Act, AuditPDF, SSO, API-Access, Vakt Aware Advanced, Vakt Scan Advanced, Granular-Permissions, Supplier-Portal) bleiben dem Pro-Plan vorbehalten.
+> **Community-Feature:** Seit v0.6.x sind alle KI-Funktionen in jeder Vakt-Instanz enthalten — keine Pro-Lizenz nötig. Mit dem Default-Modell `qwen2.5:7b` (Apache 2.0, ~4.5 GB RAM, CPU-tauglich, 8 GB RAM) läuft die KI lokal — auf VMs mit < 8 GB RAM alternativ `qwen2.5:3b` (~1.9 GB); ein Pro-Gate würde nur Marketing-Limit ohne echten Schutz bedeuten. **Premium-Compliance-Features** (NIS2-Meldungsassistent, EU AI Act, AuditPDF, SSO, API-Access, Granular-Permissions, Supplier-Portal) bleiben dem Pro-Plan vorbehalten.
 
 ---
 

@@ -36,10 +36,8 @@ SECURITY.md::docs/security/subprocessors.md
 SECURITY.md::docs/security/tom.md
 SECURITY.md::docs/security/vvt.md
 docs/SECURITY-ASSESSMENT.md::docs/security/pentest-intern.md
-docs/SECURITY-ASSESSMENT.md::docs/security/pentest-rfp.md
 docs/SECURITY-ASSESSMENT.md::docs/security/tom.md
 docs/UPGRADE.md::docs/concepts/api-key-scopes.md
-docs/guides/getting-started.md::docs/modules
 docs/operations.md::backend/cmd/rotate-key
 docs/operations.md::docs/roadmap-langfristig.md
 docs/wiki/admin-cli.md::backend/cmd/admin/main.go

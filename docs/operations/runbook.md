@@ -60,7 +60,7 @@ Vor dem ersten Produktiv-Start oder nach einem Bare-Metal-Neuaufbau:
 
 - [ ] **Firewall** — Port 80/443 offen, Port 5432/6379 nicht von außen erreichbar
 - [ ] **Redis-Passwort gesetzt** — `VAKT_REDIS_URL` enthält Passwort; `requirepass` in `docker-compose.yml` aktiv
-- [ ] **SMTP konfiguriert** — wenn Vakt Aware (Phishing-Kampagnen) genutzt wird: `VAKT_SMTP_*` setzen
+- [ ] **SMTP konfiguriert** — für Benachrichtigungen und Policy-Akzeptanz-Mails: `VAKT_SMTP_*` setzen
 
 - [ ] **Monitoring-Bundle aktiviert** (empfohlen) — optionaler Loki/Tempo/Prometheus/Grafana-Stack:
   ```bash

@@ -22,11 +22,11 @@ es werden niemals Daten anderer Organisationen ausgeleitet.
 |-------|--------|-------|
 | `meta.json` | Export-Datum, Org-ID/-Name, Vakt-Version, Format-Version | — |
 | `frameworks.json`, `controls.json`, `evidence.json`, `risks.json`, `incidents.json`, `policies.json`, `capas.json`, `tasks.json`, `comments.json` | Compliance-Daten | Vakt Comply |
-| `vvt.json`, `dpias.json`, `avv.json`, `breaches.json` | DSGVO-Dokumentation | Vakt Privacy |
-| `hr_employees.json`, `hr_checklist_runs.json`, `hr_contractors.json`, `hr_mover_events.json` | Mitarbeiterverzeichnis + Lifecycle (enthält PII) | Vakt HR |
-| `sr_targets.json` | Awareness-Zielverzeichnis (Name/E-Mail, **roh**) | Vakt Aware |
-| `sr_events.json`, `sr_assignments.json` | Phishing-/Trainings-**Ergebnisse** (pseudonymisiert) | Vakt Aware |
-| `sr_completions.json` | Trainings-Abschlüsse (kein direkter Personenbezug) | Vakt Aware |
+| `vvt.json`, `dpias.json`, `avv.json`, `breaches.json` | DSGVO-Dokumentation | Vakt Privacy (archiviert, Altdaten) |
+| `hr_employees.json`, `hr_checklist_runs.json`, `hr_contractors.json`, `hr_mover_events.json` | Mitarbeiterverzeichnis + Lifecycle (enthält PII) | Vakt HR (archiviert, Altdaten) |
+| `sr_targets.json` | Awareness-Zielverzeichnis (Name/E-Mail, **roh**) | Vakt Aware (archiviert, Altdaten) |
+| `sr_events.json`, `sr_assignments.json` | Phishing-/Trainings-**Ergebnisse** (pseudonymisiert) | Vakt Aware (archiviert, Altdaten) |
+| `sr_completions.json` | Trainings-Abschlüsse (kein direkter Personenbezug) | Vakt Aware (archiviert, Altdaten) |
 | `audit_log.json` | Manipulationssicheres Audit-Log (org-scoped) | — |
 
 **Abgeschaltete Module:** Das Archiv enthält immer alle Dateien, auch für Module,
@@ -86,7 +86,7 @@ bekommen.
 
 ## §87 BetrVG / Betriebsrat — Pseudonymisierung der Awareness-Ergebnisse
 
-Vakt Aware verspricht, dass der Org-Admin **nicht** sehen kann, *welche* Person
+Vakt Aware (seit 2026-10-18 archiviert; die Tabellen und damit der Export bleiben) versprach, dass der Org-Admin **nicht** sehen kann, *welche* Person
 auf eine Phishing-Simulation geklickt hat (Mitbestimmung nach § 87 Abs. 1 Nr. 6
 BetrVG; in der Report-/PDF-Schicht über SHA-256-Anonymisierung umgesetzt).
 

@@ -24,12 +24,8 @@ React 18 + TypeScript + Vite + Tailwind + shadcn/ui. Spricht über `/api/v1/*` m
 ```
 src/
 ├── modules/         # eine Folder pro Modul
-│   ├── vaktcomply/   # Vakt Comply
-│   ├── vaktscan/    # Vakt Scan
-│   ├── vaktvault/    # Vakt Vault
-│   ├── vaktaware/   # Vakt Aware
-│   ├── vaktprivacy/  # Vakt Privacy
-│   └── hr/          # Vakt HR
+│   ├── vaktcomply/   # Vakt Comply (einziges Modul; Scan/Vault/Aware/Privacy/HR seit 2026-10-18 archiviert)
+│   └── settings/     # Einstellungen
 ├── shared/          # Layout, Auth, Notifications, Hooks (useFocusTrap, useKeyboardShortcuts, ...)
 ├── pages/           # Top-Level-Routes (Login, TrustPage, ...)
 ├── api/             # API-Client (fetch-Wrapper + Typen)

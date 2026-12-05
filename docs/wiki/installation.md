@@ -90,7 +90,7 @@ Die vollständige Referenz aller Variablen findest du in der [Konfigurationsrefe
 | `VAKT_AI_BASE_URL` | `http://ollama:11434/v1` | API-Endpunkt des KI-Providers |
 | `VAKT_AI_MODEL` | `qwen2.5:7b` | Modellname (Default; Apache 2.0; ~4.5 GB RAM, braucht 8 GB; auf kleinen VMs `qwen2.5:3b`) |
 
-### SMTP (für Vakt Aware und Benachrichtigungen)
+### SMTP (für Benachrichtigungen)
 
 | Variable | Standard | Beschreibung |
 |----------|----------|--------------|
@@ -98,7 +98,7 @@ Die vollständige Referenz aller Variablen findest du in der [Konfigurationsrefe
 | `VAKT_SMTP_PORT` | `1025` | SMTP-Port |
 | `VAKT_SMTP_USER` | — | Benutzername (erforderlich für Port 587/465) |
 | `VAKT_SMTP_PASS` | — | Passwort (erforderlich für Port 587/465) |
-| `VAKT_SMTP_FROM` | `vaktaware@vakt.local` | Absenderadresse |
+| `VAKT_SMTP_FROM` | `noreply@vakt.local` | Absenderadresse |
 
 ---
 
@@ -263,9 +263,8 @@ helm install vakt ./helm/vakt \
 2. **Frameworks aktivieren** — In Vakt Comply die relevanten Standards aktivieren (NIS2, ISO 27001, BSI-Grundschutz o. a.).
 3. **Benutzer einladen** — Über Einstellungen → Benutzerverwaltung weitere Teammitglieder einladen.
 4. **2FA aktivieren** — Für Admin-Accounts TOTP einrichten (Einstellungen → Sicherheit).
-5. **SMTP konfigurieren** — Für Benachrichtigungen und Vakt-Aware-Kampagnen einen SMTP-Server eintragen.
+5. **SMTP konfigurieren** — Für Benachrichtigungen einen SMTP-Server eintragen.
 6. **KI-Modell laden** — Falls Ollama genutzt wird: `docker compose exec ollama ollama pull qwen2.5:7b`.
-7. **Ersten Scan starten** — In Vakt Scan ein Asset anlegen und einen Trivy-Scan auslösen.
 
 ---
 

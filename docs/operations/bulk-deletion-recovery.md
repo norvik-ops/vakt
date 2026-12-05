@@ -16,11 +16,11 @@ oder ein Bug im Lösch-Endpoint ohne korrekte `org_id`-Filterung.
 | Vakt Comply | `ck_gaps` | Lücken-Assessments |
 | Vakt Comply | `ck_evidence` | Audit-Evidenz-Einträge |
 | Vakt Comply | `ck_incidents` | Incident-Register |
-| Vakt Scan | `vb_findings` | Scanner-Findings |
-| Vakt HR | `hr_employees` | Mitarbeiter-Verzeichnis |
-| Vakt HR | `hr_checklist_runs` | Onboarding/Offboarding-Runs |
-| Vakt Privacy | `po_breaches` | DSGVO-Breach-Einträge |
-| Vakt Privacy | `po_vvt_entries` | VVT-Einträge (Art. 30) |
+| Vakt Scan (archiviert, Altdaten) | `vb_findings` | Scanner-Findings |
+| Vakt HR (archiviert, Altdaten) | `hr_employees` | Mitarbeiter-Verzeichnis |
+| Vakt HR (archiviert, Altdaten) | `hr_checklist_runs` | Onboarding/Offboarding-Runs |
+| Vakt Privacy (archiviert, Altdaten) | `po_breaches` | DSGVO-Breach-Einträge |
+| Vakt Privacy (archiviert, Altdaten) | `po_vvt_entries` | VVT-Einträge (Art. 30) |
 
 ### Zeilenanzahl prüfen
 

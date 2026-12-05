@@ -49,9 +49,9 @@ zuständigen Behörde dokumentieren.
 
 ## Schritt 4 — Verknüpfung zum Datenschutz (falls PII betroffen)
 
-War der Vorfall auch eine Verletzung des Schutzes personenbezogener Daten, verlinkt Vakt
-Privacy den Breach (Art. 33/34 DSGVO) mit diesem Incident-Eintrag — die DSGVO-72h-Frist
-läuft parallel und ist separat zu erfüllen.
+War der Vorfall auch eine Verletzung des Schutzes personenbezogener Daten (Art. 33/34 DSGVO),
+läuft die DSGVO-72h-Frist parallel und ist separat zu erfüllen — den Bezug im Incident-Eintrag
+festhalten.
 
 ## Ergebnis
 
@@ -61,4 +61,3 @@ läuft parallel und ist separat zu erfüllen.
 ## Nächste Schritte
 
 - [Internes Audit vorbereiten](internes-audit-vorbereiten.md) — Lessons Learned in CAPAs überführen.
-- Vakt Privacy → Breach (`/vaktprivacy/breach`) — bei PII-Bezug die DSGVO-Meldung dokumentieren.

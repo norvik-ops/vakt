@@ -1,7 +1,7 @@
 # Verschlüsselung at-Rest
 
 Vakt selbst verschlüsselt alle anwendungssensitiven Geheimnisse mit AES-256-GCM
-(VAKT_SECRET_KEY → Vakt Vault, OIDC-Refresh-Tokens, API-Key-Hashes, etc.). Die
+(VAKT_SECRET_KEY → OIDC-Refresh-Tokens, TOTP-Seeds, Integrations-Secrets, etc.). Die
 **rohe Datenbank** — Compliance-Daten, Risiken, Findings, Audit-Logs — speichert
 PostgreSQL standardmäßig **unverschlüsselt** auf dem Volume.
 
@@ -111,7 +111,7 @@ FROM sensitive_table;
 
 | Datentyp | Verfahren | Wo |
 |----------|-----------|----|
-| Vakt Vault-Secrets | AES-256-GCM | `secret_values.encrypted_value` |
+| Altdaten des archivierten Vakt Vault | AES-256-GCM | `secret_values.encrypted_value` |
 | OIDC-Client-Secrets | AES-256-GCM | `auth_oidc_configs.encrypted_client_secret` |
 | API-Keys (Lookup) | bcrypt (cost 12) | `api_keys.key_hash` |
 | TOTP-Secrets | AES-256-GCM | `users.totp_secret_encrypted` |
@@ -134,7 +134,6 @@ Vor dem Go-Live bestätigen:
 - [ ] `VAKT_SECRET_KEY` wurde mit `openssl rand -hex 32` generiert
 - [ ] `VAKT_SECRET_KEY` liegt **nicht** im Git, nicht im Image, nicht im Backup
 - [ ] Datenbank-Backups werden separat verschlüsselt (`scripts/backup.sh` macht das automatisch)
-- [ ] Eintrag im Verarbeitungsverzeichnis (VVT) → Vakt Privacy → "Verschlüsselung at-Rest"
 - [ ] TOM-Eintrag in Vakt Comply (Framework "DSGVO-TOM" → TOM-3 "Datenträger-Verschlüsselung")
 
 ---

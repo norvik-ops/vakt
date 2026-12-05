@@ -79,7 +79,6 @@ Controls without evidence are not audit-ready. Evidence can be:
 - A policy document (PDF)
 - A screenshot of a configuration
 - A description of a process
-- Automatically collected evidence from Vakt Scan or Vakt Aware
 
 To attach evidence:
 1. Open the control you just created
@@ -99,46 +98,11 @@ That's it — you have a running Vakt instance with audit-ready compliance docum
 
 ---
 
-## Step 6 — Run Your First Scan (Vakt Scan)
-
-Vakt Scan orchestrates Trivy and Nuclei (both bundled) to find vulnerabilities in your assets.
-
-1. Navigate to **Vakt Scan** in the left sidebar
-2. Click **New Asset** → enter a hostname or IP (e.g. `192.168.1.10` or `webserver.internal`)
-3. Select asset type (Server, Container, Web Application) and save
-4. Open the asset and click **Start Scan** → select **Trivy** (bundled, no setup required)
-5. Wait for the scan to complete — findings appear under **Vakt Scan → Findings**
-6. Open a finding → review severity and CVE details
-7. When a finding is resolved: change status to **Resolved** and save → the resolution is automatically stored as compliance evidence in **Vakt Comply → Auto-Evidence**
-
-> **No scanners showing?** Trivy and Nuclei are bundled with Vakt. If neither shows as available, check that the backend container started correctly: `docker compose logs api | grep trivy`.
-
----
-
-## Step 7 — Run Your First Phishing Simulation (Vakt Aware)
-
-Vakt Aware sends simulated phishing emails to your team and tracks click-through rates — all anonymised for Betriebsrat compliance.
-
-1. Navigate to **Vakt Aware** in the left sidebar
-2. Go to **Templates** → pick a preset (e.g. "IT-Support: Dringende Passwort-Zurücksetzung") or create your own
-3. Go to **Zielgruppen** → create a target group and add employee emails
-4. Go to **Kampagnen** → click **Neue Kampagne**:
-   - Select your template and target group
-   - Set a start date (or run immediately)
-   - Enable **Betriebsrat-Modus** (anonymises individual results — recommended)
-5. After the campaign runs, open it to see the click rate by department
-6. Assign a training module to employees who clicked: **Training → Training zuweisen**
-7. When employees complete the training, the completion is stored as evidence in **Vakt Comply → Auto-Evidence**
-
-> **SMTP required:** Vakt Aware sends real emails — configure `VAKT_SMTP_HOST` in `.env` before launching a campaign. For testing, [Mailpit](https://github.com/axllent/mailpit) works well locally.
-
----
-
 ## What's Not in This Guide
 
 This is a quickstart, not a full reference. For deeper topics:
 
-- All 6 modules: see [`docs/modules/`](../modules/)
+- Vakt Comply (the only module): see [`docs/wiki/modules/comply.md`](../wiki/modules/comply.md)
 - Configuration reference: [`docs/wiki/configuration.md`](../wiki/configuration.md)
 - HTTPS/TLS setup: [`docs/wiki/installation.md`](../wiki/installation.md)
 - Backup setup: [`docs/operations/backup-restore.md`](../operations/backup-restore.md)

@@ -71,7 +71,6 @@ Compliance-Evidenz kann auf vier Wegen in Vakt Comply gelangen:
 1. **Manuell** — Text-Nachweis direkt eingeben (z. B. Link zu einem Dokument, Beschreibung einer Maßnahme).
 2. **Datei-Upload** — PDF, Screenshot oder Exportdatei hochladen.
 3. **Automatisch via Collector** — GitHub, AWS, Azure oder Active Directory als Datenquelle verbinden; Vakt sammelt Evidence selbst ein.
-4. **Automatisch aus anderen Modulen** — Geschlossene Findings aus Vakt Scan und abgeschlossene Trainings aus Vakt Aware werden automatisch als Nachweis übertragen.
 
 Jede Evidence hat ein optionales Ablaufdatum. 30 Tage vor Ablauf verschickt Vakt eine Benachrichtigung.
 

@@ -36,7 +36,7 @@ docker compose --profile observability up -d
 
 ## Health Endpoints
 
-Both the **API** (`:8080` / behind nginx `:80`) and the **Worker** (`:9090`) expose health routes.
+Both the **API** (`:8080` / behind Caddy `:80`) and the **Worker** (`:9090`) expose health routes.
 
 ### API
 
@@ -46,16 +46,16 @@ Both the **API** (`:8080` / behind nginx `:80`) and the **Worker** (`:9090`) exp
 | `GET /health/ready` | None | Readiness — checks DB + Redis; returns 503 if either is down |
 
 ```bash
-# Check API liveness (via nginx)
+# Check API liveness (via Caddy)
 curl -s http://localhost/health | jq .
 
-# Check API readiness (directly, skipping nginx)
+# Check API readiness (directly, skipping Caddy)
 curl -s http://localhost:8080/health/ready | jq .
 ```
 
 ### Worker
 
-The worker runs a lightweight HTTP health server on **`:9090`** (Docker-internal only, not exposed via nginx).
+The worker runs a lightweight HTTP health server on **`:9090`** (Docker-internal only, not exposed via Caddy).
 
 | Endpoint | Auth | Purpose |
 |---|---|---|
@@ -175,7 +175,7 @@ automatically. The service name in traces is `vakt-api`.
 All log output is JSON (zerolog) to stdout. Example:
 
 ```json
-{"level":"info","ts":"2026-06-01T08:00:01Z","module":"vaktscan","msg":"scan completed","org_id":"...","findings":12}
+{"level":"info","ts":"2026-06-01T08:00:01Z","module":"vaktcomply","msg":"report generated","org_id":"..."}
 ```
 
 **Log level** is set via `VAKT_LOG_LEVEL` (default `info`). Valid values: `trace`, `debug`, `info`, `warn`, `error`.
