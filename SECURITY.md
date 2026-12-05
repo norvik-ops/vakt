@@ -129,15 +129,4 @@ running Vakt air-gapped is a legitimate thing to do, and it is half of why peopl
 
 The current security posture is documented in [`docs/SECURITY-ASSESSMENT.md`](docs/SECURITY-ASSESSMENT.md).
 
-## Security Documentation
-
-| Document | Description |
-|----------|-------------|
-| [`docs/security/tom.md`](docs/security/tom.md) | Technical and Organizational Measures (Art. 32 GDPR) |
-| [`docs/security/vvt.md`](docs/security/vvt.md) | Records of Processing Activities template (Art. 30 GDPR) |
-| [`docs/security/subprocessors.md`](docs/security/subprocessors.md) | Third-party components used in self-hosted deployments |
-| [`docs/security/pentest-intern.md`](docs/security/pentest-intern.md) | Internal self-pentest checklist (OWASP Top 10 + Vakt-specific) |
-| [`docs/security/pentest-rfp.md`](docs/security/pentest-rfp.md) | External pentest RFP — planned Q3 2026 |
-| [`docs/security/scim-verification.md`](docs/security/scim-verification.md) | SCIM 2.0 verification checklist (Users, Groups, Okta) |
-| [`docs/security/pentest-scope.md`](docs/security/pentest-scope.md) | External pentest scope definition for security testing firms |
-| [`docs/security/responsible-disclosure.md`](docs/security/responsible-disclosure.md) | Full responsible disclosure policy with timelines and scope |
+An internal penetration test following our self-pentest checklist (OWASP Top 10 plus Vakt-specific checks) was carried out on 2026-05-24; the results are in the assessment above. An external penetration test by an independent firm is planned; its date will be published in this file.
