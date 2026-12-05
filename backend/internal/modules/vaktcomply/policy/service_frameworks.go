@@ -736,10 +736,33 @@ func (s *Service) resolveControls(ctx context.Context, orgID, frameworkID string
 
 // UpdateControl updates not_applicable, reason, manual_status, and optionally maturity_score on a control.
 func (s *Service) UpdateControl(ctx context.Context, orgID, controlID string, input UpdateControlInput) (*Control, error) {
+	return s.UpdateControlDecided(ctx, orgID, controlID, input, nil)
+}
+
+// StatusDecider entscheidet unter Zeilensperre, welche Statusfelder geschrieben
+// werden: current ist der gesperrte Stand in der Datenbank, requested die
+// Eingabe. Ein Fehler bricht das Update ab, ohne etwas zu schreiben.
+type StatusDecider func(current, requested ControlStatusFields) (ControlStatusFields, error)
+
+// UpdateControlDecided ist UpdateControl mit einer Entscheidung über die
+// Statusfelder, die in derselben Transaktion wie das Schreiben fällt
+// (SELECT … FOR UPDATE). requested ist der gesperrte Stand mit den gesendeten
+// Statusfeldern darüber (nicht gesendet = unverändert, UpdateControlInput.
+// StatusFields). decide == nil schreibt requested unverändert.
+func (s *Service) UpdateControlDecided(ctx context.Context, orgID, controlID string, input UpdateControlInput, decide StatusDecider) (*Control, error) {
 	if input.MaturityScore != nil && (*input.MaturityScore < 0 || *input.MaturityScore > 3) {
 		return nil, fmt.Errorf("maturity_score must be between 0 and 3")
 	}
-	if err := s.repo.UpdateControl(ctx, orgID, controlID, input.NotApplicable, input.Reason, input.ManualStatus, input.Owner, input.MaturityScore, input.DueDate); err != nil {
+	written, err := s.repo.UpdateControlLocked(ctx, orgID, controlID,
+		func(current ControlStatusFields) (ControlStatusFields, error) {
+			requested := input.StatusFields(current)
+			if decide == nil {
+				return requested, nil
+			}
+			return decide(current, requested)
+		},
+		input.Owner, input.MaturityScore, input.DueDate)
+	if err != nil {
 		return nil, fmt.Errorf("update control: %w", err)
 	}
 	s.invalidateDashboardCache(ctx, orgID)
@@ -747,7 +770,9 @@ func (s *Service) UpdateControl(ctx context.Context, orgID, controlID string, in
 	if err != nil {
 		return nil, err
 	}
-	if input.ManualStatus != "" || input.NotApplicable {
+	// Nur eine Anfrage mit Statusfeldern ist eine Statusänderung; Reifegrad,
+	// Verantwortlicher und Fälligkeit allein lösen den Webhook nicht aus.
+	if input.HasStatusFields() && (written.ManualStatus != "" || written.NotApplicable) {
 		s.triggerWebhook(ctx, orgID, "control.status_changed", map[string]any{
 			"id":     ctrl.ID,
 			"title":  ctrl.Title,

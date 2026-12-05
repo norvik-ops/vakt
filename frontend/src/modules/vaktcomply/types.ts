@@ -66,10 +66,13 @@ export interface Control {
   manual_status?: '' | 'in_progress' | 'implemented'
 }
 
+// Die drei Statusfelder sind optional: Was fehlt, bleibt im Backend unverändert.
+// Reifegrad, Verantwortlicher und Fälligkeit schicken deshalb keine Statusfelder —
+// jedes gesendete Statusfeld zählt als Statusänderung (Freigabepflicht).
 export interface UpdateControlInput {
-  not_applicable: boolean
-  reason: string
-  manual_status: '' | 'in_progress' | 'implemented'
+  not_applicable?: boolean
+  reason?: string
+  manual_status?: '' | 'in_progress' | 'implemented'
   maturity_score?: number
   owner?: string
   due_date?: string | null

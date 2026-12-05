@@ -132,15 +132,9 @@ func (s *Service) ListControls(ctx context.Context, orgID, frameworkID string) (
 	return s.Policy.ListControls(ctx, orgID, frameworkID)
 }
 
-// UpdateControl updates a control's applicability, status, owner and maturity.
-func (s *Service) UpdateControl(ctx context.Context, orgID, controlID string, input UpdateControlInput) (*Control, error) {
-	return s.Policy.UpdateControl(ctx, orgID, controlID, input)
-}
-
-// BulkUpdateControlStatus sets the status for a batch of controls at once.
-func (s *Service) BulkUpdateControlStatus(ctx context.Context, orgID string, ids []string, status string) error {
-	return s.Policy.BulkUpdateControlStatus(ctx, orgID, ids, status)
-}
+// Kontroll-Updates laufen über UpdateControlAs / BulkUpdateControlStatusAs
+// (service_control_approval.go): Sie setzen das Vier-Augen-Prinzip durch. Eine
+// Fassade ohne Aufrufer-Rolle gibt es bewusst nicht mehr.
 
 // GetControlMappings returns cross-framework mappings for a control.
 func (s *Service) GetControlMappings(ctx context.Context, orgID, controlID string) ([]ControlMapping, error) {

@@ -96,7 +96,15 @@ func (h *Handler) BulkUpdateControls(c echo.Context) error {
 		}
 	}
 
-	if err := h.service.BulkUpdateControlStatus(ctx, orgID(c), in.IDs, in.Status); err != nil {
+	admin, err := h.isOrgAdmin(c)
+	if err != nil {
+		log.Error().Err(err).Msg("check admin role for bulk control update")
+		return errResp(c, http.StatusInternalServerError, "role check failed", "CK_INTERNAL")
+	}
+	if err := h.service.BulkUpdateControlStatusAs(ctx, orgID(c), admin, in.IDs, in.Status); err != nil {
+		if errors.Is(err, ErrControlStatusNeedsApproval) {
+			return approvalRequiredResp(c)
+		}
 		log.Error().Err(err).Msg("bulk update controls")
 		return errResp(c, http.StatusInternalServerError, "failed to bulk update controls", "CK_BULK_UPDATE_FAILED")
 	}
@@ -172,8 +180,16 @@ func (h *Handler) UpdateControl(c echo.Context) error {
 	// Snapshot old values for changelog comparison.
 	oldCtrl, _ := h.service.GetControl(c.Request().Context(), orgID(c), c.Param("id"))
 
-	ctrl, err := h.service.UpdateControl(c.Request().Context(), orgID(c), c.Param("id"), in)
+	admin, err := h.isOrgAdmin(c)
 	if err != nil {
+		log.Error().Err(err).Msg("check admin role for control update")
+		return errResp(c, http.StatusInternalServerError, "role check failed", "CK_INTERNAL")
+	}
+	ctrl, err := h.service.UpdateControlAs(c.Request().Context(), orgID(c), c.Param("id"), admin, in)
+	if err != nil {
+		if errors.Is(err, ErrControlStatusNeedsApproval) {
+			return approvalRequiredResp(c)
+		}
 		if errors.Is(err, ErrInvalidMaturityScore) {
 			return errResp(c, http.StatusUnprocessableEntity, err.Error(), "CK_VALIDATION_ERROR")
 		}
@@ -219,6 +235,15 @@ func (h *Handler) UpdateControl(c echo.Context) error {
 		IPAddress:    c.RealIP(),
 	})
 	return c.JSON(http.StatusOK, ctrl)
+}
+
+// approvalRequiredResp antwortet, wenn ein Nicht-Admin bei approval_required den
+// Status direkt ändern will. Die Meldung ist für Menschen geschrieben: Die
+// Oberfläche zeigt sie unverändert im Toast an.
+func approvalRequiredResp(c echo.Context) error {
+	return errResp(c, http.StatusForbidden,
+		"Statusänderungen brauchen in dieser Organisation eine Freigabe. Bitte auf der Kontrollseite einen Freigabeantrag stellen.",
+		"CK_APPROVAL_REQUIRED")
 }
 
 // UpdateControlSoAMetadata handles PATCH /api/v1/vaktcomply/controls/:id/soa.
