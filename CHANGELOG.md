@@ -19,6 +19,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   die `toolchain`-Zeile in `go.mod` (`GOTOOLCHAIN=local`), und der Release-Bau zog ein
   zwischengespeichertes `golang:1.26-alpine`. Das Backend-Dockerfile pinnt jetzt
   `golang:1.26.11-alpine` mit Digest. Wirksam ab dem nächsten Release.
+- **npm-Audit im CI: vier react-router-Advisories befristet ausgenommen (intern).** react-router
+  6.x ist von GHSA-wrjc-x8rr-h8h6, GHSA-7m2v-44vx-v55w, GHSA-337j-9hxr-rhxg und
+  GHSA-x8j4-g9rr-8j87 (high) betroffen; einen Fix gibt es erst in react-router 7.18.3. In Vakt sind
+  sie nicht ausnutzbar (kein Redirect-Parameter, feste Pfad-Präfixe, kein SSR). Der CI-Schritt
+  „Dependency audit (npm)“ läuft jetzt über `scripts/check_npm_audit.py`: Jede andere high- oder
+  critical-Lücke bleibt rot, die Ausnahme endet am 2027-03-01. Trivy meldet die high-Lücke unter
+  dem Alias CVE-2026-139998; sie steht mit derselben Frist in `.trivyignore`. Das Upgrade auf react-router v7 ist
+  geplant.
 
 ### Behoben
 - **Sitemaps der Websites:** `robots.txt` von vakt.norvikops.de verwies auf `/sitemap.xml` (404);
