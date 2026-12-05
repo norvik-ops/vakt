@@ -1,7 +1,9 @@
 import fs from 'node:fs'
+import path from 'node:path'
 import { test, expect, type Page } from '@playwright/test'
-import { openAs, openControlFromTable, openIsoDetail, saveDialogUntilClosed, closeContexts } from './lib/kw'
-import { xlsxRows } from './lib/zip'
+import { KW, openAs, openControlFromTable, openIsoDetail, saveDialogUntilClosed, closeContexts } from './lib/kw'
+import { unzip, xlsxRows } from './lib/zip'
+import { pdfTexts } from './lib/pdf'
 
 /**
  * Kernweg 6 — Anwendbarkeit & Kontrollen (docs/launch-gate.md)
@@ -23,6 +25,14 @@ async function editSoARow(page: Page, ref: string, group: string) {
   const dlg = page.getByRole('dialog', { name: new RegExp(`^${ref.replace(/\./g, '\\.')} —`) })
   await expect(dlg).toBeVisible()
   return dlg
+}
+
+/** CSV aus dem Audit-Paket in Zeilen und Zellen (wie in 80-nachweise-export). */
+function csvRows(buf: Buffer | undefined): string[][] {
+  if (!buf) return []
+  return buf.toString('utf8').trim().split(/\r?\n/).map((l) =>
+    [...l.matchAll(/("(?:[^"]|"")*"|[^,]*)(,|$)/g)].map((m) => m[1].replace(/^"|"$/g, '').replace(/""/g, '"')).slice(0, -1),
+  )
 }
 
 /** Die Umsetzungsgrad-Zahl im Kopf der Framework-Detailseite („1% Umsetzungsgrad"). */
@@ -157,5 +167,121 @@ test.describe('KW6 Anwendbarkeit & Kontrollen', () => {
     expect(a74?.join(' | ')).toContain('Homeoffice')
     // 93 Datenzeilen + Kopf (ggf. Titelzeilen davor).
     expect(rows.filter((r) => /^A\.\d+\.\d+$/.test(r[0]?.trim() ?? '') || r.some((c) => /^A\.\d+\.\d+$/.test(c.trim()))).length).toBe(93)
+  })
+
+  // R1-KW-113: Ein Ausschluss in der SoA („Nein — nicht anwendbar" mit Begründung) landet
+  // nur in ck_soa_entries (policy/repository_soa_dedicated.go UpdateSoAEntry). SoA und
+  // SoA-Export zählen die Kontrolle als nicht anwendbar; Kontrolle (GET /controls/:id),
+  // Framework-Kopf, Dashboard, controls.csv im Audit-Paket und die Compliance-Übersicht
+  // (PDF) lesen ck_controls.not_applicable und zählen sie weiter als offene, anwendbare
+  // Kontrolle. Umfang laut Entscheid Stefan 2026-12-05: der SoA-ENTWURF und die NEUESTE
+  // Version müssen zum Live-Stand passen; ältere genehmigte Versionen bleiben eingefroren.
+  //
+  // Ablauf: Version 1 ist genehmigt (Test oben, A.7.4 ausgeschlossen). Ein Mensch schließt
+  // jetzt A.7.3 aus — das legt den Entwurf Version 2 an, der A.7.4 aus Version 1 mitnimmt.
+  // Erwartet: überall genau 2 nicht anwendbare Kontrollen, 91 anwendbare.
+  //
+  // Alles vor test.fail() ist Vorbedingung und wird hart geprüft: scheitert das Anlegen,
+  // ein Download oder das Lesen eines Exports, ist der Test ROT, nicht erwartet-rot.
+  // Erst danach stehen die Zählungen, die heute am Befund scheitern.
+  test('KW6 R1-KW-113 SoA-Ausschluss im Entwurf zählt überall als nicht anwendbar', async ({ browser }) => {
+    // Die Compliance-Übersicht als PDF ist Pro (`audit_pdf`); den Schlüssel aktiviert
+    // 30-kauf-lizenz. Ohne Generator (Public Mirror) wie dort übersprungen, nicht still grün.
+    test.skip(!fs.existsSync(path.join(KW.dir, 'license-pro.key')),
+      'kein Test-Pro-Schlüssel — Compliance-PDF (audit_pdf) nicht abrufbar')
+    test.setTimeout(240_000)
+    const page = await openAs(browser, 'admin')
+
+    // 1. Wie ein Mensch: A.7.3 in der SoA ausschließen, mit Begründung.
+    await page.goto('/vaktcomply/soa')
+    await expect(page.getByText(/93\s*Kontrollen gesamt/)).toBeVisible()
+    const dlg = await editSoARow(page, 'A.7.3', 'A.7')
+    await dlg.getByRole('combobox').first().click()
+    await page.getByRole('option', { name: 'Nein — nicht anwendbar' }).click()
+    await dlg.getByPlaceholder(/Warum ist diese Maßnahme nicht anwendbar/).fill('Keine eigenen Büroräume — Arbeitsplätze ausschließlich im Homeoffice.')
+    await saveDialogUntilClosed(dlg)
+    await expect(page.getByText(/Entwurf Version 2/)).toBeVisible()
+    await expect(page.getByText(/91\s*Anwendbar/)).toBeVisible()
+    await expect(page.getByText(/2\s*Ausgeschlossen/)).toBeVisible()
+    await expect(page.getByText(/0\s*Ohne Begründung/)).toBeVisible()
+    const soaExcluded = 2
+
+    // Die SoA nennt je Eintrag die verknüpfte Kontrolle (dieselbe Liste, die die Seite lädt).
+    const entriesRes = await page.request.get('/api/v1/vaktcomply/soa/entries')
+    expect(entriesRes.ok(), `GET /soa/entries → HTTP ${entriesRes.status()}`).toBe(true)
+    const entries = (await entriesRes.json()) as { control_ref: string; applicable: boolean; linked_control_id?: string | null }[]
+    const excludedRefs = entries.filter((e) => !e.applicable).map((e) => e.control_ref).sort()
+    expect(excludedRefs, 'SoA-Entwurf: genau A.7.3 und A.7.4 ausgeschlossen').toEqual(['A.7.3', 'A.7.4'])
+    const linked = Object.fromEntries(entries.filter((e) => !e.applicable).map((e) => [e.control_ref, e.linked_control_id]))
+    expect(linked['A.7.3'], 'A.7.3 ist mit einer ISO-Kontrolle verknüpft').toMatch(UUID)
+    expect(linked['A.7.4'], 'A.7.4 ist mit einer ISO-Kontrolle verknüpft').toMatch(UUID)
+
+    // 2. Alle anderen Stellen einsammeln — noch ohne Urteil über die Zählung.
+    const controlNA: Record<string, unknown> = {}
+    for (const ref of ['A.7.3', 'A.7.4']) {
+      const r = await page.request.get(`/api/v1/vaktcomply/controls/${linked[ref]!}`)
+      expect(r.ok(), `GET /controls/:id (${ref}) → HTTP ${r.status()}`).toBe(true)
+      const body = (await r.json()) as { control_id?: string; not_applicable?: unknown }
+      expect(body.control_id, `GET /controls/:id liefert ${ref}`).toBe(ref)
+      controlNA[ref] = body.not_applicable
+    }
+
+    // Framework-Kopf („Umsetzungsgrad"-Kasten) und die Zeile „X / Y umgesetzt".
+    await openIsoDetail(page)
+    const head = page.getByTestId('readiness-head')
+    await expect(head).toContainText('Nicht anwendbar')
+    const headText = await head.innerText()
+    const headNA = Number(/(\d+)\s*Nicht anwendbar/.exec(headText)?.[1])
+    const headTotal = Number(/(\d+)\s*Gesamt/.exec(headText)?.[1])
+    const headApplicable = Number(/\d+\s*\/\s*(\d+)\s*umgesetzt/.exec(headText)?.[1])
+    expect(headTotal, `Framework-Kopf nennt 93 Gesamt (gelesen: ${JSON.stringify(headText)})`).toBe(93)
+    expect(Number.isFinite(headNA) && Number.isFinite(headApplicable), `Kopf lesbar: ${JSON.stringify(headText)}`).toBe(true)
+    const frameworkId = /\/vaktcomply\/frameworks\/([0-9a-f-]{36})$/.exec(page.url())![1]
+
+    // Compliance-Übersicht als PDF („PDF Export" auf der Detailseite, Pro `audit_pdf`).
+    const [pdfDl] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'PDF Export' }).click(),
+    ])
+    const pdfLines = pdfTexts(fs.readFileSync((await pdfDl.path())!))
+    const pdfNum = (label: string): number => {
+      const l = pdfLines.find((x) => x.startsWith(`${label}: `))
+      expect(l, `Compliance-PDF nennt „${label}: …" (gelesen: ${JSON.stringify(pdfLines.slice(0, 20))})`).toBeTruthy()
+      return Number(/(\d+)/.exec(l!)![1])
+    }
+    expect(pdfNum('Gesamt'), 'Compliance-PDF: 93 Controls gesamt').toBe(93)
+    const pdfCounted = pdfNum('Abgedeckt') + pdfNum('Teilweise') + pdfNum('Fehlend')
+
+    // Dashboard „Framework-Fortschritt": „1 / Y umgesetzt", Y = anwendbare Kontrollen.
+    await page.goto('/')
+    // Selektor wie im Test R1-KW-6 oben: die Zeile des ISO-Frameworks (NIS2 steht daneben).
+    const dash = page.getByText(/ISO 27001\s*\d+ \/ \d+/).first()
+    await expect(dash).toBeVisible()
+    const dashText = await dash.innerText()
+    const dashApplicable = Number(/ISO 27001\s*\d+\s*\/\s*(\d+)/.exec(dashText)?.[1])
+    expect(Number.isFinite(dashApplicable), `Dashboard-Zeile lesbar: ${JSON.stringify(dashText)}`).toBe(true)
+
+    // Audit-Paket → controls.csv (ISO-Zeilen, Spalte Status).
+    await page.goto('/vaktcomply/frameworks')
+    const [zipDl] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Audit-Paket exportieren' }).click(),
+    ])
+    const zip = unzip(fs.readFileSync((await zipDl.path())!))
+    const iso = csvRows(zip.get('controls.csv')).filter((r) => r[1] === 'ISO27001')
+    expect(iso.length, 'controls.csv: alle 93 ISO-Kontrollen').toBe(93)
+    const csvStatus = (ref: string) => iso.find((r) => r[3] === ref)?.[5]
+    const csvNA = iso.filter((r) => r[5] === 'not_applicable').length
+
+    // 3. Befund: überall dieselbe Zählung wie in der SoA. Heute rot (R1-KW-113).
+    expect(frameworkId).toMatch(UUID)
+    test.fail(true, 'R1-KW-113: SoA-Ausschluss schreibt nur ck_soa_entries — Kontrolle, Framework-Kopf, Dashboard, controls.csv und Compliance-PDF zählen die Kontrolle weiter als anwendbar')
+    expect.soft(controlNA, 'GET /controls/:id: not_applicable wie in der SoA').toEqual({ 'A.7.3': true, 'A.7.4': true })
+    expect.soft(headNA, 'Framework-Kopf „Nicht anwendbar" = SoA „Ausgeschlossen"').toBe(soaExcluded)
+    expect.soft(headApplicable, 'Framework-Kopf „X / Y umgesetzt": Y = 93 − ausgeschlossen').toBe(93 - soaExcluded)
+    expect.soft(pdfCounted, 'Compliance-PDF: Abgedeckt + Teilweise + Fehlend = 93 − ausgeschlossen').toBe(93 - soaExcluded)
+    expect.soft(dashApplicable, 'Dashboard „X / Y umgesetzt": Y = 93 − ausgeschlossen').toBe(93 - soaExcluded)
+    expect.soft({ 'A.7.3': csvStatus('A.7.3'), 'A.7.4': csvStatus('A.7.4') }, 'controls.csv: Status nicht anwendbar').toEqual({ 'A.7.3': 'not_applicable', 'A.7.4': 'not_applicable' })
+    expect(csvNA, 'controls.csv: Anzahl nicht anwendbar = SoA „Ausgeschlossen"').toBe(soaExcluded)
   })
 })
