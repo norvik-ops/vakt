@@ -6,6 +6,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Behoben
+- **Bestellformular (vakt.norvikops.de/angebot):** Die Auswahllisten „Laufzeit“ und „Land“ zeigten aufgeklappt unter Windows weiße Schrift auf weißem Grund, die Monatslizenz war unsichtbar. Auswahllisten laufen jetzt mit `color-scheme: dark` und festen Optionsfarben.
+
 ---
 ## [0.46.11] — 2026-12-06
 
