@@ -1,6 +1,7 @@
 package nis2wizard
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -127,6 +128,12 @@ func (h *Handler) MigrateFromAnonymous(c echo.Context) error {
 	}
 	assessmentID, mapped, err := h.svc.MigrateAndAutoMap(c.Request().Context(), input.Token, orgID, userID)
 	if err != nil {
+		if errors.Is(err, ErrStatusNeedsApproval) {
+			return c.JSON(http.StatusForbidden, map[string]string{
+				"error": "Die Übernahme setzt den Umsetzungsstand von Kontrollen und braucht in dieser Organisation einen Admin.",
+				"code":  "CK_APPROVAL_REQUIRED",
+			})
+		}
 		log.Error().Err(err).Str("org_id", orgID).Msg("nis2: migrate-from-anonymous failed")
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "migration failed"})
 	}

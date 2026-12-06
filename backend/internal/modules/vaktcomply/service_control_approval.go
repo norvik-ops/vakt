@@ -84,3 +84,22 @@ func (s *Service) BulkUpdateControlStatusAs(ctx context.Context, orgID string, a
 	}
 	return s.Policy.BulkUpdateControlStatus(ctx, orgID, ids, status)
 }
+
+// SwitchDORAVariantAs wechselt die DORA-Variante im Namen eines Aufrufers. Der
+// Wechsel setzt alle Kontrollen der alten Variante auf „nicht anwendbar" — eine
+// Statusänderung an vielen Kontrollen auf einmal. Mit approval_required ist er
+// deshalb wie die Sammeländerung nur Admins erlaubt; sonst wäre der
+// Variantenwechsel ein Weg an der Freigabe vorbei. Einen Freigabeantrag für den
+// Wechsel gibt es nicht: Ein Nicht-Admin muss einen Admin bitten.
+func (s *Service) SwitchDORAVariantAs(ctx context.Context, orgID, frameworkID string, actorIsAdmin bool, newVariant string) (*Framework, error) {
+	if !actorIsAdmin {
+		required, err := s.Audit.OrgApprovalRequired(ctx, orgID)
+		if err != nil {
+			return nil, fmt.Errorf("freigabepflicht lesen: %w", err)
+		}
+		if required {
+			return nil, ErrControlStatusNeedsApproval
+		}
+	}
+	return s.Policy.SwitchDORAVariant(ctx, orgID, frameworkID, newVariant)
+}

@@ -9,6 +9,28 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+// ── statusWriteAllowed (Vier-Augen-Prinzip bei der Übernahme) ─────────────────
+
+func TestStatusWriteAllowed(t *testing.T) {
+	cases := []struct {
+		name     string
+		required bool
+		role     string
+		want     bool
+	}{
+		{"ohne Freigabepflicht: SecurityAnalyst", false, "SecurityAnalyst", true},
+		{"ohne Freigabepflicht: Admin", false, "Admin", true},
+		{"mit Freigabepflicht: Admin", true, "Admin", true},
+		{"mit Freigabepflicht: SecurityAnalyst", true, "SecurityAnalyst", false},
+		{"mit Freigabepflicht: kein Mitglied", true, "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, statusWriteAllowed(tc.required, tc.role))
+		})
+	}
+}
+
 // ── valueToStatus ─────────────────────────────────────────────────────────────
 
 func TestValueToStatus_NotImplemented(t *testing.T) {

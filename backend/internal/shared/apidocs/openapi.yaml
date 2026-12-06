@@ -3697,6 +3697,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Framework'
+        '403':
+          description: >-
+            Forbidden — requires Admin or SecurityAnalyst; or code
+            CK_APPROVAL_REQUIRED: the organisation has approval_required set,
+            and the switch marks the old variant's controls not applicable,
+            so it is reserved to admins.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           description: DORA framework not enabled for this organisation
 
@@ -23065,6 +23075,16 @@ paths:
           description: token required or migration failed
         '401':
           description: Unauthorized
+        '403':
+          description: >-
+            Forbidden — requires Admin or SecurityAnalyst; or code
+            CK_APPROVAL_REQUIRED: the organisation has approval_required set,
+            and the migration writes manual_status, so it is reserved to
+            admins. Nothing is written and the anonymous run stays available.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /vaktcomply/nis2-assessment/multi/start:
     post:

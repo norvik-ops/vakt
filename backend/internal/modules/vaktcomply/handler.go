@@ -443,8 +443,20 @@ func (h *Handler) SwitchDORAVariant(c echo.Context) error {
 		return errResp(c, http.StatusNotFound, "DORA framework not enabled for this organisation", "CK_DORA_NOT_FOUND")
 	}
 
-	updated, err := h.service.SwitchDORAVariant(c.Request().Context(), orgID(c), fw.ID, input.Variant)
+	admin, err := h.isOrgAdmin(c)
 	if err != nil {
+		log.Error().Err(err).Msg("check admin role for dora variant switch")
+		return errResp(c, http.StatusInternalServerError, "role check failed", "CK_INTERNAL")
+	}
+	// Freigabepflicht im Service (SwitchDORAVariantAs): Der Wechsel setzt die
+	// Kontrollen der alten Variante auf „nicht anwendbar".
+	updated, err := h.service.SwitchDORAVariantAs(c.Request().Context(), orgID(c), fw.ID, admin, input.Variant)
+	if err != nil {
+		if errors.Is(err, ErrControlStatusNeedsApproval) {
+			return errResp(c, http.StatusForbidden,
+				"Der Wechsel der DORA-Rahmenversion setzt Kontrollen auf „nicht anwendbar“ und braucht in dieser Organisation einen Admin.",
+				"CK_APPROVAL_REQUIRED")
+		}
 		log.Error().Err(err).Str("variant", input.Variant).Msg("switch dora variant")
 		return errResp(c, http.StatusInternalServerError, "failed to switch DORA variant", "CK_DORA_VARIANT_FAILED")
 	}

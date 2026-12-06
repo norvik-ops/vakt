@@ -21,6 +21,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Wert zurück). Die Kontrollseite schickt beim Speichern von Reifegrad, Verantwortlichem und
   Fälligkeit keinen Status mehr mit — so bleibt das auch für Kontrollen änderbar, die per
   Sammeländerung oder NIS2-Assistent auf „nicht umgesetzt“ bzw. „teilweise“ stehen.
+- **Freigabepflicht gilt auch für DORA-Variantenwechsel und NIS2-Übernahme.** Zwei weitere Wege
+  setzten den Kontrollstatus ohne Freigabe: Der Wechsel der DORA-Rahmenversion (`PUT
+  /vaktcomply/frameworks/dora/variant`) setzt alle Kontrollen der alten Variante auf „nicht
+  anwendbar“, und die Übernahme einer anonymen NIS2-Selbsteinschätzung (`POST
+  /vaktcomply/nis2-assessment/migrate-from-anonymous`) belegt den Umsetzungsstand von
+  NIS2-Kontrollen vor. Mit eingeschalteter Freigabepflicht sind beide jetzt nur Admins erlaubt;
+  Nicht-Admins erhalten 403 (`CK_APPROVAL_REQUIRED`), und es wird nichts geschrieben. Die
+  anonyme Selbsteinschätzung bleibt dabei erhalten, ein Admin kann sie danach übernehmen. Ohne
+  Freigabepflicht ändert sich nichts.
 
 ### Behoben
 - **Ein Ausschluss in der Anwendbarkeitserklärung (SoA) zählt jetzt überall als „nicht
