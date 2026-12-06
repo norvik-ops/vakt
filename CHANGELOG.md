@@ -7,6 +7,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Sicherheit
+- **Lizenz-Signaturschlüssel als Datei statt als Umgebungsvariable** (nur Norviks Billing-Dienst,
+  nicht die Kunden-Instanz). `vakt-billing` und `vakt-admin license-issue` lesen den Schlüssel jetzt
+  aus `VAKT_LICENSE_PRIVATE_KEY_FILE`. Als Variable stand er in `docker inspect` und in der
+  Container-Konfiguration auf dem Host, lesbar für jeden mit Zugriff auf Docker. Die Variable
+  `VAKT_LICENSE_PRIVATE_KEY` funktioniert weiter; sind beide gesetzt, startet der Dienst nicht.
+  Neu: Der Dienst startet auch nicht, wenn der Schlüssel nicht zum Public Key im Release passt —
+  sonst würde er Lizenzen signieren, die keine Instanz annimmt.
 - **Promtail auf dem eigenen Server ohne Docker-Socket** (nur NorvikOps-Infrastruktur, nicht das
   Produkt). Promtail liest die Container-Logs jetzt direkt als Dateien statt über die Docker-API.
   Bisher hielt es den Socket nur, um Container zu finden — und hatte damit root-gleiche Rechte auf

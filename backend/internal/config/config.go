@@ -84,7 +84,8 @@ type Config struct {
 	//
 	// The Community Edition has no key and never calls, regardless of this setting.
 	LicenseAutoRenew bool
-	// ECDSA private key PEM for signing license keys on purchase (VAKT_LICENSE_PRIVATE_KEY).
+	// ECDSA private key PEM for signing license keys on purchase
+	// (VAKT_LICENSE_PRIVATE_KEY_FILE, or VAKT_LICENSE_PRIVATE_KEY). See LoadLicensePrivateKey.
 	LicensePrivateKey string
 
 	// ── Direct sale via Lexware Office (billing instance only) ──────────────
@@ -280,6 +281,40 @@ func readEnvOrFile(envKey, fileKey string) (string, error) {
 	return os.Getenv(envKey), nil
 }
 
+// LoadLicensePrivateKey returns the ECDSA key the billing process signs licences
+// with, from VAKT_LICENSE_PRIVATE_KEY_FILE or VAKT_LICENSE_PRIVATE_KEY.
+//
+// The file is the intended way (R1-SA22-07): an environment variable sits in
+// `docker inspect` and in the container's config.v2.json, readable by every
+// holder of the Docker socket and by anything that can read /var/lib/docker.
+// The variable stays accepted so an existing deployment keeps working.
+//
+// Both set is an error, not a silent pick: whoever set the file believes the
+// variable is gone, and quietly keeping it would keep the leak. Neither set
+// returns "" without error — api and worker load this config too and never sign;
+// cmd/billing and vakt-admin refuse to run without a key, as before.
+//
+// Errors name the variables and the path, never the content.
+func LoadLicensePrivateKey() (string, error) {
+	inline := os.Getenv("VAKT_LICENSE_PRIVATE_KEY")
+	path := os.Getenv("VAKT_LICENSE_PRIVATE_KEY_FILE")
+	if inline != "" && path != "" {
+		return "", fmt.Errorf("both VAKT_LICENSE_PRIVATE_KEY and VAKT_LICENSE_PRIVATE_KEY_FILE are set — " +
+			"remove VAKT_LICENSE_PRIVATE_KEY, the file is meant to replace it")
+	}
+	if path == "" {
+		return inline, nil
+	}
+	key, err := readEnvOrFile("VAKT_LICENSE_PRIVATE_KEY", "VAKT_LICENSE_PRIVATE_KEY_FILE")
+	if err != nil {
+		return "", err
+	}
+	if key == "" {
+		return "", fmt.Errorf("VAKT_LICENSE_PRIVATE_KEY_FILE=%q is empty", path)
+	}
+	return key, nil
+}
+
 // buildDBURLFromComponents assembles a postgres DSN from discrete parts when
 // no full VAKT_DB_URL/VAKT_DB_URL_FILE is set. This exists so the DB password
 // can be delivered via a Docker secret mount (VAKT_DB_PASSWORD_FILE) instead
@@ -353,6 +388,10 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	licensePrivateKey, err := LoadLicensePrivateKey()
+	if err != nil {
+		return nil, err
+	}
 
 	cfg := &Config{
 		DBUrl:                  dbURL,
@@ -401,7 +440,7 @@ func Load() (*Config, error) {
 		LicenseToken:       getEnv("VAKT_LICENSE_TOKEN", ""),
 		LicenseRefreshURL:  getEnv("VAKT_LICENSE_REFRESH_URL", ""),
 		LicenseAutoRenew:   getEnv("VAKT_LICENSE_AUTORENEW", "true") == "true",
-		LicensePrivateKey:  getEnv("VAKT_LICENSE_PRIVATE_KEY", ""),
+		LicensePrivateKey:  licensePrivateKey,
 		LexwareAPIKey:      getEnv("VAKT_LEXWARE_API_KEY", ""),
 		SMTPReplyTo:        getEnv("VAKT_SMTP_REPLY_TO", ""),
 		BillingBaseURL:     getEnv("VAKT_BILLING_BASE_URL", ""),

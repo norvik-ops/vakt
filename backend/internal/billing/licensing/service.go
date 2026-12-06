@@ -131,7 +131,7 @@ func (l LicenceRequest) ForSeat() LicenceRequest {
 // stays "paid" once it has ever been paid.
 func (i *Issuer) SignUntil(l LicenceRequest, expires time.Time) (string, error) {
 	if !i.Enabled() {
-		return "", fmt.Errorf("licensing: no signing key configured (VAKT_LICENSE_PRIVATE_KEY)")
+		return "", fmt.Errorf("licensing: no signing key configured (VAKT_LICENSE_PRIVATE_KEY_FILE or VAKT_LICENSE_PRIVATE_KEY)")
 	}
 	if l.r.renewalToken == "" {
 		// Unreachable through ForLicence with a real row (renewal_token is NOT NULL
@@ -167,7 +167,7 @@ func (i *Issuer) orgOf(r Request) string {
 // mail would eventually promise something the key does not do.
 func (i *Issuer) sign(r Request) (string, time.Time, error) {
 	if !i.Enabled() {
-		return "", time.Time{}, fmt.Errorf("licensing: no signing key configured (VAKT_LICENSE_PRIVATE_KEY)")
+		return "", time.Time{}, fmt.Errorf("licensing: no signing key configured (VAKT_LICENSE_PRIVATE_KEY_FILE or VAKT_LICENSE_PRIVATE_KEY)")
 	}
 	status := ""
 	if r.Trial {

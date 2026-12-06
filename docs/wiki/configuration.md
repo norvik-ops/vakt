@@ -413,7 +413,19 @@ gehörten zu Vakt Scan (BSI-CERT-Bund-Feed, `endoflife.date` bei SBOM-Scans, EPS
 Findings). Mit der Archivierung von Scan am 2026-10-18 ruft Vakt keinen dieser Dienste mehr ab; Vakt liest
 die Variablen nicht mehr (seit dem Release nach v0.45.0), eine gesetzte Variable bleibt wirkungslos.
 
-> **Hinweis:** Die Variablen `VAKT_LICENSE_PRIVATE_KEY`, `VAKT_LEXWARE_API_KEY`, `VAKT_BILLING_BASE_URL`, `VAKT_BILLING_NOTIFY_EMAIL`, `VAKT_BILLING_CORS_ORIGINS`, `VAKT_BILLING_SMALL_BUSINESS`, `VAKT_BILLING_VAT_ID`, `VAKT_PORTAL_BASE_URL` sowie `VAKT_BILLING_ADMIN_MODE` / `VAKT_BILLING_ADMIN_PORT` / `VAKT_BILLING_ADMIN_CF_TEAM` / `VAKT_BILLING_ADMIN_CF_AUD` sind ausschließlich für den Norvik-eigenen Billing-Dienst — sie gehören **nicht** in die Kunden-Konfiguration.
+> **Hinweis:** Die Variablen `VAKT_LICENSE_PRIVATE_KEY` / `VAKT_LICENSE_PRIVATE_KEY_FILE`, `VAKT_LEXWARE_API_KEY`, `VAKT_BILLING_BASE_URL`, `VAKT_BILLING_NOTIFY_EMAIL`, `VAKT_BILLING_CORS_ORIGINS`, `VAKT_BILLING_SMALL_BUSINESS`, `VAKT_BILLING_VAT_ID`, `VAKT_PORTAL_BASE_URL` sowie `VAKT_BILLING_ADMIN_MODE` / `VAKT_BILLING_ADMIN_PORT` / `VAKT_BILLING_ADMIN_CF_TEAM` / `VAKT_BILLING_ADMIN_CF_AUD` sind ausschließlich für den Norvik-eigenen Billing-Dienst — sie gehören **nicht** in die Kunden-Konfiguration.
+
+### Signaturschlüssel des Billing-Dienstes (nur Norvik)
+
+| Variable | Bedeutung |
+|---|---|
+| `VAKT_LICENSE_PRIVATE_KEY_FILE` | Absoluter Pfad auf eine Datei mit dem ECDSA-Signaturschlüssel (PEM). **Bevorzugt:** Eine Umgebungsvariable steht in `docker inspect` und in der Container-Konfiguration auf dem Host, eine Datei nicht. |
+| `VAKT_LICENSE_PRIVATE_KEY` | Der Schlüssel direkt als Wert (PEM, Zeilenumbrüche als `\n` erlaubt). Nur noch aus Rückwärtskompatibilität. |
+
+Sind beide gesetzt, startet der Dienst nicht — wer die Datei einrichtet, soll die Variable entfernen. Ist keine
+gesetzt, startet `vakt-billing` nicht und `vakt-admin license-issue` bricht ab; API und Worker brauchen den
+Schlüssel nicht. Beim Start prüft `vakt-billing` außerdem, dass der Schlüssel zum Public Key im Release passt —
+ein falscher Schlüssel würde Lizenzen signieren, die keine Instanz annimmt.
 
 ### Cross-Origin-Freigabe des Bestellformulars (nur Norvik)
 
