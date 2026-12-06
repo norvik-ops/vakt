@@ -8,7 +8,7 @@
 
 Vakt gibt es in zwei frei bestellbaren Editionen — Community und Pro:
 
-**Community Edition (CE)** — kostenlos, für immer. Das komplette ISMS in der Basis (Vakt Comply mit Asset-Inventar, Risiken, Richtlinien, Audit-Export, NIS2 & ISO 27001, KI-Berater lokal via Ollama). Die früheren Zusatzmodule (Scan, Vault, Aware, Privacy, HR) sind seit 2026-10-18 archiviert. Kein Ablaufdatum, keine Kreditkarte, keine Registrierung. Einzige Voraussetzung: eigener Server.
+**Community Edition (CE)** — kostenlos, ohne Ablaufdatum. Das komplette ISMS in der Basis (Vakt Comply mit Asset-Inventar, Risiken, Richtlinien, Audit-Export, NIS2 & ISO 27001, KI-Berater lokal via Ollama). Die früheren Zusatzmodule (Scan, Vault, Aware, Privacy, HR) sind seit 2026-10-18 archiviert. Kein Ablaufdatum, keine Kreditkarte, keine Registrierung. Einzige Voraussetzung: eigener Server.
 
 **Pro** — 299 €/Monat oder 2.990 €/Jahr, jeweils netto\*. Schaltet spezialisierte Frameworks und erweiterte Workflows frei: BSI IT-Grundschutz (Modellierung, Grundschutz-Check, 200-3-Risiken, Cockpit, Berichte), EU AI Act, CRA, DSGVO-TOM, CIS Controls v8, KRITIS-DachG, BSI C5, ISO 27017/27018, Audit-PDF-Export, NIS2-Meldungsassistent, Lieferantenportal, SSO (OIDC/SAML), SCIM-Provisionierung, SIEM-Export, granulare Berechtigungen und API-Zugang. Nach dem Kauf erhältst du automatisch einen Lizenzschlüssel per E-Mail.
 
@@ -42,13 +42,13 @@ ELv2 steht für die [Elastic License 2.0](https://www.elastic.co/licensing/elast
 - Vakt als Managed Service oder SaaS an Kunden anbieten
 - Vakt als Hosted Compliance Tool für Dritte betreiben
 
-Kurz: Wenn du Vakt für dein Unternehmen einsetzt, ist alles erlaubt. Wenn du planst, Vakt anderen Unternehmen als Service anzubieten, brauchst du eine kommerzielle Lizenz.
+Kurz: Wenn du Vakt für dein Unternehmen einsetzt, ist das erlaubt. Vakt anderen Unternehmen als gehosteten oder verwalteten Dienst anzubieten, ist nicht erlaubt — eine Lizenz dafür bieten wir derzeit nicht an.
 
 ---
 
 ### Welche Daten verlassen meinen Server?
 
-Keine. Vakt arbeitet vollständig lokal:
+Standardmäßig keine Nutzungs- oder Geschäftsdaten. Vakt arbeitet lokal:
 
 - Keine Telemetrie, kein Usage-Tracking, keine Nutzungsdaten.
   Einzige ausgehende Verbindung zu uns: die Pro-Lizenz-Erneuerung: Läuft der Schlüssel ab, holt sich die Instanz einen neuen von `api.norvikops.de` (bei Jahreslizenz **etwa einmal pro Jahr**, dazwischen kein Aufruf). Übertragen wird **ausschließlich der Lizenz-Token** — keine Nutzungsdaten, keine Compliance-Inhalte. Abschaltbar mit `VAKT_LICENSE_AUTORENEW=false`; der Schlüssel kommt dann per Mail. **Die Community Edition ruft nie an.**
@@ -70,10 +70,9 @@ Die wichtigsten Unterschiede:
 | **Hosting** | Selbst gehostet, eigene Infrastruktur | Cloud, Daten beim Anbieter |
 | **Preis** | CE kostenlos · Pro ab 299 €/Monat netto, zzgl. USt. nach Sitzland | keine öffentliche Preisliste (Contact Sales) — Median laut Vertragsdaten* ~20.000 $/Jahr (Vanta), ~24.900 $/Jahr (Drata) |
 | **Datenhoheit** | Vollständig bei dir | Beim Cloud-Anbieter |
-| **DSGVO** | Keine Drittübermittlung | Datenexport in US-Cloud |
+| **DSGVO** | Keine Drittübermittlung durch Vakt | Auftragsverarbeitung durch den Anbieter |
 | **Anpassbarkeit** | Quellcode zugänglich | Closed Source |
 | **Multi-Tenancy** | Nein (eine Instanz = eine Org) | Ja |
-| **Zielgruppe** | KMU, IT-Admins, DACH-Markt | Enterprise, US-Markt |
 
 \* Vanta und Drata veröffentlichen keine Preise — Angebote gibt es ausschließlich nach einem Sales-Gespräch. Die genannten Zahlen stammen daher nicht von den Anbietern, sondern aus aggregierten Ist-Vertragsdaten von [Vendr](https://www.vendr.com/marketplace/vanta) (Stand Juli 2026). Individuelle Angebote können deutlich abweichen.
 
@@ -83,14 +82,13 @@ Vanta und Drata sind ausgereifte Tools mit großen Teams. Vakt ist für Unterneh
 
 ### Kann ich Vakt als Managed Service für meine Kunden anbieten?
 
-Nein — das ist durch die ELv2-Lizenz explizit ausgeschlossen. Jeder Kunde muss eine eigene Vakt-Instanz auf seiner eigenen Infrastruktur betreiben.
+Nein. Die ELv2 untersagt, die Software Dritten als gehosteten oder verwalteten Dienst bereitzustellen — das gilt auch, wenn du je Kunde eine eigene Instanz auf deiner Infrastruktur betreibst. Eine eigene Lizenz dafür bieten wir derzeit nicht an.
 
-Als MSP kannst du:
-- Vakt für jeden Kunden separat deployen (eine Instanz pro Kunde, je auf der Kunden-Infrastruktur)
-- Die initiale Einrichtung, Konfiguration und den Betrieb als Dienstleistung verkaufen
-- Support und Updates als Service anbieten
+Was wir zum Start anbieten: **Der Kunde betreibt, du betreust.**
+- Der Kunde betreibt Vakt auf seiner eigenen Infrastruktur und ist Lizenznehmer (bei Bedarf bestellt er Pro selbst).
+- Du richtest die Instanz ein und betreust sie im Auftrag des Kunden: Konfiguration, Updates, Backups, Einführung.
 
-Was nicht erlaubt ist: Eine zentrale Vakt-Installation betreiben und mehreren Kunden Zugang dazu verkaufen (Multi-Tenancy as a Service).
+Details: [Leitfaden für IT-Dienstleister](msp-onboarding.md) und [vakt.norvikops.de/it-dienstleister](https://vakt.norvikops.de/it-dienstleister).
 
 ---
 
@@ -184,7 +182,8 @@ Ohne SSO funktioniert Vakt mit lokalen Benutzerkonten und optionaler 2-Faktor-Au
 
 Ja, vollständig. Alle Funktionen arbeiten lokal. Die einzigen optionalen Verbindungen nach außen:
 
-- Version-Check via GitHub API (nur lesend, lässt sich durch Netzwerktrennung abschalten)
+- Version-Check via GitHub API (nur lesend, nur mit `VAKT_UPDATE_CHECK=true`)
+- Pro-Lizenz-Erneuerung bei `api.norvikops.de` (nur der Lizenz-Token; ohne Verbindung mit `VAKT_LICENSE_AUTORENEW=false`, der Schlüssel kommt dann per Mail)
 - KI-Provider, wenn ein Cloud-Dienst konfiguriert ist — mit Ollama lokal kein Problem
 
 ---
@@ -203,7 +202,7 @@ Mehrere Frameworks können gleichzeitig aktiv sein.
 
 Vakt ist ein Dokumentationstool, kein Zertifizierungspartner. Es hilft dir, alle erforderlichen Controls zu tracken, Nachweise zu verwalten und Audit-Pakete zu exportieren — aber die eigentliche Zertifizierung macht ein akkreditierter Auditor.
 
-Was Vakt liefert: Strukturierte, auditreife Dokumentation, die einen externen Auditor zufriedenstellt. Was Vakt nicht ersetzt: den Auditor selbst.
+Was Vakt liefert: strukturierte Dokumentation und exportierbare Nachweise, die du dem Auditor vorlegen kannst. Ob die Umsetzung reicht, bewertet die Zertifizierungsstelle. Was Vakt nicht ersetzt: den Auditor selbst.
 
 ---
 

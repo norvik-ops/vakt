@@ -1,32 +1,51 @@
-# Vakt für MSPs — Onboarding-Guide
+# Vakt für IT-Dienstleister — Leitfaden „Betreuung beim Kunden"
 
-Dieser Guide richtet sich an Managed Security Provider (MSPs), die Vakt für ihre Kunden
-betreiben. Er beschreibt das empfohlene Deployment-Modell und die wichtigsten
-Betriebsaspekte.
+Dieser Leitfaden richtet sich an IT-Dienstleister, Berater und externe ISBs, die Vakt **bei
+ihren Kunden einrichten und betreuen**. Er beschreibt das Modell, das wir zum Start anbieten,
+und die wichtigsten Betriebsaspekte.
+
+> **Hinweis (2026-12-06):** Dieser Leitfaden beschrieb bis heute, dass ein MSP Vakt für seine
+> Kunden auf der **eigenen MSP-Infrastruktur** betreibt, und verwies auf ein
+> „Vakt-Reseller-Programm". Beides war falsch: Die Elastic License 2.0 untersagt, die Software
+> Dritten als gehosteten oder verwalteten Dienst bereitzustellen — auch mit einer eigenen
+> Instanz je Kunde —, und ein Reseller-Programm gibt es nicht.
 
 ---
 
-## 1. Deployment-Modell
+## 1. Das Modell: Der Kunde betreibt, du betreust
 
-**Eine Instanz pro Kunde. Immer.**
+**Eine Instanz pro Kunde, auf der Infrastruktur des Kunden. Der Kunde ist Lizenznehmer.**
 
-Vakt ist ein Self-Hosted-Produkt ohne zentrales MSP-Portal. Jeder Kunde bekommt seine
-eigene, vollständig isolierte Vakt-Instanz — mit eigenem Docker-Compose-Stack oder
-Helm-Release, eigener PostgreSQL-Datenbank und eigenem Redis.
+- Der Kunde betreibt Vakt auf seinem eigenen Server oder in seinem eigenen Cloud-Konto.
+- Du richtest die Instanz ein und betreust sie im Auftrag des Kunden: Installation, Updates,
+  Backups, Monitoring, Einführung, ISB-Leistung.
+- Braucht der Kunde Pro, bestellt er die Lizenz selbst über
+  [vakt.norvikops.de/angebot](https://vakt.norvikops.de/angebot). Eine Lizenz gilt für eine
+  Organisation.
 
 ```
-MSP-Infrastruktur
-├── Kunde A  →  vakt.kunde-a.example.com  (eigener Stack)
-├── Kunde B  →  vakt.kunde-b.example.com  (eigener Stack)
-└── Kunde C  →  vakt.kunde-c.example.com  (eigener Stack)
+Infrastruktur Kunde A  →  vakt.kunde-a.example.com  (eigener Stack, Lizenz Kunde A)
+Infrastruktur Kunde B  →  vakt.kunde-b.example.com  (eigener Stack, Lizenz Kunde B)
+Infrastruktur Kunde C  →  vakt.kunde-c.example.com  (eigener Stack, Lizenz Kunde C)
+         ▲
+         └── du: Einrichtung und Betreuung per Fernzugriff des Kunden
 ```
+
+**Was wir nicht anbieten:** Vakt auf deiner eigenen Infrastruktur für Kunden betreiben,
+mehrere Kunden in einer Instanz, ein Reseller- oder Partnerprogramm. Fragen zu deinem
+konkreten Fall: [hello@norvikops.de](mailto:hello@norvikops.de).
+
+**Übersicht über mehrere Kunden — in Planung:** Ein eigenes MSP-Board ist geplant, aber noch
+nicht verfügbar und hat keinen Termin. Geplant ist: Du betreibst das Board selbst; es zeigt nur
+lesend eine Übersicht über die Kunden-Instanzen (Score, Zustand, offene Punkte); eine
+Kunden-Instanz schickt nur dann Daten, wenn der Kunde das ausdrücklich einschaltet; das Board
+schreibt nie in eine Kunden-Instanz. Interesse: [vakt.norvikops.de/it-dienstleister](https://vakt.norvikops.de/it-dienstleister).
+Bis dahin überwachst du jede Instanz einzeln (Abschnitt 8).
 
 **Warum keine geteilte Instanz?**
-Vakt enthält hochsensible Compliance-Daten (Sicherheitslücken, DSGVO-Verfahrensverzeichnisse,
-Audit-Nachweise, Incident-Register). Eine geteilte Datenbank würde das Mandanten-Trennungsversprechen
-brechen und erfordert AVVs mit jedem betroffenen Kunden. Eine Instanz pro Kunde ist das einzige
-Modell, das das Kern-Versprechen ("alle Daten bleiben in der Infrastruktur des Kunden")
-vollständig erfüllt.
+Vakt enthält hochsensible Compliance-Daten (Risiken, Schwachstellen, Audit-Nachweise,
+Vorfallregister). Vakt ist bewusst nicht mandantenfähig. Eine Instanz pro Kunde hält die Daten
+jedes Kunden in seiner eigenen Infrastruktur.
 
 ---
 
@@ -35,9 +54,9 @@ vollständig erfüllt.
 ### Voraussetzungen
 
 - Docker + Docker Compose v2 (oder Kubernetes + Helm 3)
-- Mindestens 2 CPU-Cores, 4 GB RAM, 20 GB Disk pro Instanz
-- Erreichbare Domain + TLS-Zertifikat (Let's Encrypt empfohlen)
-- Pro-License-Key für den Kunden (siehe Abschnitt 4)
+- Mindestens 2 CPU-Cores, 20 GB Disk pro Instanz; RAM 8 GB mit dem lokalen KI-Berater (Standard), 2–4 GB ohne KI
+- Domain der Instanz, die per DNS auf den Server zeigt; Ports 80 und 443 erreichbar (Caddy holt das Let's-Encrypt-Zertifikat selbst)
+- Pro-Lizenzschlüssel des Kunden, falls Pro gebraucht wird (siehe Abschnitt 4)
 
 ### `.env`-Vorlage
 
@@ -52,7 +71,9 @@ VAKT_REDIS_URL=redis://:REDIS_PASSWORT@redis:6379
 # openssl rand -hex 32
 VAKT_SECRET_KEY=<32-byte-hex>
 
-# Domain dieser Instanz (ohne trailing Slash)
+# Domain dieser Instanz — Caddy antwortet nur auf diesen Namen
+VAKT_DOMAIN=vakt.kunde-a.example.com
+# Öffentliche URL (ohne Slash am Ende) — für Links in Einladungs-Mails
 VAKT_FRONTEND_URL=https://vakt.kunde-a.example.com
 
 # Lizenz
@@ -83,7 +104,7 @@ cp .env.example .env
 sed -i "s/^VAKT_SECRET_KEY=.*/VAKT_SECRET_KEY=$(openssl rand -hex 32)/" .env
 sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" .env
 sed -i "s/^REDIS_PASSWORD=.*/REDIS_PASSWORD=$(openssl rand -hex 24)/" .env
-# vim .env  ← restliche Pflichtfelder (VAKT_DOMAIN, Mail) ausfüllen
+# vim .env  ← VAKT_DOMAIN, VAKT_FRONTEND_URL und SMTP setzen (siehe Vorlage oben)
 
 # Starten
 docker compose up -d
@@ -94,14 +115,11 @@ curl -s http://localhost/health | jq .
 ```
 
 Migrations laufen beim ersten Start automatisch. Die Plattform ist danach unter
-`http://localhost` (bzw. über den Reverse-Proxy unter der konfigurierten Domain) erreichbar.
+`https://vakt.kunde-a.example.com` erreichbar.
 
-**Erster Login:** Vakt erstellt beim ersten Start einen Admin-Account. Die Credentials
-werden einmalig in den Logs ausgegeben:
-
-```bash
-docker compose logs api | grep "initial admin"
-```
+**Erster Login:** Beim ersten Aufruf leitet Vakt auf `/setup` weiter. Dort legst du die
+Organisation und den ersten Admin-Account an; danach ist der Einrichtungsassistent
+deaktiviert. Lege den Admin auf eine Person des Kunden an oder übergib das Konto geordnet.
 
 ---
 
@@ -130,17 +148,17 @@ Passwort-Manager oder einem KMS).
 
 ---
 
-## 4. License-Key pro Instanz
+## 4. Lizenzschlüssel pro Kunde
 
-Jede Kunden-Instanz benötigt einen eigenen Pro-License-Key. License-Keys sind nicht
-zwischen Instanzen teilbar.
+Der Kunde ist Lizenznehmer. Jede Kunden-Organisation braucht für Pro ihren eigenen
+Lizenzschlüssel; ein Schlüssel wird nicht zwischen Kunden geteilt.
 
 - **Community-Edition:** Kein License-Key erforderlich. Funktionsumfang eingeschränkt
   (kein SCIM/SIEM, kein SSO über OIDC/OAuth2 oder SAML, kein Audit-PDF-Export,
   kein BSI-IT-Grundschutz-Workflow, kein Lieferantenportal).
-- **Pro-Edition:** License-Key über das Vakt-Reseller-Programm beziehen. Der Key wird
-  in `VAKT_LICENSE_KEY` eingetragen und beim Start validiert (offline-fähig via
-  signiertes Token).
+- **Pro-Edition:** Der Kunde bestellt Pro über [vakt.norvikops.de/angebot](https://vakt.norvikops.de/angebot)
+  und bekommt den Schlüssel per E-Mail. Eingetragen wird er unter **Einstellungen → Lizenz**
+  oder in `VAKT_LICENSE_KEY`; geprüft wird er lokal über die Signatur.
 
 License-Keys werden pro Instanz ausgestellt.
 
@@ -317,16 +335,17 @@ und Backup anlegen.
 
 | Bereich | Verantwortung |
 |---------|---------------|
-| VM/Cloud-Infrastruktur, Netzwerk, TLS, Firewalls | MSP |
-| Docker/Kubernetes-Betrieb, Backup-Jobs, Monitoring | MSP |
-| Betriebssystem-Updates, Host-Security | MSP |
+| VM/Cloud-Infrastruktur des Kunden, Netzwerk, TLS, Firewalls | Kunde bzw. du im Auftrag des Kunden |
+| Docker/Kubernetes-Betrieb, Backup-Jobs, Monitoring | Kunde bzw. du im Auftrag des Kunden |
+| Betriebssystem-Updates, Host-Security | Kunde bzw. du im Auftrag des Kunden |
 | Vakt-Produkt-Bugs, Feature-Anfragen | Vakt-Support |
 | Vakt-Migrations-Fehler nach Update | Vakt-Support |
-| Kunden-Konfiguration in Vakt (Org-Settings, User-Management) | MSP (1st Level) |
+| Kunden-Konfiguration in Vakt (Org-Settings, User-Management) | du (1st Level) |
 
 **Vakt-Support kontaktieren:**
 - GitHub Issues: [github.com/norvik-ops/vakt/issues](https://github.com/norvik-ops/vakt/issues)
-- Für Sicherheitslücken: `security@vakt.io` (nicht öffentlich melden)
+- Für Sicherheitslücken: `security@norvikops.de` (nicht öffentlich melden, siehe [SECURITY.md](https://github.com/norvik-ops/vakt/blob/main/SECURITY.md))
+- Pro-Kunden: Support nach [SLA](https://vakt.norvikops.de/sla)
 
 Bei einem Support-Ticket bitte immer folgende Informationen beifügen — am
 einfachsten als **Diagnose-Bundle** (`make support-bundle` erzeugt ein Archiv
@@ -340,13 +359,13 @@ mit Version, Health und Logs aller Services; siehe [Support & Diagnose](support.
 
 ## Checkliste: Neue Kunden-Instanz
 
-- [ ] Domain + TLS-Zertifikat eingerichtet
+- [ ] Server beim Kunden bereit, Domain zeigt per DNS darauf, Ports 80/443 offen
 - [ ] `.env` aus Vorlage befüllt (alle Pflichtfelder)
 - [ ] `VAKT_SECRET_KEY` individuell generiert und sicher gespeichert
 - [ ] PostgreSQL und Redis als separate Instanzen bereitgestellt
 - [ ] `docker compose up -d` ausgeführt, Health-Endpoint antwortet
-- [ ] Initialer Admin-Account-Passwort gesichert
-- [ ] Pro-License-Key eingetragen (falls Pro-Features benötigt)
+- [ ] Ersten Admin unter `/setup` angelegt und an den Kunden übergeben
+- [ ] Pro-Lizenzschlüssel des Kunden eingetragen (falls Pro gebraucht wird)
 - [ ] Kunden-Logo hochgeladen
 - [ ] Backup-Job konfiguriert
 - [ ] Monitoring-Check auf `/health` eingerichtet

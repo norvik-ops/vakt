@@ -63,6 +63,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `security.txt` (RFC 9116) angelegt, zwei ungenutzte GIFs archivierter Module entfernt,
   „Early Adopter"-Badges in Kopfzeile, Hero und Preiskarte entfernt (Vakt ist live und wird mit
   SLA verkauft).
+- **Launch-Inhalte auf vakt.norvikops.de, norvikops.de und in der öffentlichen Doku.** Der
+  Schnellstart nennt jetzt `VAKT_DOMAIN`, `VAKT_FRONTEND_URL`, SMTP und den ersten Admin unter
+  `/setup` (README, Installationsanleitung, Startseite). Neu auf vakt.norvikops.de: FAQ,
+  Systemanforderungen (8 GB RAM mit lokalem KI-Berater), Links zur Doku und die Seite „Für
+  IT-Dienstleister" (Kunde betreibt und ist Lizenznehmer, Dienstleister betreut; MSP-Board als
+  „in Planung"). Der MSP-Leitfaden beschreibt nicht mehr den Betrieb auf MSP-Infrastruktur und
+  kein Reseller-Programm. Unbelegte Werbeaussagen entfernt („prüfungsfest", „DSGVO-konform by
+  Design", Superlative, Wettbewerberpreise ohne Quelle). Footer beider Sites: ELv2 gilt für die
+  Software, nicht für die Website-Inhalte. Der Download-Hinweis nennt die anonyme Zählung per
+  Umami.
 
 ### Intern
 - **Sites-Deploy ohne Root-SSH.** „Build & Deploy Sites" läuft auf dem self-hosted Runner direkt
