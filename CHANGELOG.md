@@ -10,6 +10,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Bestellformular (vakt.norvikops.de/angebot):** Die Auswahllisten „Laufzeit“ und „Land“ zeigten aufgeklappt unter Windows weiße Schrift auf weißem Grund, die Monatslizenz war unsichtbar. Auswahllisten laufen jetzt mit `color-scheme: dark` und festen Optionsfarben.
 
 ### Hinzugefügt
+- **Blog:** Neuer Artikel „Grundschutz++: Was sich beim IT-Grundschutz ändert“ (`/blog/grundschutz-plus-plus/`), mit BSI-Quellen (Abruf 2026-12-06).
 - **Blog:** Neuer Artikel „NISG 2026 in Österreich“ zu Betroffenheit, Registrierung, Meldefristen und Strafen nach dem österreichischen NIS-2-Gesetz, mit Primärquellen.
 
 ### Geändert
