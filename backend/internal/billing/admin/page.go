@@ -55,8 +55,19 @@ func (h *Handler) counts(ctx context.Context) (counts, error) {
 	var n counts
 	err := h.db.QueryRow(ctx, `
 		SELECT
-		  (SELECT count(*) FROM billing_quote_requests
-		    WHERE status = 'paid' AND cancelled_at IS NULL),
+		  -- Dieselbe Regel wie deriveState(...).Live: bezahlt, nicht gekündigt, nicht
+		  -- komplett gesperrt, jüngste Rechnung nicht storniert. Sonst zeigt die
+		  -- Seitenleiste eine andere Zahl als die Liste „Aktive Abos" darunter.
+		  (SELECT count(*) FROM billing_quote_requests s
+		    WHERE s.status = 'paid' AND s.cancelled_at IS NULL
+		      AND NOT (EXISTS (SELECT 1 FROM billing_licenses bl WHERE bl.subscription_id = s.id)
+		               AND NOT EXISTS (SELECT 1 FROM billing_licenses bl
+		                                WHERE bl.subscription_id = s.id AND bl.revoked_at IS NULL))
+		      AND COALESCE((SELECT bi.status = 'voided' FROM billing_invoices bi
+		                     WHERE bi.subscription_id = s.id ORDER BY bi.created_at DESC LIMIT 1)
+		                   AND NOT EXISTS (SELECT 1 FROM billing_invoices bi
+		                                    WHERE bi.subscription_id = s.id AND bi.status = 'open'),
+		                   false) = false),
 		  (SELECT count(*) FROM billing_quote_requests WHERE status = 'requested'),
 		  (SELECT count(*) FROM billing_invoices WHERE status = 'open'),
 		  (SELECT count(*) FROM billing_licenses

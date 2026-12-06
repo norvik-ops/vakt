@@ -12,8 +12,8 @@
   </div>
   <div class="card pad">
     <div class="lbl">Aktive Abos</div>
-    <div class="stat">{{.N.Subs}}</div>
-    <div class="sub">bezahlt, nicht gekündigt</div>
+    <div class="stat">{{len .Active}}</div>
+    <div class="sub">bezahlt, nicht gekündigt, nicht gesperrt</div>
   </div>
   <div class="card pad">
     <div class="lbl">Offene Rechnungen</div>
@@ -60,7 +60,7 @@
 <div class="card">
   {{if .Active}}
   <table>
-    <thead><tr><th>Firma</th><th>Tarif</th><th>Plätze</th><th>Nächste Rechnung</th><th>Status</th></tr></thead>
+    <thead><tr><th>Firma</th><th>Tarif</th><th>Plätze</th><th>Nächste Rechnung</th><th>Status</th><th><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>
     {{range .Active}}
       <tr>
@@ -69,10 +69,8 @@
         <td data-l="Tarif"><span class="pill brand">{{.Plan}}</span></td>
         <td data-l="Plätze" class="num">{{.SeatsUsed}} / {{.Quantity}}</td>
         <td data-l="Nächste Rechnung" class="num">{{.NextInvoice}}</td>
-        <td data-l="Status">
-          {{if eq .Status "bezahlt"}}<span class="pill ok">bezahlt</span>
-          {{else}}<span class="pill warn">{{.Status}}</span>{{end}}
-        </td>
+        <td data-l="Status"><span class="pill {{.Tone}}">{{.State}}</span></td>
+        <td class="menu">{{template "rowmenu" (menu . $.CSRF)}}</td>
       </tr>
     {{end}}
     </tbody>

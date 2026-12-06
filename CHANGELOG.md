@@ -37,6 +37,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   „45-Tage-Schlüssel“.
 
 ### Behoben
+- **Billing-Panel (intern):** Lizenzschlüssel stehen nicht mehr im Klartext auf den Seiten, nur
+  gekürzt mit „Kopieren“. Der Abo-Status sagt, was los ist (aktiv, Zahlung offen, überfällig,
+  gekündigt bis …, gesperrt, Rechnung storniert) statt nur „bezahlt“; gesperrte und stornierte Abos
+  zählen nicht mehr in MRR und „Aktive Abos“. Stornierte Rechnungen sind sichtbar. Kündigen,
+  Sperren und „Schlüssel erneut schicken“ stehen oben auf der Abo-Seite und im Zeilenmenü der
+  Listen. Falsche Texte zu „kein Phone-Home“ korrigiert.
 - **Bestellformular zeigt nach dem Bestellen wieder die Danke-Meldung.** Auf `/angebot` sah man nach „Kostenpflichtig bestellen“ nur eine leere Karte, weil die Meldung mit dem Formular versteckt wurde; die Bestellung selbst kam an.
 
 ---

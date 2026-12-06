@@ -291,6 +291,9 @@ var knownBillingParamRoutes = map[string]string{
 	"POST /subscriptions/:id/seat":           billingAdminPanel,
 	"POST /subscriptions/:id/portal":         billingAdminPanel,
 	"POST /subscriptions/:id/revoke":         billingAdminPanel,
+	// Beide prüfen `:id` selbst mit admin.isUUID, bevor sie die DB fragen — kaputte ID = 404.
+	"POST /subscriptions/:id/revoke-all": billingAdminPanel + "; Handler prüft die UUID-Form selbst",
+	"POST /licences/:id/key":             billingAdminPanel + "; Handler prüft die UUID-Form selbst (voller Schlüssel nur auf Klick)",
 }
 
 // TestBillingBinaryParamRoutesAreAnAcknowledgedGap haelt fest, was das
