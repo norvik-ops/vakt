@@ -196,7 +196,7 @@ func LicenceStatus(ctx context.Context, db *pgxpool.Pool, renewalToken string) (
 	case open && keyExpires.After(now):
 		// BEFORE THE FIRST PAYMENT — the state every new customer passes through, and
 		// the one StatusExpiring was written for: the invoice is out, nothing is paid
-		// (limit is zero), and the customer holds a 45-day key that WORKS. Deciding this
+		// (limit is zero), and the customer holds a provisional key that WORKS. Deciding this
 		// by `limit` alone called it "abgelaufen" while the panel showed a valid date 45
 		// days out, right next to it: plausible and wrong, which is worse than the empty
 		// pill it replaced.

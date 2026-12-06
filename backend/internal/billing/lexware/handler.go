@@ -321,34 +321,13 @@ func isAlpha2(s string) bool {
 
 func (h *Handler) notifySeller(id, token string, in quoteRequestInput) error {
 	link := fmt.Sprintf("%s/api/v1/billing/quote-request/%s/approve?token=%s", h.baseURL, id, token)
-
-	body := fmt.Sprintf(`Neue Angebotsanfrage für Vakt Pro.
-
-  Firma        : %s
-  Ansprechpartner: %s
-  E-Mail       : %s
-  USt-IdNr.    : %s
-  Adresse      : %s, %s %s (%s)
-  Laufzeit     : %s
-  Anmerkung    : %s
-
-Prüfe kurz, ob das eine echte Firma ist. Wenn ja, hier klicken — das legt den
-Kontakt in Lexware an, erstellt eine FINALISIERTE Rechnung, schickt sie dem
-Kunden mit einem 45-Tage-Lizenzschlüssel und ist nicht mehr rückgängig zu machen:
-
-%s
-
-Sobald das Geld da ist: Zahlung in Lexware zuordnen. Den Rest (Vollkey über 395
-Tage, Versand) macht Vakt automatisch.
-`,
-		in.CompanyName, in.ContactName, in.Email, in.VATID,
-		in.Street, in.Zip, in.City, in.CountryCode, in.Interval, in.Note, link)
+	subject, body := sellerNotification(link, in)
 
 	// Header fields carry form input -> sanitise. A "\r\nBcc:" in a company name
 	// would otherwise turn this notification into a relay.
 	msg := "From: " + mailhdr.Sanitize(h.smtp.From) + "\r\n" +
 		"To: " + mailhdr.Sanitize(h.notifyTo) + "\r\n" +
-		"Subject: " + mailhdr.Sanitize("[Vakt] Angebotsanfrage: "+in.CompanyName) + "\r\n" +
+		"Subject: " + mailhdr.Sanitize(subject) + "\r\n" +
 		"Content-Type: text/plain; charset=\"utf-8\"\r\n\r\n" + body
 
 	var auth smtp.Auth
@@ -356,6 +335,65 @@ Tage, Versand) macht Vakt automatisch.
 		auth = smtp.PlainAuth("", h.smtp.User, h.smtp.Pass, h.smtp.Host)
 	}
 	return smtp.SendMail(h.smtp.Host+":"+h.smtp.Port, auth, h.smtp.From, []string{h.notifyTo}, []byte(msg))
+}
+
+// sellerNotification baut die Mail an den Verkäufer. Rein, damit der Text getestet
+// werden kann, ohne einen SMTP-Server zu brauchen.
+//
+// Es ist eine BESTELLUNG, keine Angebotsanfrage: Das Formular heißt „Vakt Pro
+// bestellen" (sites/vakt/src/pages/angebot.astro). Und kein Rohwert aus der DB im Text
+// („month") — die Laufzeit steht so da, wie sie auf der Rechnung heißt.
+func sellerNotification(link string, in quoteRequestInput) (subject, body string) {
+	subject = "[Vakt] Neue Bestellung: " + in.CompanyName
+	body = fmt.Sprintf(`Neue Bestellung für Vakt Pro.
+
+  Firma          : %s
+  Ansprechpartner: %s
+  E-Mail         : %s
+  USt-IdNr.      : %s
+  Adresse        : %s, %s %s (%s)
+  Laufzeit       : %s
+  Anmerkung      : %s
+
+Prüfe kurz, ob das eine echte Firma ist. Wenn ja, hier klicken — das legt den
+Kontakt in Lexware an, erstellt eine FINALISIERTE Rechnung, schickt sie dem
+Kunden mit einem vorläufigen Lizenzschlüssel (%s) und ist nicht mehr
+rückgängig zu machen:
+
+%s
+
+Sobald das Geld da ist: Zahlung in Lexware zuordnen. Den Rest (Vollschlüssel bis
+zum Ende des bezahlten Zeitraums, Versand) macht Vakt automatisch.
+`,
+		in.CompanyName, in.ContactName, in.Email, in.VATID,
+		in.Street, in.Zip, in.City, in.CountryCode, intervalLabel(in.Interval), in.Note,
+		trialLabel(in.Product, in.Interval), link)
+	return subject, body
+}
+
+// trialLabel nennt die Laufzeit des vorläufigen Schlüssels aus dem Plan — keine Zahl
+// im Text, die vom Plan abweichen kann.
+func trialLabel(product, interval string) string {
+	if product == "" {
+		product = "pro"
+	}
+	plan, err := PlanFor(product, interval)
+	if err != nil {
+		return "Laufzeit unbekannt — kein Tarif für diese Kombination"
+	}
+	return fmt.Sprintf("%d Tage gültig", plan.TrialDays)
+}
+
+// intervalLabel ist der Name der Laufzeit, wie ihn der Kunde im Bestellformular und auf
+// der Rechnung liest. Unbekannte Werte werden nicht übersetzt, sondern sichtbar gemacht.
+func intervalLabel(interval string) string {
+	switch interval {
+	case "month":
+		return "Monatslizenz"
+	case "year":
+		return "Jahreslizenz"
+	}
+	return "unbekannt (" + interval + ")"
 }
 
 // ── 2. Seller approves: create contact + invoice, send it with a trial key ────
@@ -370,7 +408,7 @@ func (h *Handler) Approve(c echo.Context) error {
 	id := c.Param("id")
 	token := c.QueryParam("token")
 	if id == "" || token == "" {
-		return c.String(http.StatusBadRequest, "fehlender Token")
+		return renderApprovePage(c, http.StatusBadRequest, linkErrorPage())
 	}
 
 	ctx := c.Request().Context()
@@ -379,19 +417,25 @@ func (h *Handler) Approve(c echo.Context) error {
 	if err := h.db.QueryRow(ctx,
 		`SELECT approval_token_hash FROM billing_quote_requests WHERE id = $1`, id).
 		Scan(&storedHash); err != nil {
-		return c.String(http.StatusNotFound, "Anfrage nicht gefunden")
+		return renderApprovePage(c, http.StatusNotFound, linkErrorPage())
 	}
 	sum := sha256.Sum256([]byte(token))
 	if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(sum[:])), []byte(storedHash)) != 1 {
 		log.Warn().Str("request_id", id).Msg("billing: approval token mismatch")
-		return c.String(http.StatusForbidden, "Token ungültig")
+		return renderApprovePage(c, http.StatusForbidden, linkErrorPage())
 	}
 
 	// Leer: der Mail-Link kennt keinen gewaehlten Kontakt — heutiges Auto-Verhalten.
 	res := h.ApproveRequest(ctx, id, "mail-link", "")
+	if !res.OK {
+		// Der genaue Grund gehoert ins Log, nicht auf die Seite (interne Fehlertexte).
+		log.Warn().Str("request_id", id).Str("invoice_id", res.InvoiceID).
+			Bool("already", res.Already).
+			Msg("billing: approval via mail link not completed")
+	}
 	// 200, nicht 5xx: Diese Seite liest ein MENSCH. Cloudflare ersetzt 5xx durch seine
-	// eigene "Bad gateway"-Seite, und die Fehlerursache — die hier steht — ginge verloren.
-	return c.String(http.StatusOK, res.Message)
+	// eigene "Bad gateway"-Seite.
+	return renderApprovePage(c, http.StatusOK, approvePageFor(res))
 }
 
 // ApproveResult is what a human needs to know afterwards. It is deliberately not an
@@ -401,10 +445,23 @@ func (h *Handler) Approve(c echo.Context) error {
 type ApproveResult struct {
 	OK        bool
 	InvoiceID string
-	Message   string
+	Message   string // für das Admin-Panel; darf interne Fehlertexte enthalten
+
+	// Für die Freigabe-Seite (approve_page.go): nur Werte, die der Vorgang selbst
+	// kennt. Leer heißt „unbekannt" und wird nicht angezeigt.
+	Company     string
+	Email       string
+	Free        bool           // Freilizenz, keine Rechnung
+	Already     bool           // Status war nicht mehr „requested"
+	Partial     bool           // etwas Unumkehrbares ist passiert, ein späterer Schritt nicht
+	Amounts     InvoiceAmounts // netto/USt./brutto, wie auf dem Beleg
+	ListCents   int64
+	DiscountPct int
+	TrialUntil  time.Time // Ablauf des vorläufigen Schlüssels (Plan.TrialDays)
 }
 
-// ApproveRequest turns a quote request into a finalised invoice plus a 45-day key.
+// ApproveRequest turns a quote request into a finalised invoice plus a provisional key
+// (Plan.TrialDays).
 //
 // One implementation, two callers: the one-click link from the notification mail, and
 // the admin panel. Two copies would drift, and the way they would drift is that one of
@@ -436,7 +493,7 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 	}
 
 	if status != "requested" {
-		return ApproveResult{
+		return ApproveResult{Already: true, Company: company,
 			Message: "Diese Anfrage wurde bereits bearbeitet (Status: " + status + "). Es wurde nichts erneut erstellt.",
 		}
 	}
@@ -450,7 +507,7 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 	}
 
 	if !h.client.Enabled() || !h.issuer.Enabled() {
-		return ApproveResult{Message: "Billing ist auf dieser Instanz nicht konfiguriert."}
+		return ApproveResult{Company: company, Message: "Billing ist auf dieser Instanz nicht konfiguriert."}
 	}
 
 	// Before anything is created in Lexware: is this even a thing we sell? An unknown
@@ -459,7 +516,7 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 	plan, err := PlanFor(product, interval)
 	if err != nil {
 		log.Error().Err(err).Str("request_id", id).Msg("billing: unknown plan")
-		return ApproveResult{Message: "FEHLER: Für diese Kombination gibt es keinen Tarif (" +
+		return ApproveResult{Company: company, Message: "FEHLER: Für diese Kombination gibt es keinen Tarif (" +
 			product + "/" + interval + "). Es wurde nichts erstellt."}
 	}
 
@@ -470,7 +527,7 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 	if err != nil {
 		log.Error().Err(err).Str("request_id", id).Int("discount", discount).
 			Msg("billing: invalid discount")
-		return ApproveResult{Message: "FEHLER: " + err.Error() + ".\n\nEs wurde nichts erstellt."}
+		return ApproveResult{Company: company, Message: "FEHLER: " + err.Error() + ".\n\nEs wurde nichts erstellt."}
 	}
 
 	// USt-IdNr. prüfen, BEVOR irgendetwas in Lexware entsteht.
@@ -480,7 +537,7 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 	// niemand mehr zurücknehmen kann. Der Abbruch gehört vor den ersten Schreibzugriff.
 	vatVerified, vatMsg := h.verifyVATID(ctx, id, country, vatID)
 	if vatMsg != "" {
-		return ApproveResult{Message: vatMsg}
+		return ApproveResult{Company: company, Message: vatMsg}
 	}
 
 	// Die Betraege VOR dem Anlegen ausrechnen, aus derselben Funktion, die auch
@@ -489,7 +546,7 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 	amounts, err := h.client.InvoiceAmountsFor(charge.NetCents, country, vatVerified)
 	if err != nil {
 		log.Error().Err(err).Str("request_id", id).Msg("billing: steuerliche Einordnung")
-		return ApproveResult{Message: "FEHLER: " + err.Error() + "\n\nEs wurde NICHTS erstellt."}
+		return ApproveResult{Company: company, Message: "FEHLER: " + err.Error() + "\n\nEs wurde NICHTS erstellt."}
 	}
 
 	if contactID != "" {
@@ -503,7 +560,7 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 		})
 		if cErr != nil {
 			log.Error().Err(cErr).Str("request_id", id).Msg("billing: create lexware contact")
-			return ApproveResult{Message: "FEHLER: Lexware-Kontakt konnte nicht angelegt werden.\n\n" +
+			return ApproveResult{Company: company, Message: "FEHLER: Lexware-Kontakt konnte nicht angelegt werden.\n\n" +
 				cErr.Error() + "\n\nEs wurde NICHTS erstellt. Nach dem Fix erneut versuchen."}
 		}
 		contactID = cid
@@ -523,7 +580,7 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 	})
 	if err != nil {
 		log.Error().Err(err).Str("request_id", id).Msg("billing: create lexware invoice")
-		return ApproveResult{Message: "FEHLER: Rechnung konnte nicht erstellt werden.\n\n" + err.Error() +
+		return ApproveResult{Company: company, Message: "FEHLER: Rechnung konnte nicht erstellt werden.\n\n" + err.Error() +
 			"\n\nDer Kontakt wurde in Lexware angelegt, die Rechnung NICHT. Nach dem Fix erneut versuchen."}
 	}
 
@@ -540,8 +597,9 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 	// to auto-renew, and there is no fixing it after the fact.
 	//
 	// One TrialExpiry() for the row AND the key: computing it twice put the row and the
-	// key a few microseconds apart for no reason.
-	trialExpires := license.TrialExpiry()
+	// key a few microseconds apart for no reason. The lifetime comes from the plan
+	// (Plan.TrialDays) — the full key issued on payment must always outlive it.
+	trialExpires := plan.TrialExpiry(time.Now())
 	var renewalToken string
 	if err := h.db.QueryRow(ctx, `
 		INSERT INTO billing_licenses (subscription_id, org_name, license_key, expires_at, kind, note)
@@ -549,17 +607,17 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 		RETURNING renewal_token`,
 		id, company, trialExpires).Scan(&renewalToken); err != nil {
 		log.Error().Err(err).Str("request_id", id).Msg("billing: create licence row")
-		return ApproveResult{InvoiceID: invoiceID,
+		return ApproveResult{InvoiceID: invoiceID, Company: company, Amounts: amounts,
 			Message: "FEHLER: Lizenz-Datensatz konnte nicht angelegt werden.\n\n" + err.Error() +
 				"\n\nDie Rechnung " + invoiceID + " IST in Lexware, der Schlüssel wurde NICHT verschickt. " +
 				"Bitte manuell prüfen."}
 	}
 
-	// The customer gets a 45-day key straight away. Making a B2B buyer wait days for a
+	// The customer gets a provisional key straight away. Making a B2B buyer wait days for a
 	// bank transfer to clear before they can even start would be a strange way to sell
 	// software.
 	// The trial expiry is passed in rather than derived a second time inside the
-	// issuer: the row above was created with license.TrialExpiry() already, and two
+	// issuer: the row above was created with plan.TrialExpiry() already, and two
 	// calls to it are two different instants. IssueUntil also means every path with a
 	// licence row behind it goes through LicenceRequest — Issue is left to the admin
 	// CLI, which is the only caller that legitimately has no row and no token.
@@ -610,7 +668,7 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 		// it and this request would orphan the payment webhook. Loud failure.
 		log.Error().Err(dbErr).Str("request_id", id).Str("invoice_id", invoiceID).
 			Msg("billing: CRITICAL — invoice sent but request not updated")
-		return ApproveResult{InvoiceID: invoiceID,
+		return ApproveResult{InvoiceID: invoiceID, Company: company, Amounts: amounts,
 			Message: "FEHLER: Rechnung " + invoiceID + " wurde in Lexware erstellt, aber die Anfrage " +
 				"konnte nicht aktualisiert werden.\n\n" + dbErr.Error() +
 				"\n\nBitte manuell prüfen — die Zahlung kann sonst nicht zugeordnet werden."}
@@ -618,7 +676,7 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 
 	if mailErr != nil {
 		log.Error().Err(mailErr).Str("request_id", id).Msg("billing: license mail failed")
-		return ApproveResult{InvoiceID: invoiceID,
+		return ApproveResult{InvoiceID: invoiceID, Company: company, Amounts: amounts,
 			Message: "Rechnung " + invoiceID + " wurde erstellt, aber die E-Mail an den Kunden ist " +
 				"fehlgeschlagen. Bitte manuell versenden."}
 	}
@@ -636,9 +694,10 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 			" % Rabatt, dauerhaft — auch auf jede Verlängerung)"
 	}
 
-	return ApproveResult{OK: true, InvoiceID: invoiceID,
+	return ApproveResult{OK: true, InvoiceID: invoiceID, Company: company, Email: email,
+		Amounts: amounts, ListCents: charge.ListCents, DiscountPct: charge.Percent, TrialUntil: trialExpires,
 		Message: "Erledigt. Rechnung " + invoiceID + " " + amount + " ist finalisiert und mit einem " +
-			"45-Tage-Schlüssel an " + email + " raus. Sobald die Zahlung in Lexware zugeordnet ist, " +
+			"vorläufigen Schlüssel (gültig bis " + trialExpires.Format("02.01.2006") + ") an " + email + " raus. Sobald die Zahlung in Lexware zugeordnet ist, " +
 			"verschickt Vakt den Vollschlüssel automatisch."}
 }
 
@@ -737,7 +796,7 @@ func (h *Handler) settle(ctx context.Context, invoiceID string) {
 		return
 	}
 
-	// The customer's own licence — the one that got the 45-day key — keeps its
+	// The customer's own licence — the one that got the provisional key — keeps its
 	// renewal token. Handing them a NEW token on payment would silently orphan the
 	// VAKT_LICENSE_TOKEN they already put in their .env, and their auto-renewal would
 	// stop working the moment they paid us. Reuse it.

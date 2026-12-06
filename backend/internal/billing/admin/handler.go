@@ -149,7 +149,7 @@ func (h *Handler) loadSubs(c echo.Context) ([]subRow, error) {
 		       (SELECT count(*) FROM billing_invoices bi
 		         WHERE bi.subscription_id = s.id AND bi.status = 'open'),
 		       -- DISTINCT: a normal customer gets TWO keys for ONE organisation (the
-		       -- 45-day trial with the invoice, the full one on payment). Counting rows
+		       -- provisional key with the invoice, the full one on payment). Counting rows
 		       -- would show them as "2 / 1 seats used".
 		       (SELECT count(DISTINCT bl.org_name) FROM billing_licenses bl
 		         WHERE bl.subscription_id = s.id)
@@ -240,7 +240,7 @@ func (h *Handler) Dashboard(c echo.Context) error {
 		// Loud on the two states that cost real money if nobody looks.
 		if s.Status == "Rechnung raus" && s.OpenInvoices > 0 {
 			d.Warnings = append(d.Warnings, fmt.Sprintf(
-				"%s — Rechnung ist raus, Geld ist nicht da. Der 45-Tage-Schlüssel läuft irgendwann aus.", s.Company))
+				"%s — Rechnung ist raus, Geld ist nicht da. Der vorläufige Schlüssel läuft irgendwann aus.", s.Company))
 		}
 		if s.Quantity > s.SeatsUsed && s.Status == string(lexware.StatusPaid) {
 			d.Warnings = append(d.Warnings, fmt.Sprintf(
@@ -675,7 +675,7 @@ func (h *Handler) LexwareCheck(c echo.Context) error {
 
 // ── Freigeben ────────────────────────────────────────────────────────────────
 
-// ApproveSubscription turns a request into a finalised invoice + 45-day key, from the
+// ApproveSubscription turns a request into a finalised invoice + provisional key, from the
 // panel.
 //
 // I originally left this out on purpose: "a second way to mint a finalised invoice
@@ -769,7 +769,7 @@ func (h *Handler) CreateSubscription(c echo.Context) error {
 	}
 	return redirect(c, id,
 		"Abo angelegt. Es steht auf „angefragt“ — es ist noch KEINE Rechnung erstellt. "+
-			"Mit „Freigeben“ geht die finalisierte Rechnung samt 45-Tage-Schlüssel raus.")
+			"Mit „Freigeben“ geht die finalisierte Rechnung samt vorläufigem Schlüssel raus.")
 }
 
 // SetDiscount grants or changes a customer's permanent rebate.

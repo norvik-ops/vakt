@@ -25,6 +25,7 @@ import (
 //	GraceDays     how long past the period end we keep serving them before cutting off
 //	LeadDays      how early the next invoice goes out, so it can be paid in time
 //	DueDays       the payment term printed on that invoice
+//	TrialDays     how long the provisional key mailed WITH the first invoice runs
 //
 // The period is in months and the rest in days on purpose. A period is a calendar
 // span the customer recognises ("bis zum 1. jedes Monats"); grace, lead and payment
@@ -53,6 +54,21 @@ type Plan struct {
 	GraceDays    int
 	LeadDays     int
 	DueDays      int
+
+	// TrialDays: payment term plus a few days for the transfer — and deliberately
+	// SHORTER than period + grace, so the full key issued on payment always outlives
+	// the provisional one it replaces. Until 2026-12-06 this was a fixed 45 days for
+	// every plan; on the monthly plan the full key (1 month + 5 days) then ended
+	// BEFORE the provisional one, and paying looked like being cut short
+	// (Testkauf 2026-12-06: 20.01.2027 → 11.01.2027). TestTrialKeyNeverOutlivesFullKey
+	// pins the invariant.
+	TrialDays int
+}
+
+// TrialExpiry is when the provisional key for this plan runs out, counted from now.
+// One call per approval: the licence row and the key take the same instant.
+func (p Plan) TrialExpiry(now time.Time) time.Time {
+	return now.Add(time.Duration(p.TrialDays) * 24 * time.Hour)
 }
 
 // PeriodKey is how a plan is addressed in the catalogue and stored in the DB
@@ -83,6 +99,7 @@ var plans = map[string]Plan{
 		GraceDays:    5,
 		LeadDays:     10,
 		DueDays:      10,
+		TrialDays:    14, // 10 Tage Zahlungsziel + 4 Tage Puffer (Entscheid 2026-12-06)
 	},
 	PeriodKey("pro", "year"): {
 		Product:      "pro",
@@ -94,6 +111,7 @@ var plans = map[string]Plan{
 		GraceDays:    30,
 		LeadDays:     21,
 		DueDays:      14,
+		TrialDays:    45,
 	},
 }
 
@@ -172,7 +190,7 @@ func (p Plan) Cents() int64 { return int64(p.NetEUR*100 + 0.5) }
 // 100 % would be a 0 € invoice. The customer transfers nothing, so Lexware never
 // reports the voucher as "balanced", so settle() never runs — and settle() is the
 // ONLY place that issues the full licence key and sets next_invoice_at. The
-// customer's trial key would expire on day 45 and the subscription would be dead,
+// customer's provisional key would expire (Plan.TrialDays) and the subscription would be dead,
 // without a single error anywhere.
 //
 // Giving Vakt away is a legitimate thing to want, and it has its own path: a free

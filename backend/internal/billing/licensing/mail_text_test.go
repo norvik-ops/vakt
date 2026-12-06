@@ -67,6 +67,38 @@ func TestLicenceMailStatesTheRealExpiryDate(t *testing.T) {
 	}
 }
 
+// Das Ablaufdatum steht im deutschen Format TT.MM.JJJJ in der Mail.
+func TestTrialMailDateIsGermanDayMonthYear(t *testing.T) {
+	expires := time.Date(2027, 1, 20, 14, 0, 0, 0, time.UTC)
+
+	l := ForLicence("bb2e9d02-0000-4000-8000-000000000010", "Beispiel GmbH", "k@example.com", "month").AsTrial()
+	_, body := licenseMail(l.r, "vakt_key", expires)
+
+	if !strings.Contains(body, "läuft bis zum 20.01.2027") {
+		t.Errorf("Ablaufdatum des 45-Tage-Schlüssels nicht als 20.01.2027 in der Mail:\n%s", body)
+	}
+}
+
+// Keine Rohwerte aus der DB und keine festen Laufzeiten: Die Mails nennen das echte
+// Ablaufdatum aus dem Schlüssel.
+func TestLicenceMailsCarryNoRawIntervalOrFixedKeyDays(t *testing.T) {
+	expires := time.Date(2026, 8, 26, 12, 0, 0, 0, time.UTC)
+	for _, interval := range []string{"month", "year"} {
+		for _, trial := range []bool{true, false} {
+			l := ForLicence("bb2e9d02-0000-4000-8000-000000000009", "Beispiel GmbH", "k@example.com", interval)
+			if trial {
+				l = l.AsTrial()
+			}
+			subject, body := licenseMail(l.r, "vakt_key", expires)
+			for _, bad := range []string{"month", "year", "395", "35 Tage", "35-Tage", "45 Tage", "45-Tage"} {
+				if strings.Contains(subject+body, bad) {
+					t.Errorf("%s/trial=%v: Mail enthält %q", interval, trial, bad)
+				}
+			}
+		}
+	}
+}
+
 // termOf must branch exactly like license.KeyExpiry, which treats anything that is
 // not "year" as a month. If it ever defaulted the other way, an empty interval would
 // promise a year and hand over a 35-day key — the original bug, reintroduced.

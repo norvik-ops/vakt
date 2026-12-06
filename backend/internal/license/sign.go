@@ -80,9 +80,11 @@ func signWith(privKey *ecdsa.PrivateKey, tier, org, renewalToken string, feature
 	return payloadB64 + "." + base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
-// TrialLifetimeDays is the key issued WITH the invoice, before the money lands. A
-// B2B buyer should not have to wait for a bank transfer to clear before they can
-// start; if they never pay, it runs out on its own.
+// TrialLifetimeDays is the lifetime of a trial key signed BY HAND (admin CLI
+// `license issue --trial`). Real sales do not use it: the provisional key mailed with
+// the invoice takes its lifetime from the plan (billing/lexware Plan.TrialDays — 14
+// days monthly, 45 yearly; Hinweis 2026-12-06), so the full key issued on payment
+// always outlives it.
 const TrialLifetimeDays = 45
 
 // RenewBelowDays is the remaining lifetime below which a renewal poll re-signs the
