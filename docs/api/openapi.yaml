@@ -4,7 +4,10 @@ info:
   version: "0.46.12"
   description: |
     Self-hosted Security & Compliance Platform API.
-    All data stays within your infrastructure — no phone-home, no cloud dependency.
+    All data stays within your infrastructure — no telemetry, no cloud dependency.
+    The Community Edition makes no outbound call to us. A Pro instance asks
+    api.norvikops.de for its next licence key shortly before the current one expires,
+    sending only the licence token; switch it off with VAKT_LICENSE_AUTORENEW=false.
 
     **Authentication:** Paseto v4 bearer tokens. Obtain a token via `POST /auth/login`.
     Include it as `Authorization: Bearer <token>` on all protected endpoints.
