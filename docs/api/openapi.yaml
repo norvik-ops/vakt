@@ -11465,33 +11465,40 @@ paths:
         - BearerAuth: []
       responses:
         '200':
-          description: Provider availability and CE usage summary
+          description: Provider availability, model and provider host
           content:
             application/json:
               schema:
                 type: object
                 properties:
                   available: { type: boolean }
-                  provider: { type: string }
                   model: { type: string }
-                  monthly_usage: { type: integer }
-                  monthly_limit: { type: integer }
+                  provider_host:
+                    type: string
+                    description: Host of the configured AI endpoint (empty when unparsable). Used by the frontend to show local vs. cloud.
   /vaktcomply/ai/usage:
     get:
-      summary: CE monthly AI usage counter
+      summary: Monthly AI request statistic
+      description: >-
+        Number of successful AI requests of the org in the current calendar month.
+        Statistic only — no tier has a monthly cap since 2026-12-06, so `limit` is
+        always -1. The per-minute rate limit and the daily token quota still apply.
       tags: [ai]
       security:
         - BearerAuth: []
       responses:
         '200':
-          description: Usage counter for the current calendar month
+          description: Request count for the current calendar month
           content:
             application/json:
               schema:
                 type: object
                 properties:
                   used: { type: integer }
-                  limit: { type: integer }
+                  limit:
+                    type: integer
+                    description: Always -1 (no monthly cap).
+                  is_pro: { type: boolean }
   /vaktcomply/ai/models:
     get:
       summary: List locally available Ollama models
@@ -11538,10 +11545,12 @@ paths:
                   type: { type: string }
                   report: { type: string }
                   ai_generated: { type: boolean, enum: [true] }
-        '402':
-          description: CE monthly quota exceeded
         '503':
           description: AI provider unavailable
+        '403':
+          description: Daily AI token quota exceeded (AI_QUOTA_EXCEEDED)
+        '429':
+          description: AI rate limit per organisation and minute exceeded (AI_RATE_LIMITED, Retry-After header)
   /vaktcomply/ai/advice:
     post:
       summary: Get prioritised compliance advice
@@ -11567,6 +11576,12 @@ paths:
                 properties:
                   advice: { type: string }
                   ai_generated: { type: boolean, enum: [true] }
+        '403':
+          description: Daily AI token quota exceeded (AI_QUOTA_EXCEEDED)
+        '429':
+          description: AI rate limit per organisation and minute exceeded (AI_RATE_LIMITED, Retry-After header)
+        '503':
+          description: AI provider or usage check unavailable (AI_USAGE_CHECK_UNAVAILABLE)
   /vaktcomply/ai/draft-policy:
     post:
       summary: Generate an information-security policy draft
@@ -11594,6 +11609,12 @@ paths:
                 properties:
                   draft: { type: string }
                   ai_generated: { type: boolean, enum: [true] }
+        '403':
+          description: Daily AI token quota exceeded (AI_QUOTA_EXCEEDED)
+        '429':
+          description: AI rate limit per organisation and minute exceeded (AI_RATE_LIMITED, Retry-After header)
+        '503':
+          description: AI provider or usage check unavailable (AI_USAGE_CHECK_UNAVAILABLE)
   /vaktcomply/ai/incident-guide:
     post:
       summary: Generate an incident response guide
@@ -11621,6 +11642,12 @@ paths:
                 properties:
                   guide: { type: string }
                   ai_generated: { type: boolean, enum: [true] }
+        '403':
+          description: Daily AI token quota exceeded (AI_QUOTA_EXCEEDED)
+        '429':
+          description: AI rate limit per organisation and minute exceeded (AI_RATE_LIMITED, Retry-After header)
+        '503':
+          description: AI provider or usage check unavailable (AI_USAGE_CHECK_UNAVAILABLE)
   /vaktcomply/ai/chat/stream:
     post:
       summary: Streaming AI compliance chat (SSE)
@@ -11644,6 +11671,12 @@ paths:
           content:
             text/event-stream:
               schema: { type: string }
+        '403':
+          description: Daily AI token quota exceeded (AI_QUOTA_EXCEEDED)
+        '429':
+          description: AI rate limit per organisation and minute exceeded (AI_RATE_LIMITED, Retry-After header)
+        '503':
+          description: AI provider or usage check unavailable (AI_USAGE_CHECK_UNAVAILABLE)
   /vaktcomply/ai/controls/{id}/explain:
     post:
       summary: Stream an AI explanation for a compliance control gap (SSE)
@@ -11661,6 +11694,12 @@ paths:
           content:
             text/event-stream:
               schema: { type: string }
+        '403':
+          description: Daily AI token quota exceeded (AI_QUOTA_EXCEEDED)
+        '429':
+          description: AI rate limit per organisation and minute exceeded (AI_RATE_LIMITED, Retry-After header)
+        '503':
+          description: AI provider or usage check unavailable (AI_USAGE_CHECK_UNAVAILABLE)
   /vaktcomply/ai/risks/{id}/narrative:
     post:
       summary: Generate and persist an AI narrative for a risk
@@ -11683,6 +11722,12 @@ paths:
                 properties:
                   narrative: { type: string }
                   ai_generated: { type: boolean, enum: [true] }
+        '403':
+          description: Daily AI token quota exceeded (AI_QUOTA_EXCEEDED), or writer role required
+        '429':
+          description: AI rate limit per organisation and minute exceeded (AI_RATE_LIMITED, Retry-After header)
+        '503':
+          description: AI provider or usage check unavailable (AI_USAGE_CHECK_UNAVAILABLE)
   /vaktcomply/ai/insights:
     get:
       summary: List AI-generated compliance insights
@@ -12535,7 +12580,7 @@ paths:
 
   /admin/org/ip-allowlist:
     put:
-      summary: Update the admin IP allowlist (Pro)
+      summary: Update the admin IP allowlist
       tags:
       - admin
       requestBody:
@@ -12563,11 +12608,11 @@ paths:
         '401':
           description: Unauthorized
         '403':
-          description: Admin role, IP allowlist, or Pro feature (API) required
+          description: Admin role required, or request from an IP outside the allowlist
 
   /admin/org/mfa-sensitive:
     put:
-      summary: Toggle MFA requirement for sensitive calls (Pro)
+      summary: Toggle MFA requirement for sensitive calls
       tags:
       - admin
       requestBody:
@@ -12594,7 +12639,7 @@ paths:
         '401':
           description: Unauthorized
         '403':
-          description: Admin role, IP allowlist, or Pro feature (API) required
+          description: Admin role required, or request from an IP outside the allowlist
 
   /admin/org/saml-config/regenerate-cert:
     post:
@@ -23564,11 +23609,13 @@ paths:
         '401':
           description: Unauthorized
         '403':
-          description: Forbidden — role Admin/SecurityAnalyst required
+          description: Forbidden — role Admin/SecurityAnalyst required, or daily AI token quota exceeded (AI_QUOTA_EXCEEDED)
         '422':
           description: Validation failed
+        '429':
+          description: AI rate limit per organisation and minute exceeded (AI_RATE_LIMITED, Retry-After header)
         '503':
-          description: AI provider not configured
+          description: AI provider not configured, or AI usage check unavailable (AI_USAGE_CHECK_UNAVAILABLE)
 
   /vaktcomply/policies/{id}/acceptance-campaigns:
     get:

@@ -13,8 +13,8 @@ func TestCacheKeyDeterministic(t *testing.T) {
 		{Role: "system", Content: "Du bist Compliance-Berater."},
 		{Role: "user", Content: "Was sind die Top-3-Risiken?"},
 	}
-	a := CacheKey("qwen2.5:3b", msgs)
-	b := CacheKey("qwen2.5:3b", msgs)
+	a := CacheKey("org-a", "http://ollama:11434/v1", "qwen2.5:3b", msgs)
+	b := CacheKey("org-a", "http://ollama:11434/v1", "qwen2.5:3b", msgs)
 	if a != b {
 		t.Fatalf("CacheKey not deterministic: %q vs %q", a, b)
 	}
@@ -27,14 +27,23 @@ func TestCacheKeyDeterministic(t *testing.T) {
 // keys — wichtig damit verschiedene Prompts NICHT denselben Cache-Eintrag
 // teilen (Datenleck-Risiko).
 func TestCacheKeyDifferentiates(t *testing.T) {
-	a := CacheKey("qwen2.5:3b", []chatMessage{{Role: "user", Content: "A"}})
-	b := CacheKey("qwen2.5:3b", []chatMessage{{Role: "user", Content: "B"}})
-	c := CacheKey("gpt-4o-mini", []chatMessage{{Role: "user", Content: "A"}})
+	const base = "http://ollama:11434/v1"
+	a := CacheKey("org-a", base, "qwen2.5:3b", []chatMessage{{Role: "user", Content: "A"}})
+	b := CacheKey("org-a", base, "qwen2.5:3b", []chatMessage{{Role: "user", Content: "B"}})
+	c := CacheKey("org-a", base, "gpt-4o-mini", []chatMessage{{Role: "user", Content: "A"}})
+	d := CacheKey("org-b", base, "qwen2.5:3b", []chatMessage{{Role: "user", Content: "A"}})
+	e := CacheKey("org-a", "https://llm.example.com/v1", "qwen2.5:3b", []chatMessage{{Role: "user", Content: "A"}})
 	if a == b {
 		t.Errorf("different content should produce different keys")
 	}
 	if a == c {
 		t.Errorf("different model should produce different keys")
+	}
+	if a == d {
+		t.Errorf("different organisations must never share a cache entry (R1-SEC-15)")
+	}
+	if a == e {
+		t.Errorf("different AI endpoints must never share a cache entry (R1-SEC-15)")
 	}
 }
 

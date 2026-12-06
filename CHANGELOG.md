@@ -6,6 +6,43 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Geändert
+- **KI-Berater in Community ohne Mengengrenze.** Bisher war nach 25 KI-Anfragen im Monat Schluss
+  (402, Hinweis „KI-Limit erreicht“), sogar wenn die Zählung selbst ausfiel. Die Grenze ist
+  entfernt; die KI läuft ohnehin auf deinem eigenen Server. Weiter greifen das Rate-Limit je
+  Minute (`VAKT_AI_RATE_LIMIT_RPM`) und die optionale Tages-Token-Quote
+  (`VAKT_AI_DAILY_TOKEN_LIMIT_PER_ORG`). Der Zähler „18/25 KI-Anfragen“ ist aus dem KI-Berater
+  verschwunden. `GET /vaktcomply/ai/usage` meldet die Monatszahl weiter, `limit` ist immer -1.
+  Der KI-Agent mit Schreibrechten bleibt Pro.
+- **IP-Allowlist und 2FA für sensible Aktionen in Community.** `PUT /admin/org/ip-allowlist` und
+  `PUT /admin/org/mfa-sensitive` brauchen keine Pro-Lizenz mehr, nur die Admin-Rolle. Der Schalter
+  „Sensible Aktionen mit 2FA bestätigen“ unter Einstellungen → Organisation funktioniert damit
+  auch ohne Lizenz (bisher: „Speichern fehlgeschlagen“). API-Schlüssel bleiben Pro.
+- Website, README und Wiki beschreiben den heutigen Umfang: Community mit KI ohne Grenze,
+  IP-Allowlist/2FA und Statement of Applicability als PDF; Pro mit Prüfberichten als PDF
+  (Framework-, Audit-, BSI-Berichte, Executive Summary) und SoA als Word/Excel. Wiki und FAQ sagen
+  deutlich: Wer einen externen KI-Anbieter einträgt, sendet die Anfragen dorthin.
+
+### Sicherheit
+- **Zugangsdaten aus KI- und Integrations-Adressen landen nicht mehr im Log.** Lehnte die
+  SSRF-Prüfung die KI-Adresse einer Organisation ab, stand die volle Adresse samt Nutzername,
+  Passwort und Query-Parametern bei jeder KI-Anfrage im Log; Fehler des KI-Clients zitierten die
+  Query ebenfalls. Gleiches galt für die Warnung bei internen Integrations-Adressen und für
+  Parse-Fehler. Geloggt werden jetzt nur Schema und Host.
+- **Rate-Limit und Tages-Quote an allen KI-Routen.** Richtlinien-Entwurf, Vorfall-Checkliste,
+  Kontroll-Erklärung und Risiko-Narrativ liefen bisher ohne Rate-Limit je Minute und ohne
+  Tages-Token-Quote — in Pro immer, in Community nur durch die (jetzt entfernte) Monatsgrenze
+  gebremst. Eine gemeinsame Prüfung hängt jetzt an allen sieben KI-Routen: 429
+  `AI_RATE_LIMITED` (mit `Retry-After`), 403 `AI_QUOTA_EXCEEDED`, 503 bei Ausfall der Zählung.
+  Richtlinien-Entwurf, Vorfall-Checkliste und Narrativ erfassen jetzt auch ihre Tokens. Dieselbe
+  Prüfung gilt für „Richtlinie mit KI erstellen“ (`POST /vaktcomply/policies/generate-draft`).
+  Richtlinien-Entwurf, Vorfall-Checkliste und Narrativ kommen nie aus dem Antwort-Cache:
+  „Neu erzeugen“ erzeugt neu.
+  Bericht und Wochenplan melden ein überschrittenes Rate-Limit jetzt mit 429 statt 503.
+- **KI-Antwort-Cache je Organisation getrennt.** Bisher teilten sich Organisationen einer
+  Instanz einen Cache-Eintrag, wenn Modell und Prompt gleich waren. Der Schlüssel enthält jetzt
+  Organisation, KI-Adresse und Modell.
+
 ### Behoben
 - **Bestellformular (vakt.norvikops.de/angebot):** Die Auswahllisten „Laufzeit“ und „Land“ zeigten aufgeklappt unter Windows weiße Schrift auf weißem Grund, die Monatslizenz war unsichtbar. Auswahllisten laufen jetzt mit `color-scheme: dark` und festen Optionsfarben.
 

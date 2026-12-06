@@ -28,9 +28,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -150,7 +152,7 @@ func (c *AIClient) send(ctx context.Context, messages []chatMessage, maxTokens i
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return ChatResult{}, fmt.Errorf("ai request: %w", err)
+		return ChatResult{}, fmt.Errorf("ai request: %w", redactURLError(err))
 	}
 	defer resp.Body.Close()
 
@@ -226,7 +228,7 @@ func (c *AIClient) StreamGenerate(ctx context.Context, system, userPrompt string
 	stream := httputil.GuardedClient(0, aiAllowsPrivateTargets)
 	resp, err := stream.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("stream request: %w", err)
+		return nil, fmt.Errorf("stream request: %w", redactURLError(err))
 	}
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
@@ -293,4 +295,16 @@ func (c *AIClient) IsAvailable(ctx context.Context) bool {
 	}
 	_ = resp.Body.Close()
 	return resp.StatusCode == http.StatusOK
+}
+
+// redactURLError strips the request URL from an HTTP client error. net/http
+// masks the userinfo password, but not the query — and the per-org base URL may
+// carry the org's key in either place. Handlers log these errors verbatim, so
+// the URL is reduced to scheme and host here (R1-SEC-13, CWE-532).
+func redactURLError(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	return fmt.Errorf("%s %s: %w", ue.Op, httputil.RedactURL(ue.URL), ue.Err)
 }

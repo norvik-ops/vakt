@@ -4,6 +4,7 @@
 package httputil
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -51,7 +52,13 @@ var privateRanges = func() []*net.IPNet {
 func ValidateOutboundURL(rawURL string, allowPrivate bool) error {
 	u, err := url.ParseRequestURI(rawURL)
 	if err != nil {
-		return fmt.Errorf("invalid URL: %w", err)
+		// *url.Error quotes the raw URL, credentials included. Keep only the
+		// reason; the caller already knows which URL it passed (R1-SEC-13).
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			return fmt.Errorf("invalid URL: %w", ue.Err)
+		}
+		return fmt.Errorf("invalid URL")
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return fmt.Errorf("URL must use http or https (got %q)", u.Scheme)
@@ -76,7 +83,7 @@ func ValidateOutboundURL(rawURL string, allowPrivate bool) error {
 			if n.Contains(ip) {
 				if allowPrivate {
 					log.Warn().
-						Str("url", rawURL).
+						Str("url", RedactURL(rawURL)).
 						Str("resolved_ip", ipStr).
 						Msg("outbound URL resolves to private IP — allowed by allow_private_target flag")
 					return nil // caller explicitly opted in
@@ -90,6 +97,22 @@ func ValidateOutboundURL(rawURL string, allowPrivate bool) error {
 		}
 	}
 	return nil
+}
+
+// RedactURL reduces an admin-supplied URL to scheme and host for logs and error
+// messages. Such URLs can carry credentials in three places — userinfo
+// (https://user:secret@host), the query (?api_key=…) and the path (webhook
+// tokens) — so everything except scheme and host is dropped (CWE-532,
+// R1-SEC-13). An unparsable URL is not echoed at all.
+func RedactURL(rawURL string) string {
+	if rawURL == "" {
+		return ""
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "[ungültige URL]"
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // ValidateOutboundHostPort validates a "host:port" target (e.g. a syslog/SIEM

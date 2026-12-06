@@ -178,20 +178,18 @@ func (s *Service) IsAvailable(ctx context.Context) bool {
 	return s.client.IsAvailable(ctx)
 }
 
-// gateAndGenerate ist die zentrale Schleife: Rate-Limit + Quota + Cache + Call
-// + Persist. Aufrufer muss orgID und tag (z.B. "advice", "report") angeben.
-// system kann leer sein — dann läuft Generate() ohne System-Message.
-func (s *Service) gateAndGenerate(ctx context.Context, orgID, tag, system, userPrompt string) (string, error) {
-	if s.usage != nil && orgID != "" {
-		if err := s.usage.CheckRateLimit(ctx, orgID); err != nil {
-			s.usage.Record(ctx, UsageRecord{OrgID: orgID, Model: s.model, Status: "rate_limited", RequestID: tag})
-			return "", err
-		}
-		if err := s.usage.CheckDailyQuota(ctx, orgID); err != nil {
-			s.usage.Record(ctx, UsageRecord{OrgID: orgID, Model: s.model, Status: "rate_limited", RequestID: tag})
-			return "", err
-		}
-	}
+// gateAndGenerate ist die zentrale Schleife für nicht-streamende Aufrufe:
+// Org-Override + Cache + Call + Persist (inkl. Tokens). Aufrufer muss orgID und
+// tag (z.B. "advice", "report") angeben. system kann leer sein — dann läuft
+// Generate() ohne System-Message.
+//
+// useCache=false umgeht den Antwort-Cache (Lesen und Schreiben) für Aufrufe,
+// bei denen „neu erzeugen" einen neuen Text liefern muss.
+//
+// Rate-Limit und Tages-Quote prüft seit 2026-12-06 nicht mehr diese Funktion,
+// sondern RequireAIRateAndQuota an der Route (ratequota.go). Hier zusätzlich
+// zu prüfen würde jede Anfrage doppelt zählen.
+func (s *Service) gateAndGenerate(ctx context.Context, orgID, tag, system, userPrompt string, useCache bool) (string, error) {
 
 	// Resolve effective model/URL — per-org overrides take precedence (S79-7).
 	// Security: BaseURLOverride is SSRF-validated; the system API key is NEVER
@@ -199,6 +197,7 @@ func (s *Service) gateAndGenerate(ctx context.Context, orgID, tag, system, userP
 	// and the org configures its own key out-of-band if pointing at a cloud provider).
 	effectiveModel := s.model
 	effectiveClient := s.client
+	effectiveBaseURL := s.baseURL
 	if s.orgSettings != nil && orgID != "" {
 		if orgCfg, cfgErr := s.orgSettings(ctx, orgID); cfgErr == nil {
 			if orgCfg.ModelOverride != "" || orgCfg.BaseURLOverride != "" {
@@ -208,8 +207,10 @@ func (s *Service) gateAndGenerate(ctx context.Context, orgID, tag, system, userP
 					// Validate SSRF: reject loopback/RFC1918/IMDS/link-local targets.
 					// allowPrivate=false — org-supplied URLs must be publicly reachable.
 					if validErr := httputil.ValidateOutboundURL(orgCfg.BaseURLOverride, false); validErr != nil {
+						// R1-SEC-13: only scheme+host — the override may carry the
+						// org's key as userinfo or query parameter (see below).
 						log.Warn().Err(validErr).Str("org_id", orgID).
-							Str("base_url_override", orgCfg.BaseURLOverride).
+							Str("base_url_override", httputil.RedactURL(orgCfg.BaseURLOverride)).
 							Msg("ai: rejecting org base_url_override — SSRF validation failed")
 					} else {
 						baseURL = orgCfg.BaseURLOverride
@@ -224,14 +225,15 @@ func (s *Service) gateAndGenerate(ctx context.Context, orgID, tag, system, userP
 					effectiveModel = orgCfg.ModelOverride
 				}
 				effectiveClient = NewAIClient(baseURL, apiKey, effectiveModel)
+				effectiveBaseURL = baseURL
 			}
 		}
 	}
 
 	// Cache-Lookup
 	msgs := buildMessages(system, userPrompt)
-	cacheKey := CacheKey(effectiveModel, msgs)
-	if s.usage != nil {
+	cacheKey := CacheKey(orgID, effectiveBaseURL, effectiveModel, msgs)
+	if s.usage != nil && useCache {
 		if cached, ok := s.usage.CacheGet(ctx, cacheKey); ok {
 			s.usage.Record(ctx, UsageRecord{OrgID: orgID, Model: effectiveModel, Status: "cache_hit", RequestID: tag})
 			return cached, nil
@@ -260,7 +262,7 @@ func (s *Service) gateAndGenerate(ctx context.Context, orgID, tag, system, userP
 			DurationMs: dur, Status: status, RequestID: tag,
 			TokensIn: result.TokensIn, TokensOut: result.TokensOut,
 		})
-		if err == nil && result.Text != "" {
+		if useCache && err == nil && result.Text != "" {
 			s.usage.CacheSet(ctx, cacheKey, result.Text)
 		}
 	}
@@ -456,7 +458,7 @@ func (s *Service) ComplianceAdvice(ctx context.Context, orgID string) (string, e
 	userPrompt := buildAdvicePrompt(ac)
 
 	// Sprint 15: gateAndGenerate hängt Rate-Limit + Quota + Cache vor den Call.
-	return s.gateAndGenerate(ctx, orgID, "advice", system, userPrompt)
+	return s.gateAndGenerate(ctx, orgID, "advice", system, userPrompt, true)
 }
 
 func (s *Service) GenerateReport(ctx context.Context, orgID string, reportType ReportType) (string, error) {
@@ -478,7 +480,7 @@ func (s *Service) GenerateReport(ctx context.Context, orgID string, reportType R
 	}
 
 	system := addInjectionGuard("Du bist ein erfahrener IT-Sicherheitsberater für DACH-Unternehmen. Antworte ausschließlich auf Deutsch.")
-	return s.gateAndGenerate(ctx, orgID, "report-"+string(reportType), system, prompt)
+	return s.gateAndGenerate(ctx, orgID, "report-"+string(reportType), system, prompt, true)
 }
 
 func buildGapAnalysisPrompt(cc *ComplianceContext) string {

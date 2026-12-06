@@ -567,6 +567,16 @@ func registerRoutes(lifecycleCtx context.Context, e *echo.Echo, internal *echo.E
 			log.Warn().Err(err).Msg("seed policy templates failed (non-critical)")
 		}
 		ckHandler := vaktcomply.NewHandler(ckSvc).WithDB(pool)
+		// R1-SEC-14: POST /policies/generate-draft calls the AI client from the
+		// policy service; it gets the same rate-limit/quota gate as /ai/*.
+		ckHandler.WithAILoadGate(ai.NewLoadGate(pool, cfg.AIModel, ai.RegisterOptions{
+			Redis:            rdb,
+			RateLimitRPM:     cfg.AIRateLimitRPM,
+			DailyTokenLimit:  cfg.AIDailyTokenLimit,
+			CostPerMTokenIn:  cfg.AICostPerMTokenIn,
+			CostPerMTokenOut: cfg.AICostPerMTokenOut,
+			FailOpenOnOutage: os.Getenv("VAKT_AI_FAIL_OPEN_ON_OUTAGE") == "true",
+		}))
 		ckHandler.WithPolicyAcceptanceConfig(vaktcomply.PolicyAcceptanceHandlerConfig{
 			SMTPHost:    cfg.SMTPHost,
 			SMTPPort:    cfg.SMTPPort,

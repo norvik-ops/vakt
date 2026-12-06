@@ -38,8 +38,9 @@ import (
 // stimmt, ist die sicherheitsrelevante Hälfte der Aussage — keine dieser Routen
 // schreibt Fachdaten, jeder Fachdaten-Schreibpfad des Pakets hängt hinter
 // aiWrite. `ai_usage` ist Kosten-Buchführung, und die Kostenseite ist bewusst
-// über RequireAILimit und die Lizenz begrenzt statt über die Rolle (stehende
-// MA-04-Entscheidung). Ein Viewer kann damit Budget verbrauchen, aber keine
+// über Rate-Limit und Tages-Token-Quote je Organisation begrenzt statt über die
+// Rolle (stehende MA-04-Entscheidung; die Community-Monatsgrenze von 25
+// Anfragen entfiel am 2026-12-06, Story zuschnitt-community-pro, Paket 1). Ein Viewer kann damit Budget verbrauchen, aber keine
 // fremden Daten verändern und nichts lesen, was er nicht ohnehin lesen darf.
 //
 // Entschieden wurde deshalb für die korrigierte Begründung, nicht für ein Gate:

@@ -8,9 +8,9 @@
 
 Vakt gibt es in zwei frei bestellbaren Editionen — Community und Pro:
 
-**Community Edition (CE)** — kostenlos, ohne Ablaufdatum. Das komplette ISMS in der Basis (Vakt Comply mit Asset-Inventar, Risiken, Richtlinien, Audit-Export, NIS2 & ISO 27001, KI-Berater lokal via Ollama). Die früheren Zusatzmodule (Scan, Vault, Aware, Privacy, HR) sind seit 2026-10-18 archiviert. Kein Ablaufdatum, keine Kreditkarte, keine Registrierung. Einzige Voraussetzung: eigener Server.
+**Community Edition (CE)** — kostenlos, ohne Ablaufdatum. Das ISMS in der Basis: Assets, Risiken, Vorfälle, Richtlinien und interne Audits mit Freigaben, Versionen und ZIP-Export aller Belege; NIS2 & ISO 27001 mit Statement of Applicability (auch als PDF); KI-Berater lokal via Ollama ohne Mengengrenze; IP-Allowlist und 2FA für sensible Aktionen. Die früheren Zusatzmodule (Scan, Vault, Aware, Privacy, HR) sind seit 2026-10-18 archiviert. Kein Ablaufdatum, keine Kreditkarte, keine Registrierung. Einzige Voraussetzung: eigener Server.
 
-**Pro** — 299 €/Monat oder 2.990 €/Jahr, jeweils netto\*. Schaltet spezialisierte Frameworks und erweiterte Workflows frei: BSI IT-Grundschutz (Modellierung, Grundschutz-Check, 200-3-Risiken, Cockpit, Berichte), EU AI Act, CRA, DSGVO-TOM, CIS Controls v8, KRITIS-DachG, BSI C5, ISO 27017/27018, Audit-PDF-Export, NIS2-Meldungsassistent, Lieferantenportal, SSO (OIDC/SAML), SCIM-Provisionierung, SIEM-Export, granulare Berechtigungen und API-Zugang. Nach dem Kauf erhältst du automatisch einen Lizenzschlüssel per E-Mail.
+**Pro** — 299 €/Monat oder 2.990 €/Jahr, jeweils netto\*. Schaltet spezialisierte Frameworks und erweiterte Workflows frei: BSI IT-Grundschutz (Modellierung, Grundschutz-Check, 200-3-Risiken, Cockpit, Berichte), EU AI Act, CRA, DSGVO-TOM, CIS Controls v8, KRITIS-DachG, BSI C5, ISO 27017/27018, Prüfberichte als PDF (Framework-, Audit- und BSI-Referenzberichte, Executive Summary) und SoA als Word/Excel, NIS2-Meldungsassistent, Lieferantenportal, SSO (OIDC/SAML), SCIM-Provisionierung, SIEM-Export, granulare Berechtigungen und API-Zugang. Nach dem Kauf erhältst du automatisch einen Lizenzschlüssel per E-Mail.
 
 
 Nicht erlaubt: Vakt als gehosteten oder verwalteten Service an Dritte verkaufen — außer IT-Dienstleistern mit einer eigenen Instanz je Kunde nach der [Zusatzerlaubnis für IT-Dienstleister](../../LICENSE-ZUSATZ-IT-DIENSTLEISTER.md) (mehr dazu unter [Was ist ELv2?](#was-ist-elv2)).
@@ -57,7 +57,7 @@ Standardmäßig keine Nutzungs- oder Geschäftsdaten. Vakt arbeitet lokal:
 
 Standardmäßig baut Vakt **keine** externe Verbindung auf. Optional aktivierst du mit `VAKT_UPDATE_CHECK=true` eine tägliche, rein lesende Prüfung auf neue Releases gegen die öffentliche GitHub-API — sie sendet keine Daten (kein Instanz-Identifier). Ohne diese Variable bleibt die Instanz vollständig offline.
 
-Der KI-Berater ist standardmäßig aktiv und läuft lokal auf deinem Server — keine Daten verlassen die Instanz. Wer Cloud-KI bevorzugt (z. B. Mistral AI, EU-Server), konfiguriert das explizit in der `.env`. Wer keine KI möchte, setzt `VAKT_AI_PROVIDER=disabled`.
+Der KI-Berater ist standardmäßig aktiv und läuft lokal auf deinem Server — im Standard verlassen keine Daten die Instanz. **Das ändert sich, wenn du einen externen KI-Anbieter einträgst** (`VAKT_AI_PROVIDER=openai` mit `VAKT_AI_BASE_URL` auf z. B. Mistral oder OpenAI): Dann gehen die Inhalte jeder KI-Anfrage — Kontrollen, Risiken, Vorfälle, deine Fragen — an diesen Anbieter. Dafür brauchst du einen AVV mit ihm (DSGVO Art. 28). Vakt warnt in der Oberfläche heute nicht davor. Wer keine KI möchte, setzt `VAKT_AI_PROVIDER=disabled`.
 
 ---
 

@@ -23,48 +23,6 @@ func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
-// ceLimitResponse is the standard body returned when a CE org exceeds the monthly AI limit.
-type ceLimitResponse struct {
-	Error     string `json:"error"`
-	Code      string `json:"code"`
-	Used      int    `json:"used"`
-	Limit     int    `json:"limit"`
-	ResetHint string `json:"reset_hint"`
-}
-
-// checkCELimit returns HTTP 402 when a Community-tier org has reached the 25-request monthly cap.
-// For Pro/Enterprise orgs (or when usage tracking is unavailable) it is a no-op and returns nil.
-func (h *Handler) checkCELimit(c echo.Context) error {
-	lic, _ := c.Get("license").(*license.License)
-	if lic == nil || lic.IsPro() {
-		return nil
-	}
-	// CE org — check monthly request count.
-	if h.svc.usage == nil {
-		return nil
-	}
-	orgID, _ := c.Get("org_id").(string)
-	used := h.svc.usage.CEMonthlyUsage(c.Request().Context(), orgID)
-	if used >= CEMonthlyLimit {
-		// ponytail: structured log for funnel-observability (S96-8); queryable in Loki on dogfood instance.
-		log.Info().
-			Str("event", "upgrade_trigger").
-			Str("trigger", "ai_ce_limit").
-			Str("org_id", orgID).
-			Int("used", used).
-			Int("limit", CEMonthlyLimit).
-			Msg("CE AI monthly limit reached")
-		return c.JSON(http.StatusPaymentRequired, ceLimitResponse{
-			Error:     "AI-Limit für Community Edition erreicht",
-			Code:      "AI_CE_MONTHLY_LIMIT",
-			Used:      used,
-			Limit:     CEMonthlyLimit,
-			ResetHint: "Limit wird am 1. des nächsten Monats zurückgesetzt. Upgrade auf Vakt Pro für unbegrenzte AI-Anfragen.",
-		})
-	}
-	return nil
-}
-
 // Status checks if the configured AI provider is reachable.
 //
 // The response includes `provider_host`, which the frontend's LocalLLMBadge
@@ -98,28 +56,26 @@ func providerHostFromBaseURL(baseURL string) string {
 	return u.Hostname()
 }
 
-// Usage returns the current CE monthly AI usage for the authenticated org.
-// Pro/Enterprise orgs always get {"used":0,"limit":-1,"is_pro":true}.
-// This endpoint is used by the frontend to display "18/25 Anfragen diesen Monat".
+// Usage returns the org's AI request count for the current calendar month.
+// It is a statistic only: there is no monthly cap in any tier since 2026-12-06
+// (Story zuschnitt-community-pro, Paket 1), so `limit` is always -1.
+// `is_pro` stays in the body for older frontends that still read it.
 func (h *Handler) Usage(c echo.Context) error {
 	lic, _ := c.Get("license").(*license.License)
-	isPro := lic != nil && lic.IsPro()
-	if isPro {
-		return c.JSON(http.StatusOK, map[string]any{
-			"used":   0,
-			"limit":  -1,
-			"is_pro": true,
-		})
-	}
 	orgID, _ := c.Get("org_id").(string)
 	used := 0
 	if h.svc.usage != nil && orgID != "" {
-		used = h.svc.usage.CEMonthlyUsage(c.Request().Context(), orgID)
+		n, err := h.svc.usage.MonthlyRequests(c.Request().Context(), orgID)
+		if err != nil {
+			log.Warn().Err(err).Str("org_id", orgID).Msg("ai: monthly usage statistic unavailable")
+		} else {
+			used = n
+		}
 	}
 	return c.JSON(http.StatusOK, map[string]any{
 		"used":   used,
-		"limit":  CEMonthlyLimit,
-		"is_pro": false,
+		"limit":  -1,
+		"is_pro": lic != nil && lic.IsPro(),
 	})
 }
 
@@ -130,9 +86,6 @@ func (h *Handler) ComplianceAdvice(c echo.Context) error {
 	orgID, ok := c.Get("org_id").(string)
 	if !ok || orgID == "" {
 		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
-	}
-	if err := h.checkCELimit(c); err != nil {
-		return err
 	}
 
 	advice, err := h.svc.ComplianceAdvice(c.Request().Context(), orgID)
@@ -148,9 +101,6 @@ func (h *Handler) ComplianceAdvice(c echo.Context) error {
 // Body: { topic: string, framework?: string }
 // Returns: { draft: string } — Markdown policy draft for the admin to review.
 func (h *Handler) DraftPolicy(c echo.Context) error {
-	if err := h.checkCELimit(c); err != nil {
-		return err
-	}
 	var input struct {
 		Topic     string `json:"topic"`
 		Framework string `json:"framework"`
@@ -158,7 +108,7 @@ func (h *Handler) DraftPolicy(c echo.Context) error {
 	if err := c.Bind(&input); err != nil || input.Topic == "" {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "topic required"})
 	}
-	draft, err := h.svc.DraftPolicy(c.Request().Context(), input.Topic, input.Framework)
+	draft, err := h.svc.DraftPolicy(c.Request().Context(), orgIDOf(c), input.Topic, input.Framework)
 	if err != nil {
 		log.Error().Err(err).Msg("DraftPolicy failed")
 		return c.JSON(http.StatusServiceUnavailable, map[string]string{"error": "KI temporär nicht verfügbar"})
@@ -170,9 +120,6 @@ func (h *Handler) DraftPolicy(c echo.Context) error {
 // Body: { summary: string, type?: string }
 // Returns: { guide: string } — numbered checklist with response steps + deadline hints.
 func (h *Handler) IncidentResponseGuide(c echo.Context) error {
-	if err := h.checkCELimit(c); err != nil {
-		return err
-	}
 	var input struct {
 		Summary string `json:"summary"`
 		Type    string `json:"type"`
@@ -180,7 +127,7 @@ func (h *Handler) IncidentResponseGuide(c echo.Context) error {
 	if err := c.Bind(&input); err != nil || input.Summary == "" {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "summary required"})
 	}
-	guide, err := h.svc.IncidentResponseGuide(c.Request().Context(), input.Summary, input.Type)
+	guide, err := h.svc.IncidentResponseGuide(c.Request().Context(), orgIDOf(c), input.Summary, input.Type)
 	if err != nil {
 		log.Error().Err(err).Msg("IncidentResponseGuide failed")
 		return c.JSON(http.StatusServiceUnavailable, map[string]string{"error": "KI temporär nicht verfügbar"})
@@ -231,12 +178,9 @@ func (h *Handler) GenerateReport(c echo.Context) error {
 //	data: {"delta":{"content":"…"}}
 //	data: [DONE]
 //
-// Sprint 15 / S15-5. Vor dem Streaming-Start läuft Rate-Limit + Quota durch
-// gateAndStream — analog zu gateAndGenerate für nicht-streaming-Calls.
+// Sprint 15 / S15-5. Rate-Limit + Quota prüft RequireAIRateAndQuota an der
+// Route, bevor der Handler startet (ratequota.go).
 func (h *Handler) ChatStream(c echo.Context) error {
-	if err := h.checkCELimit(c); err != nil {
-		return err
-	}
 	orgID, _ := c.Get("org_id").(string)
 	if orgID == "" {
 		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
@@ -252,37 +196,6 @@ func (h *Handler) ChatStream(c echo.Context) error {
 	}
 	if input.MaxTokens <= 0 || input.MaxTokens > 4096 {
 		input.MaxTokens = 1200
-	}
-
-	// Rate-Limit + Quota vor dem Stream-Start.
-	if h.svc.usage != nil {
-		if err := h.svc.usage.CheckRateLimit(c.Request().Context(), orgID); err != nil {
-			if errors.Is(err, ErrUsageCheckUnavailable) {
-				return c.JSON(http.StatusServiceUnavailable, map[string]string{
-					"error": "AI temporarily unavailable. Please retry shortly.",
-					"code":  "AI_USAGE_CHECK_UNAVAILABLE",
-				})
-			}
-			h.svc.usage.Record(c.Request().Context(), UsageRecord{
-				OrgID: orgID, Model: h.svc.model, Status: "rate_limited", RequestID: "chat.stream",
-			})
-			// Retry-After: Sekunden bis zum nächsten 60-Sekunden-Fenster.
-			retryAfter := 60 - (time.Now().UTC().Unix() % 60)
-			c.Response().Header().Set("Retry-After", fmt.Sprintf("%d", retryAfter))
-			return c.JSON(http.StatusTooManyRequests, map[string]string{"error": "AI rate limit exceeded", "code": "AI_RATE_LIMITED"})
-		}
-		if err := h.svc.usage.CheckDailyQuota(c.Request().Context(), orgID); err != nil {
-			if errors.Is(err, ErrUsageCheckUnavailable) {
-				return c.JSON(http.StatusServiceUnavailable, map[string]string{
-					"error": "AI temporarily unavailable. Please retry shortly.",
-					"code":  "AI_USAGE_CHECK_UNAVAILABLE",
-				})
-			}
-			h.svc.usage.Record(c.Request().Context(), UsageRecord{
-				OrgID: orgID, Model: h.svc.model, Status: "rate_limited", RequestID: "chat.stream",
-			})
-			return c.JSON(http.StatusForbidden, map[string]string{"error": "AI daily quota exceeded", "code": "AI_QUOTA_EXCEEDED"})
-		}
 	}
 
 	// SSE-Header setzen.
@@ -348,9 +261,6 @@ func (h *Handler) ChatStream(c echo.Context) error {
 // It streams an explanation of why a control is still open and suggests 3 next steps.
 // S52-2.
 func (h *Handler) GapExplain(c echo.Context) error {
-	if err := h.checkCELimit(c); err != nil {
-		return err
-	}
 	orgID, _ := c.Get("org_id").(string)
 	if orgID == "" {
 		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
@@ -423,9 +333,8 @@ func (h *Handler) GapExplain(c echo.Context) error {
 	}
 	_, _ = fmt.Fprintf(resp.Writer, "data: [DONE]\n\n")
 	resp.Flush()
-	// Record so the CE monthly counter advances. Without this the gate
-	// in RequireAILimit would never trip for orgs that only use the SSE
-	// endpoints.  Audit F3.
+	// Record so the monthly statistic (GET /ai/usage) and the daily token
+	// quota also see the SSE endpoints.
 	if h.svc.usage != nil {
 		h.svc.usage.Record(c.Request().Context(), UsageRecord{
 			OrgID: orgID, Model: h.svc.model,
@@ -441,9 +350,6 @@ func (h *Handler) GapExplain(c echo.Context) error {
 // It generates a 2–3 sentence audit narrative for the risk and persists it.
 // S52-3.
 func (h *Handler) RiskNarrative(c echo.Context) error {
-	if err := h.checkCELimit(c); err != nil {
-		return err
-	}
 	orgID, _ := c.Get("org_id").(string)
 	if orgID == "" {
 		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
@@ -498,7 +404,9 @@ func (h *Handler) RiskNarrative(c echo.Context) error {
 		sanitizeUserInput(r.owner),
 	)
 
-	narrative, err := h.svc.client.GenerateWithSystem(c.Request().Context(), systemPrompt, userPrompt)
+	// gateAndGenerate records the call with tokens (statistic + daily quota).
+	// No cache: the narrative is persisted, and "regenerate" must regenerate.
+	narrative, err := h.svc.gateAndGenerate(c.Request().Context(), orgID, "risks.narrative", systemPrompt, userPrompt, false)
 	if err != nil {
 		log.Error().Err(err).Str("risk_id", riskID).Msg("risk_narrative: generate failed")
 		return c.JSON(http.StatusServiceUnavailable, map[string]string{"error": "KI temporär nicht verfügbar"})
@@ -510,14 +418,6 @@ func (h *Handler) RiskNarrative(c echo.Context) error {
 		narrative, riskID, orgID,
 	); dbErr != nil {
 		log.Warn().Err(dbErr).Str("risk_id", riskID).Msg("risk_narrative: persist failed")
-	}
-
-	// Record so the CE monthly counter advances. Audit F3.
-	if h.svc.usage != nil {
-		h.svc.usage.Record(c.Request().Context(), UsageRecord{
-			OrgID: orgID, Model: h.svc.model,
-			Status: "ok", RequestID: "risks.narrative",
-		})
 	}
 
 	return c.JSON(http.StatusOK, map[string]any{
@@ -661,4 +561,10 @@ func (h *Handler) ListOllamaModels(c echo.Context) error {
 		names = append(names, m.Name)
 	}
 	return c.JSON(http.StatusOK, map[string]any{"models": names})
+}
+
+// orgIDOf reads the org from the auth context ("" when absent).
+func orgIDOf(c echo.Context) string {
+	id, _ := c.Get("org_id").(string)
+	return id
 }

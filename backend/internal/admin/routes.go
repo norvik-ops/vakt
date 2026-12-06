@@ -76,10 +76,15 @@ func Register(g *echo.Group, h *Handler, health *HealthHandler, db *pgxpool.Pool
 	admin.POST("/org/ldap/test", h.TestOrgLDAPConnection)
 	admin.POST("/org/ldap/sync", h.SyncOrgLDAP)
 
-	// Pro: per-org IP allowlist + MFA-for-sensitive-calls (S21-5, S21-6)
+	// Per-org IP allowlist + MFA-for-sensitive-calls (S21-5, S21-6). Community
+	// since 2026-12-06 (Story zuschnitt-community-pro, Paket 4): until then both
+	// toggles hung on FeatureAPI, while the enforcement (sharedmw.OrgIPAllowlist,
+	// sharedmw.RequireMFASensitive in cmd/api/routes.go) never checked a license.
+	// A security baseline behind a paywall is the wrong cut; the Admin role on
+	// this group is the only gate. API keys themselves stay Pro (apikeys).
 	admin.GET("/org/security-ext", h.GetOrgSecurityExtensions)
-	admin.PUT("/org/ip-allowlist", h.UpdateOrgIPAllowlist, features.Require(features.FeatureAPI))
-	admin.PUT("/org/mfa-sensitive", h.UpdateOrgMFASensitive, features.Require(features.FeatureAPI))
+	admin.PUT("/org/ip-allowlist", h.UpdateOrgIPAllowlist)
+	admin.PUT("/org/mfa-sensitive", h.UpdateOrgMFASensitive)
 
 	// Per-user module permissions (GET is Community; PUT requires Pro)
 	admin.GET("/users/:user_id/permissions", h.Permissions.GetPermissions)

@@ -28,6 +28,24 @@ type Handler struct {
 	q             *db.Queries
 	paCfg         PolicyAcceptanceHandlerConfig
 	evidenceFiles *EvidenceFileService
+	// aiLoadGate rate-limits and quota-checks routes that generate AI text
+	// (R1-SEC-14). Injected by cmd/api (ai.NewLoadGate) so this module does
+	// not import services/ai; nil = no gate (tests, AI disabled).
+	aiLoadGate echo.MiddlewareFunc
+}
+
+// WithAILoadGate sets the rate-limit/quota gate for AI-generating routes.
+func (h *Handler) WithAILoadGate(mw echo.MiddlewareFunc) *Handler {
+	h.aiLoadGate = mw
+	return h
+}
+
+// aiGate returns the injected gate or a pass-through.
+func (h *Handler) aiGate() echo.MiddlewareFunc {
+	if h.aiLoadGate != nil {
+		return h.aiLoadGate
+	}
+	return func(next echo.HandlerFunc) echo.HandlerFunc { return next }
 }
 
 // NewHandler creates a new ComplyKit handler.

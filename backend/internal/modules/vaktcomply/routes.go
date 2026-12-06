@@ -332,7 +332,8 @@ func registerRoutes(g *echo.Group, h *Handler) {
 	g.POST("/policies", h.CreatePolicy, rw)
 	// CRITICAL: /policies/generate-draft must be registered BEFORE /policies/:id to avoid route conflict.
 	// /policies/generate-draft nutzt AI Copilot — Community-Feature seit v0.6.x.
-	g.POST("/policies/generate-draft", h.GeneratePolicyDraft, rw)
+	// R1-SEC-14: AI text generation → rate limit + daily quota, after the role check.
+	g.POST("/policies/generate-draft", h.GeneratePolicyDraft, rw, h.aiGate())
 	// CRITICAL: static sub-paths before bare :id to avoid route conflicts
 	// CRITICAL: acceptance-campaigns/:cid/stats and /requests must be before /acceptance-campaigns
 	g.GET("/policies/acceptance-campaigns/:cid/stats", h.GetCampaignStats)

@@ -2718,8 +2718,7 @@
     "notConfigured": "IA non configurée —",
     "configure": "Configurer l'IA",
     "loadRecommendations": "Charger les recommandations",
-    "reload": "Recharger",
-    "ceLimitReached": "Limite mensuelle IA (25 requêtes) atteinte. Passez à Pro pour des requêtes illimitées."
+    "reload": "Recharger"
   },
   "bcp": {
     "title": "Plans de continuité d'activité",
