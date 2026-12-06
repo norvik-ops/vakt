@@ -969,8 +969,11 @@ func (h *Handler) pollOnce(ctx context.Context) {
 
 // GetLicense hands a customer's instance its current licence key.
 //
-// This is the endpoint behind VAKT_LICENSE_TOKEN: the instance calls it once a
-// day and swaps in whatever key it gets back, so a renewal needs no manual step.
+// This is the endpoint behind the renewal token (carried inside the signed Pro key;
+// VAKT_LICENSE_TOKEN only as a fallback for older keys). The instance checks its own
+// clock daily but calls here only shortly before the key expires — in the last
+// quarter of its lifetime, at most 30 days — then daily until a newer key arrives,
+// and swaps in whatever key it gets back, so a renewal needs no manual step.
 // It used to live in the Polar webhook package and read polar_subscriptions,
 // which meant it only ever worked for customers who bought through Polar. Invoice
 // customers received a key by e-mail and nothing else — their auto-renewal was
@@ -1002,7 +1005,7 @@ func (h *Handler) GetLicense(c echo.Context) error {
 	// customers would have silently replaced their correct key with a stranger's.
 	//
 	// The UPDATE doubles as the heartbeat. This is the only thing a Vakt instance
-	// ever tells us, it is opt-in (VAKT_LICENSE_TOKEN), and it is a token and a
+	// ever tells us, it is off with VAKT_LICENSE_AUTORENEW=false, and it is a token and a
 	// timestamp — no ISMS data, ever. That is the line the no-phone-home promise
 	// actually draws, and it is drawn around compliance data, not around a licence
 	// check.
