@@ -13,7 +13,7 @@ Vakt gibt es in zwei frei bestellbaren Editionen — Community und Pro:
 **Pro** — 299 €/Monat oder 2.990 €/Jahr, jeweils netto\*. Schaltet spezialisierte Frameworks und erweiterte Workflows frei: BSI IT-Grundschutz (Modellierung, Grundschutz-Check, 200-3-Risiken, Cockpit, Berichte), EU AI Act, CRA, DSGVO-TOM, CIS Controls v8, KRITIS-DachG, BSI C5, ISO 27017/27018, Audit-PDF-Export, NIS2-Meldungsassistent, Lieferantenportal, SSO (OIDC/SAML), SCIM-Provisionierung, SIEM-Export, granulare Berechtigungen und API-Zugang. Nach dem Kauf erhältst du automatisch einen Lizenzschlüssel per E-Mail.
 
 
-Nicht erlaubt: Vakt als gehosteten oder verwalteten Service an Dritte verkaufen (mehr dazu unter [Was ist ELv2?](#was-ist-elv2)).
+Nicht erlaubt: Vakt als gehosteten oder verwalteten Service an Dritte verkaufen — außer IT-Dienstleistern mit einer eigenen Instanz je Kunde nach der [Zusatzerlaubnis für IT-Dienstleister](../../LICENSE-ZUSATZ-IT-DIENSTLEISTER.md) (mehr dazu unter [Was ist ELv2?](#was-ist-elv2)).
 
 \* Alle Preise sind Nettopreise für Unternehmen; die steuerliche Behandlung richtet sich nach deinem Sitzland und wird bei der Bestellung ausgewiesen. Für Kunden aus Deutschland kommen 19 % Umsatzsteuer hinzu; bei Unternehmen aus dem EU-Ausland mit geprüfter USt-IdNr. greift Reverse Charge, bei Kunden außerhalb der EU fällt keine deutsche Umsatzsteuer an.
 
@@ -38,11 +38,11 @@ ELv2 steht für die [Elastic License 2.0](https://www.elastic.co/licensing/elast
 - Quellcode lesen, prüfen, forken
 - Eigene Anpassungen für den internen Einsatz
 
-**Was nicht erlaubt ist:**
-- Vakt als Managed Service oder SaaS an Kunden anbieten
-- Vakt als Hosted Compliance Tool für Dritte betreiben
+**Was nicht erlaubt ist (auch nicht mit Zusatzerlaubnis):**
+- Vakt allgemein zugänglich anbieten — mit Self-Service-Bestellung, automatischer Bereitstellung oder als Produkt in einem Katalog oder Marktplatz (SaaS); der Betrieb ist Teil einer IT-, Sicherheits- oder Beratungsleistung für den jeweiligen Kunden; Vakt wird nicht als eigenständiges Produkt beworben oder verkauft.
+- Eine gemeinsame Vakt-Instanz für mehrere Kunden betreiben
 
-Kurz: Wenn du Vakt für dein Unternehmen einsetzt, ist das erlaubt. Vakt anderen Unternehmen als gehosteten oder verwalteten Dienst anzubieten, ist nicht erlaubt — eine Lizenz dafür bieten wir derzeit nicht an.
+Kurz: Wenn du Vakt für dein Unternehmen einsetzt, ist das erlaubt. IT-Dienstleister dürfen Vakt zusätzlich für einzelne Kunden betreiben — eine eigene Instanz je Kunde, geregelt in der [Zusatzerlaubnis für IT-Dienstleister](../../LICENSE-ZUSATZ-IT-DIENSTLEISTER.md).
 
 ---
 
@@ -80,13 +80,12 @@ Vanta und Drata sind ausgereifte Tools mit großen Teams. Vakt ist für Unterneh
 
 ---
 
-### Kann ich Vakt als Managed Service für meine Kunden anbieten?
+### Kann ich Vakt für meine Kunden betreiben?
 
-Nein. Die ELv2 untersagt, die Software Dritten als gehosteten oder verwalteten Dienst bereitzustellen — das gilt auch, wenn du je Kunde eine eigene Instanz auf deiner Infrastruktur betreibst. Eine eigene Lizenz dafür bieten wir derzeit nicht an.
-
-Was wir zum Start anbieten: **Der Kunde betreibt, du betreust.**
-- Der Kunde betreibt Vakt auf seiner eigenen Infrastruktur und ist Lizenznehmer (bei Bedarf bestellt er Pro selbst).
-- Du richtest die Instanz ein und betreust sie im Auftrag des Kunden: Konfiguration, Updates, Backups, Einführung.
+Ja, mit einer eigenen Instanz je Kunde. Die ELv2 allein untersagt, die Software Dritten als gehosteten oder verwalteten Dienst bereitzustellen; die [Zusatzerlaubnis für IT-Dienstleister](../../LICENSE-ZUSATZ-IT-DIENSTLEISTER.md) erlaubt IT-Dienstleistern den Betrieb für einen bestimmten Kunden trotzdem — auf eigener oder angemieteter Infrastruktur.
+- Jeder Kunde bekommt eine eigene Instanz mit eigener Datenbank, beim Kunden oder bei dir. Eine gemeinsame Instanz für mehrere Kunden ist nicht erlaubt.
+- Kein offenes SaaS-Angebot für beliebige Dritte: jede Instanz für einen bestimmten Kunden mit eigenem Vertrag. Der Betrieb ist Teil einer IT-, Sicherheits- oder Beratungsleistung für den jeweiligen Kunden; Vakt wird nicht als eigenständiges Produkt beworben oder verkauft.
+- Pro-Lizenz je Kunden-Instanz, gekauft vom Kunden oder von dir, auf den Kunden ausgestellt.
 
 Details: [Leitfaden für IT-Dienstleister](msp-onboarding.md) und [vakt.norvikops.de/it-dienstleister](https://vakt.norvikops.de/it-dienstleister).
 

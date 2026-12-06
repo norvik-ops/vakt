@@ -317,7 +317,7 @@ See [`docs/wiki/installation.md`](docs/wiki/installation.md) for:
 - Kubernetes deployment via Helm chart (`/helm/vakt`)
 - Upgrade procedure between versions
 
-IT service providers and consultants who set up and look after Vakt **on their customers' own infrastructure** (one instance per customer, the customer is the licensee): see [`docs/wiki/msp-onboarding.md`](docs/wiki/msp-onboarding.md). Running Vakt on your own infrastructure for customers is a hosted or managed service and not permitted under ELv2.
+IT service providers and consultants run Vakt with **one separate instance per customer** — on the customer's infrastructure or on their own (own data centre or own cloud account), allowed by the [additional permission for IT service providers](LICENSE-ZUSATZ-IT-DIENSTLEISTER.md): see [`docs/wiki/msp-onboarding.md`](docs/wiki/msp-onboarding.md). A shared multi-customer instance or an open SaaS offering for arbitrary third parties is not permitted. Running Vakt must be part of an IT, security or consulting service for that customer; Vakt is not advertised or sold as a standalone product.
 
 ### Key Links
 
@@ -344,4 +344,4 @@ Issues and pull requests are welcome.
 
 ## License
 
-[Elastic License 2.0 (ELv2)](LICENSE) — the source code is publicly available for reading and auditing. Self-hosting for your own organization is free and unrestricted. You may not offer Vakt as a hosted or managed service to third parties. No telemetry, no usage tracking. A Pro instance contacts `api.norvikops.de` only to fetch its next licence key, and only in the last quarter of the key's life (at most 30 days, about once a year on an annual plan) — renewal token only, no business data. On by default for Pro, off with `VAKT_LICENSE_AUTORENEW=false`; the Community Edition never calls.
+[Elastic License 2.0 (ELv2)](LICENSE) — the source code is publicly available for reading and auditing. Self-hosting for your own organization is free and unrestricted. You may not offer Vakt as a hosted or managed service to third parties; IT service providers may run one separate instance per customer under the [additional permission for IT service providers](LICENSE-ZUSATZ-IT-DIENSTLEISTER.md) (German, authoritative; English summary included). No telemetry, no usage tracking. A Pro instance contacts `api.norvikops.de` only to fetch its next licence key, and only in the last quarter of the key's life (at most 30 days, about once a year on an annual plan) — renewal token only, no business data. On by default for Pro, off with `VAKT_LICENSE_AUTORENEW=false`; the Community Edition never calls.
