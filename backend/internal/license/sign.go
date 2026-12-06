@@ -23,6 +23,33 @@ func Sign(privateKeyPEM, tier, org string, features []string, expires *time.Time
 	return SignWithToken(privateKeyPEM, tier, org, "", features, expires)
 }
 
+// CheckSigningKey reports whether privateKeyPEM is a usable signing key for THIS
+// release: it must parse, and its public half must be the public key built into
+// the binary. A key that fails either check signs licences no customer instance
+// accepts, and nobody notices until a customer has paid — so the billing process
+// calls this at startup and refuses to run instead.
+//
+// Errors never contain key material.
+func CheckSigningKey(privateKeyPEM string) error {
+	privateKeyPEM = strings.ReplaceAll(privateKeyPEM, `\n`, "\n")
+	block, _ := pem.Decode([]byte(privateKeyPEM))
+	if block == nil {
+		return fmt.Errorf("license: no PEM block found in private key")
+	}
+	privKey, err := x509.ParseECPrivateKey(block.Bytes)
+	if err != nil {
+		return fmt.Errorf("license: parse private key: %w", err)
+	}
+	pub, err := loadPublicKey()
+	if err != nil {
+		return fmt.Errorf("license: built-in public key unusable: %w", err)
+	}
+	if !privKey.PublicKey.Equal(pub) {
+		return fmt.Errorf("license: signing key does not match the public key built into this release")
+	}
+	return nil
+}
+
 // SignWithToken embeds the licence's own renewal token, so the instance can fetch
 // its next key by itself when this one runs low. See payload.RenewalToken.
 func SignWithToken(privateKeyPEM, tier, org, renewalToken string, features []string, expires *time.Time) (string, error) {

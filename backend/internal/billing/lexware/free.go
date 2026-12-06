@@ -61,7 +61,7 @@ func freeInvoiceRef(subID string, periodStart time.Time) string {
 func (h *Handler) approveFree(ctx context.Context, id, company, email, product, interval string, quantity int, by string) ApproveResult {
 	if !h.issuer.Enabled() {
 		return ApproveResult{Free: true, Company: company, Message: "Der Lizenz-Signierschlüssel fehlt auf dieser Instanz " +
-			"(VAKT_LICENSE_PRIVATE_KEY). Es wurde nichts erstellt."}
+			"(VAKT_LICENSE_PRIVATE_KEY_FILE). Es wurde nichts erstellt."}
 	}
 
 	plan, err := PlanFor(product, interval)
