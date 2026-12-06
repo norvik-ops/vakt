@@ -181,10 +181,9 @@ func (s *Service) FindFrameworkByName(ctx context.Context, orgID, name string) (
 	return s.Policy.FindFrameworkByName(ctx, orgID, name)
 }
 
-// SwitchDORAVariant changes the DORA variant for a framework.
-func (s *Service) SwitchDORAVariant(ctx context.Context, orgID, frameworkID, newVariant string) (*Framework, error) {
-	return s.Policy.SwitchDORAVariant(ctx, orgID, frameworkID, newVariant)
-}
+// Der DORA-Variantenwechsel läuft über SwitchDORAVariantAs
+// (service_control_approval.go) — eine Fassade ohne Freigabeprüfung gibt es
+// hier bewusst nicht mehr.
 
 // GetGapAnalysis returns the gap analysis for a framework.
 func (s *Service) GetGapAnalysis(ctx context.Context, orgID, frameworkID string) (*GapAnalysis, error) {

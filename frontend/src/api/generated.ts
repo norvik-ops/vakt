@@ -1722,6 +1722,15 @@ export interface paths {
                         "application/json": components["schemas"]["Framework"];
                     };
                 };
+                /** @description Forbidden — requires Admin or SecurityAnalyst; or code CK_APPROVAL_REQUIRED: the organisation has approval_required set, and the switch marks the old variant's controls not applicable, so it is reserved to admins. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description DORA framework not enabled for this organisation */
                 404: {
                     headers: {
@@ -25962,6 +25971,15 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description Forbidden — requires Admin or SecurityAnalyst; or code CK_APPROVAL_REQUIRED: the organisation has approval_required set, and the migration writes manual_status, so it is reserved to admins. Nothing is written and the anonymous run stays available. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
             };
         };

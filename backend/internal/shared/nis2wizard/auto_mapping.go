@@ -2,10 +2,14 @@ package nis2wizard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog/log"
+
+	"github.com/matharnica/vakt/internal/db"
 )
 
 // Sprint 22 / S22-5: Auto-Mapping nach Sign-up.
@@ -102,10 +106,59 @@ func valueToStatus(value int) string {
 	}
 }
 
+// ErrStatusNeedsApproval meldet: Die Organisation verlangt für
+// Statusänderungen an Kontrollen eine Freigabe (approval_required), und der
+// Aufrufer ist kein Admin. Die Übernahme schreibt manual_status und ist damit
+// eine Statusänderung. Der Handler antwortet mit 403 und Code
+// CK_APPROVAL_REQUIRED — derselbe Code wie PATCH /vaktcomply/controls/:id.
+var ErrStatusNeedsApproval = errors.New("nis2 migration changes control status and requires approval")
+
+// statusWriteAllowed ist die Regel des Vier-Augen-Prinzips: Ohne
+// approval_required darf jede Schreibrolle den Status setzen, mit nur ein Admin.
+func statusWriteAllowed(approvalRequired bool, role string) bool {
+	return !approvalRequired || role == "Admin"
+}
+
+// checkStatusWrite liest Freigabepflicht und Rolle des Aufrufers in der
+// Organisation (org_members, wie vaktcomply isOrgAdmin) und lehnt mit
+// ErrStatusNeedsApproval ab, wenn er den Status nicht direkt setzen darf.
+func (s *Service) checkStatusWrite(ctx context.Context, orgID, userID string) error {
+	q := db.New(s.db)
+	required, err := q.GetCKOrgApprovalRequired(ctx, orgID)
+	if err != nil {
+		return fmt.Errorf("freigabepflicht lesen: %w", err)
+	}
+	if !required {
+		return nil
+	}
+	role := ""
+	if userID != "" {
+		role, err = q.GetCKOrgMemberRole(ctx, db.GetCKOrgMemberRoleParams{UserID: userID, OrgID: orgID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("rolle lesen: %w", err)
+		}
+	}
+	if !statusWriteAllowed(required, role) {
+		return ErrStatusNeedsApproval
+	}
+	return nil
+}
+
 // MigrateAndAutoMap kombiniert Service.MigrateToOrg + AutoMapToControls
 // in einem Schritt. Wird vom Sign-up-Endpoint aufgerufen — ein einzelner
 // Aufruf statt zwei separate.
+//
+// Freigabepflicht: Das Auto-Mapping schreibt manual_status. Bei
+// approval_required lehnt die Übernahme für Nicht-Admins deshalb VOR jedem
+// Schreiben ab — auch die Selbsteinschätzung wird nicht übernommen und der
+// anonyme Run nicht gelöscht, damit ein Admin ihn danach vollständig
+// übernehmen kann. Eine Übernahme ohne Statusfelder hätte den Run verbraucht
+// und die Vorbelegung für immer verloren.
 func (s *Service) MigrateAndAutoMap(ctx context.Context, token, orgID, userID string) (assessmentID string, mappedCount int, err error) {
+	if err := s.checkStatusWrite(ctx, orgID, userID); err != nil {
+		return "", 0, err
+	}
+
 	// 1. Run laden (für Auto-Mapping).
 	run, loadErr := s.LoadRun(ctx, token)
 	if loadErr != nil {
