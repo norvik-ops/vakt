@@ -222,7 +222,7 @@ func TestGenerateFrameworkPDF_Empty(t *testing.T) {
 		TotalControls:  0,
 	}
 
-	got, err := GenerateFrameworkPDF(report, nil, "Test GmbH")
+	got, err := GenerateFrameworkPDF(report, nil, "Test GmbH", "")
 	require.NoError(t, err)
 	assert.Greater(t, len(got), 0)
 }
@@ -263,7 +263,7 @@ func TestGenerateFrameworkPDF_WithGaps(t *testing.T) {
 		},
 	}
 
-	got, err := GenerateFrameworkPDF(report, gaps, "Produktions GmbH")
+	got, err := GenerateFrameworkPDF(report, gaps, "Produktions GmbH", "")
 	require.NoError(t, err)
 	assert.Greater(t, len(got), 0)
 }

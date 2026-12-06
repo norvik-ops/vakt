@@ -27,8 +27,15 @@ func (s *Service) ExportFrameworkPDF(ctx context.Context, orgID, frameworkID str
 		return nil, "", fmt.Errorf("get gap analysis: %w", err)
 	}
 	orgName := fetchOrgName(ctx, s.db, orgID)
+	// Nur für den Titelblock; fehlt die Version, steht dort „—“.
+	version := ""
+	if fw, err := s.repo.GetFramework(ctx, orgID, frameworkID); err != nil {
+		log.Warn().Err(err).Str("framework_id", frameworkID).Msg("framework pdf: version not loaded, title block shows a dash")
+	} else if fw != nil {
+		version = fw.Version
+	}
 
-	pdfBytes, err := GenerateFrameworkPDF(report, gaps, orgName)
+	pdfBytes, err := GenerateFrameworkPDF(report, gaps, orgName, version)
 	if err != nil {
 		return nil, "", fmt.Errorf("generate pdf: %w", err)
 	}
