@@ -397,7 +397,7 @@ Self-Hosted-Instanzen laufen standardmäßig als **Community Edition** (kostenlo
 
 ```env
 VAKT_LICENSE_KEY=eyJ0aWVyIjoicHJvIn0.signatur...
-VAKT_LICENSE_TOKEN=550e8400-e29b-41d4-a716-446655440000
+# VAKT_LICENSE_TOKEN wird nur für ältere Keys ohne eingebetteten Token gebraucht
 ```
 
 **Manuelle Aktivierung:** Key unter **Einstellungen → Lizenz → License Key eingeben → Aktivieren** eintragen. Nur Admin-Benutzer haben Zugriff.
