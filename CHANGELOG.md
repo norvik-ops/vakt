@@ -7,6 +7,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Geändert
+- **Compliance-Übersicht und SoA als PDF im ruhigen Prüfbericht-Stil.** Statt blauem Kopfbalken,
+  gelber Kachel und rosa Zeilen: Titelblock mit Organisation, Framework, Version und Stand;
+  Bereitschaftsgrad als Kennzahl mit Balken und Aufschlüsselung; Domänen mit Mini-Balken;
+  Lücken und Status als Kennzeichnung mit Text und Symbol, nicht nur Farbe. Kopfzeile mit
+  „Vertraulich“ und Fußzeile „Seite x/y“ auf jeder Seite; Tabellenzeilen werden nicht mehr über
+  Seiten zerschnitten, der Tabellenkopf wiederholt sich. Gilt für die Compliance-Übersicht, die
+  freigegebene SoA und den SoA-Entwurf. Zahlen und Berechnung sind unverändert.
 - **Vorläufiger Lizenzschlüssel je Plan.** Der Schlüssel, der mit der Rechnung vor der Zahlung
   kommt, gilt bei der Monatslizenz 14 Tage (10 Tage Zahlungsziel + 4 Tage Puffer), bei der
   Jahreslizenz weiter 45 Tage. Bisher galten pauschal 45 Tage; bei der Monatslizenz lief der

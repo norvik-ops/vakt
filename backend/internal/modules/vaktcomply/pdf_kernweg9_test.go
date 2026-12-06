@@ -61,7 +61,7 @@ func TestGenerateFrameworkPDF_KopfUndDomaenenTabelleZaehlenGleich(t *testing.T) 
 	}
 	report := policy.ComputeReadinessReport(fw, controls, map[string]int{})
 
-	pdf, err := GenerateFrameworkPDF(report, nil, "Test GmbH")
+	pdf, err := GenerateFrameworkPDF(report, nil, "Test GmbH", "")
 	require.NoError(t, err)
 	runs := pdftest.TextRuns(t, pdf)
 

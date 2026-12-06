@@ -141,7 +141,7 @@ func TestZahlenKonsistent(t *testing.T) {
 		require.InDelta(t, report.ReadinessScore, fw.ReadinessScore, 0.0001, fw.Name)
 
 		// Framework-PDF: dieselbe Zahl, dieselbe Rundung.
-		pdf, err := vaktcomply.GenerateFrameworkPDF(report, nil, "ZahlenOrg")
+		pdf, err := vaktcomply.GenerateFrameworkPDF(report, nil, "ZahlenOrg", "")
 		require.NoError(t, err)
 		require.Contains(t, pdfTexts(t, pdf), wantText, "%s: Framework-PDF rundet anders als das Dashboard", fw.Name)
 	}

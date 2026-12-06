@@ -40,7 +40,7 @@ func isoAnnexAEntries() []SoADedicatedEntry {
 // Vorher standen bei ISO 27001 33 von 93 Kontrollen weiß auf weiß im PDF.
 func TestBuildSoAPDF_TabellentextNachSeitenumbruchSichtbar(t *testing.T) {
 	entries := isoAnnexAEntries()
-	pdf, err := buildSoAPDF(entries, &SoASummary{Status: "draft", ApplicableCount: len(entries)}, 1)
+	pdf, err := buildSoAPDF(entries, &SoASummary{Status: "draft", ApplicableCount: len(entries)}, 1, "Test GmbH")
 	require.NoError(t, err)
 
 	runs := pdftest.TextRuns(t, pdf)
