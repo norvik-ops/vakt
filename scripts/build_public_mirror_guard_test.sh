@@ -175,7 +175,7 @@ GR="$TMP/gitcase/repo"
 mkdir -p "$GR/scripts" "$GR/.github/public-repo"
 cp "$SCRIPT" "$GR/scripts/build-public-mirror.sh"
 for f in docker-compose.yml docker-compose.dev.yml docker-compose.backup.yml Caddyfile \
-	README.md CHANGELOG.md LICENSE NOTICE Makefile .env.example; do
+	README.md CHANGELOG.md LICENSE LICENSE-ZUSATZ-IT-DIENSTLEISTER.md NOTICE Makefile .env.example; do
 	echo "attrappe" >"$GR/$f"
 done
 printf '.env\n.env.*\n!.env.example\nbackups/\nvakt-backup-*.tar.gz\n' >"$GR/.github/public-repo/gitignore"

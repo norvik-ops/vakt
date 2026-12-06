@@ -1,39 +1,48 @@
-# Vakt für IT-Dienstleister — Leitfaden „Betreuung beim Kunden"
+# Vakt für IT-Dienstleister — Leitfaden „Eine Instanz je Kunde"
 
-Dieser Leitfaden richtet sich an IT-Dienstleister, Berater und externe ISBs, die Vakt **bei
-ihren Kunden einrichten und betreuen**. Er beschreibt das Modell, das wir zum Start anbieten,
-und die wichtigsten Betriebsaspekte.
+Dieser Leitfaden richtet sich an IT-Dienstleister, Berater und externe ISBs, die Vakt **für
+ihre Kunden einrichten, betreiben oder betreuen**. Er beschreibt das Modell und die wichtigsten
+Betriebsaspekte.
 
-> **Hinweis (2026-12-06):** Dieser Leitfaden beschrieb bis heute, dass ein MSP Vakt für seine
-> Kunden auf der **eigenen MSP-Infrastruktur** betreibt, und verwies auf ein
-> „Vakt-Reseller-Programm". Beides war falsch: Die Elastic License 2.0 untersagt, die Software
-> Dritten als gehosteten oder verwalteten Dienst bereitzustellen — auch mit einer eigenen
-> Instanz je Kunde —, und ein Reseller-Programm gibt es nicht.
+> **Hinweis (2026-12-06, zweite Fassung):** Am Vormittag hieß es hier noch, Betrieb auf
+> Infrastruktur des Dienstleisters sei nach der ELv2 nicht erlaubt. Seit der
+> [Zusatzerlaubnis für IT-Dienstleister](../../LICENSE-ZUSATZ-IT-DIENSTLEISTER.md) ist er erlaubt —
+> mit einer eigenen Instanz je Kunde und ohne offenes SaaS-Angebot. Ein Reseller-Programm gibt es
+> weiterhin nicht.
 
 ---
 
-## 1. Das Modell: Der Kunde betreibt, du betreust
+## 1. Das Modell: eine Instanz je Kunde
 
-**Eine Instanz pro Kunde, auf der Infrastruktur des Kunden. Der Kunde ist Lizenznehmer.**
+**Jeder Kunde bekommt eine eigene Instanz mit eigener Datenbank.** Wo sie läuft, entscheidest
+du mit dem Kunden:
 
-- Der Kunde betreibt Vakt auf seinem eigenen Server oder in seinem eigenen Cloud-Konto.
-- Du richtest die Instanz ein und betreust sie im Auftrag des Kunden: Installation, Updates,
-  Backups, Monitoring, Einführung, ISB-Leistung.
-- Braucht der Kunde Pro, bestellt er die Lizenz selbst über
-  [vakt.norvikops.de/angebot](https://vakt.norvikops.de/angebot). Eine Lizenz gilt für eine
-  Organisation.
+- **Beim Kunden:** auf seinem eigenen Server — im eigenen Haus oder gemietet bei einem Hoster
+  seiner Wahl. Du richtest ein und betreust per Fernzugriff.
+- **Bei dir:** in deinem Rechenzentrum oder in deinem Cloud-Account, getrennt je Kunde. Das
+  erlaubt die [Zusatzerlaubnis für IT-Dienstleister](../../LICENSE-ZUSATZ-IT-DIENSTLEISTER.md)
+  neben der ELv2. Du verarbeitest dann Daten im Auftrag des Kunden; den Vertrag zur
+  Auftragsverarbeitung (Art. 28 DSGVO) schließt ihr miteinander.
+- In beiden Fällen: Installation, Updates, Backups, Monitoring, Einführung, ISB-Leistung —
+  das verrechnest du direkt mit deinem Kunden.
+- Braucht ein Kunde Pro, bestellt die Lizenz der Kunde oder du über
+  [vakt.norvikops.de/angebot](https://vakt.norvikops.de/angebot) — eine Lizenz je
+  Kunden-Instanz, auf den Kunden als Organisation ausgestellt. Bestellst du für einen Kunden, nenne
+  im Feld „Anmerkung“ die Organisation, auf die die Lizenz lauten soll.
 
 ```
-Infrastruktur Kunde A  →  vakt.kunde-a.example.com  (eigener Stack, Lizenz Kunde A)
-Infrastruktur Kunde B  →  vakt.kunde-b.example.com  (eigener Stack, Lizenz Kunde B)
-Infrastruktur Kunde C  →  vakt.kunde-c.example.com  (eigener Stack, Lizenz Kunde C)
+Kunde A (Server beim Kunden)   →  vakt.kunde-a.example.com  (eigener Stack, Lizenz Kunde A)
+Kunde B (bei dir, getrennt)    →  vakt.kunde-b.example.com  (eigener Stack, Lizenz Kunde B)
+Kunde C (bei dir, getrennt)    →  vakt.kunde-c.example.com  (eigener Stack, Lizenz Kunde C)
          ▲
-         └── du: Einrichtung und Betreuung per Fernzugriff des Kunden
+         └── du: Einrichtung, Betrieb bzw. Betreuung
 ```
 
-**Was wir nicht anbieten:** Vakt auf deiner eigenen Infrastruktur für Kunden betreiben,
-mehrere Kunden in einer Instanz, ein Reseller- oder Partnerprogramm. Fragen zu deinem
-konkreten Fall: [hello@norvikops.de](mailto:hello@norvikops.de).
+**Was nicht geht:** mehrere Kunden in einer gemeinsamen Instanz; Vakt allgemein zugänglich
+anbieten — mit Self-Service-Bestellung, automatischer Bereitstellung oder als Produkt in einem
+Katalog oder Marktplatz (SaaS) — der Betrieb ist Teil einer IT-, Sicherheits- oder Beratungsleistung für den jeweiligen Kunden; Vakt wird nicht als eigenständiges Produkt beworben oder verkauft. Ein Reseller- oder
+Partnerprogramm mit eigenen Konditionen gibt es nicht. Fragen zu deinem konkreten Fall:
+[hello@norvikops.de](mailto:hello@norvikops.de).
 
 **Übersicht über mehrere Kunden — in Planung:** Ein eigenes MSP-Board ist geplant, aber noch
 nicht verfügbar und hat keinen Termin. Geplant ist: Du betreibst das Board selbst; es zeigt nur
@@ -45,7 +54,7 @@ Bis dahin überwachst du jede Instanz einzeln (Abschnitt 8).
 **Warum keine geteilte Instanz?**
 Vakt enthält hochsensible Compliance-Daten (Risiken, Schwachstellen, Audit-Nachweise,
 Vorfallregister). Vakt ist bewusst nicht mandantenfähig. Eine Instanz pro Kunde hält die Daten
-jedes Kunden in seiner eigenen Infrastruktur.
+jedes Kunden getrennt von denen anderer Kunden.
 
 ---
 
@@ -335,7 +344,7 @@ und Backup anlegen.
 
 | Bereich | Verantwortung |
 |---------|---------------|
-| VM/Cloud-Infrastruktur des Kunden, Netzwerk, TLS, Firewalls | Kunde bzw. du im Auftrag des Kunden |
+| VM/Cloud-Infrastruktur (beim Kunden oder bei dir), Netzwerk, TLS, Firewalls | Kunde bzw. du im Auftrag des Kunden |
 | Docker/Kubernetes-Betrieb, Backup-Jobs, Monitoring | Kunde bzw. du im Auftrag des Kunden |
 | Betriebssystem-Updates, Host-Security | Kunde bzw. du im Auftrag des Kunden |
 | Vakt-Produkt-Bugs, Feature-Anfragen | Vakt-Support |

@@ -53,6 +53,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   (403 `CK_APPROVAL_REQUIRED` für Nicht-Admins mit Freigabepflicht).
 
 ### Geändert
+- **Zusatzerlaubnis für IT-Dienstleister** ([`LICENSE-ZUSATZ-IT-DIENSTLEISTER.md`](LICENSE-ZUSATZ-IT-DIENSTLEISTER.md), ADR-0095): Dienstleister dürfen Vakt für einen bestimmten Kunden auch auf eigener oder angemieteter Infrastruktur betreiben — eine Instanz je Kunde, kein offenes SaaS-Angebot, Pro-Lizenz je Kunden-Instanz. Seite `/it-dienstleister` neu im Stil der Startseite, `/lizenz`, README und MSP-Leitfaden angepasst.
 - **Neue Produkt-Screenshots auf vakt.norvikops.de, im README und im Wiki** (nur Vakt Comply, v0.46.10; ersetzt die alten GIFs mit archivierten Modulen) und Firmenname einheitlich „NorvikOps“ geschrieben.
 - **Pro-Bestellung auf vakt.norvikops.de wieder geöffnet.** Preisseite und `/angebot` zeigen
   wieder das Bestellformular statt „Bestellungen sind gerade pausiert“. Seit 2026-10-12 pausiert,
