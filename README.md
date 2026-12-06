@@ -10,7 +10,7 @@
 
 **Try it locally** — create `.env` from `.env.example`, set three secrets, run `docker compose up -d` and open [http://localhost](http://localhost) (all steps: [Quick Start](#quick-start)). No sign-up, no cloud.
 
-![Vakt Platform Walkthrough](docs/wiki/assets/screenshots/vakt-platform-walkthrough.gif)
+![Vakt walkthrough: dashboard, frameworks, controls, evidence, SoA and audit report](docs/wiki/assets/screenshots/vakt-platform-walkthrough.webp)
 
 ---
 
@@ -55,11 +55,27 @@ Free-to-self-host alternative to Vanta, Drata, or DataGuard. Those vendors don't
 <table>
 <tr>
 <td align="center"><b>Dashboard</b></td>
-<td align="center"><b>Vakt Comply</b></td>
+<td align="center"><b>Frameworks</b></td>
 </tr>
 <tr>
-<td><img src="docs/wiki/assets/screenshots/vakt-01-dashboard.gif" alt="Dashboard" width="480"/></td>
-<td><img src="docs/wiki/assets/screenshots/vakt-02-comply.gif" alt="Vakt Comply" width="480"/></td>
+<td><img src="docs/wiki/assets/screenshots/vakt-01-dashboard.webp" alt="Dashboard" width="480"/></td>
+<td><img src="docs/wiki/assets/screenshots/vakt-02-frameworks.webp" alt="Frameworks" width="480"/></td>
+</tr>
+<tr>
+<td align="center"><b>Controls</b></td>
+<td align="center"><b>Evidence on a control</b></td>
+</tr>
+<tr>
+<td><img src="docs/wiki/assets/screenshots/vakt-03-kontrollen.webp" alt="Controls" width="480"/></td>
+<td><img src="docs/wiki/assets/screenshots/vakt-04-nachweise.webp" alt="Evidence on a control" width="480"/></td>
+</tr>
+<tr>
+<td align="center"><b>Statement of Applicability (SoA)</b></td>
+<td align="center"><b>Audit report (PDF)</b></td>
+</tr>
+<tr>
+<td><img src="docs/wiki/assets/screenshots/vakt-05-soa.webp" alt="Statement of Applicability" width="480"/></td>
+<td><img src="docs/wiki/assets/screenshots/vakt-06-audit-bericht.webp" alt="Audit report PDF" width="480"/></td>
 </tr>
 </table>
 

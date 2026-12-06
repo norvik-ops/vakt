@@ -139,7 +139,7 @@ Fehlersuche. Für Support-Fälle ist es normalerweise **nicht** nötig.
 
 1. Bundle aus [Abschnitt 1](#1-schnell-bundle-deckt-90--der-fälle-ab) erstellen.
 2. Dateien kurz durchsehen (siehe Datenschutz-Hinweis oben).
-3. Per E-Mail an deinen Norvik-Ops-Ansprechpartner, mit:
+3. Per E-Mail an deinen NorvikOps-Ansprechpartner, mit:
    - **Was** ist passiert (erwartetes vs. tatsächliches Verhalten)?
    - **Wann** ungefähr (Uhrzeit + Zeitzone — hilft beim Log-Abgleich)?
    - **Reproduzierbar?** Welche Schritte führen dorthin?

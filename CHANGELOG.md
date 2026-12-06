@@ -53,6 +53,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   (403 `CK_APPROVAL_REQUIRED` für Nicht-Admins mit Freigabepflicht).
 
 ### Geändert
+- **Neue Produkt-Screenshots auf vakt.norvikops.de, im README und im Wiki** (nur Vakt Comply, v0.46.10; ersetzt die alten GIFs mit archivierten Modulen) und Firmenname einheitlich „NorvikOps“ geschrieben.
 - **Pro-Bestellung auf vakt.norvikops.de wieder geöffnet.** Preisseite und `/angebot` zeigen
   wieder das Bestellformular statt „Bestellungen sind gerade pausiert“. Seit 2026-10-12 pausiert,
   bis die Kernwege grün sind; das sind jetzt alle zehn. Der Schalter in
