@@ -12,15 +12,55 @@
   {{else if gt .Sub.Discount 0}} · <span class="pill warn">−{{.Sub.Discount}} % Rabatt</span>{{end}}
 </p>
 
+{{/* Aktionsleiste: Die drei Handgriffe, die man unter Zeitdruck braucht, stehen OBEN —
+     nicht am Seitenende unter Rabatt, Notiz und Platzvergabe. Jede fragt vorher nach. */}}
+{{if or .PrimaryLicence (gt .Sub.LiveKeys 0) (not .Sub.Cancelled)}}
+<div class="actions" role="toolbar" aria-label="Aktionen für dieses Abo">
+  {{if .PrimaryLicence}}
+  <form method="post" action="/subscriptions/{{.Sub.ID}}/resend"
+        onsubmit="return confirm('Denselben Schlüssel noch einmal an {{.Sub.Email}} schicken?\n\nEs wird nichts neu ausgestellt.')">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="licence" value="{{.PrimaryLicence}}">
+    <button type="submit" class="ghost sm">Schlüssel erneut schicken</button>
+  </form>
+  {{end}}
+  {{if gt .Sub.LiveKeys 0}}
+  <form method="post" action="/subscriptions/{{.Sub.ID}}/revoke-all"
+        onsubmit="return confirm('Alle {{.Sub.LiveKeys}} nicht gesperrten Schlüssel von {{.Sub.Company}} sperren?\n\nSie werden nicht mehr verlängert und laufen bis zu ihrem Ablaufdatum weiter. Das Abo selbst läuft weiter — dafür „Kündigen“.')">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button type="submit" class="danger sm">Sperren</button>
+  </form>
+  {{end}}
+  {{if not .Sub.Cancelled}}
+  <form method="post" action="/subscriptions/{{.Sub.ID}}/cancel"
+        onsubmit="return confirm('Abo von {{.Sub.Company}} wirklich kündigen?\n\nEs kommt keine Rechnung mehr, die Schlüssel werden nicht mehr verlängert.')">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button type="submit" class="danger sm">Kündigen</button>
+  </form>
+  {{end}}
+</div>
+{{end}}
+
+{{/* Sperren beendet das Abo NICHT. Ohne diesen Hinweis geht zum nächsten Termin eine
+     Rechnung für Schlüssel raus, die nie mehr verlängert werden. */}}
+{{if eq .Sub.State "gesperrt"}}
+<div class="notice warn" role="status"><b>⚠</b><span>
+  Alle Schlüssel sind gesperrt, das Abo läuft aber weiter.
+  {{if .Sub.IsFree}}Abo auch kündigen? Sonst steht es weiter als Freilizenz in der Liste.
+  {{else if ne .Sub.NextInvoice "—"}}Abo auch kündigen? Sonst kommt am <strong>{{.Sub.NextInvoice}}</strong> eine neue Rechnung.
+  {{else}}Abo auch kündigen?{{end}}
+  <form method="post" action="/subscriptions/{{.Sub.ID}}/cancel" style="display:inline;margin:0 0 0 8px"
+        onsubmit="return confirm('Abo von {{.Sub.Company}} kündigen?')">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button type="submit" class="danger sm">Jetzt kündigen</button>
+  </form>
+</span></div>
+{{end}}
+
 <div class="grid">
   <div class="card pad">
     <div class="lbl">Status</div>
-    <div class="stat sm">
-      {{if eq .Sub.Status "bezahlt"}}<span class="pill ok">bezahlt</span>
-      {{else if eq .Sub.Status "läuft aus"}}<span class="pill warn">läuft aus</span>
-      {{else if eq .Sub.Status "angefragt"}}<span class="pill neutral">angefragt</span>
-      {{else}}<span class="pill bad">{{.Sub.Status}}</span>{{end}}
-    </div>
+    <div class="stat sm"><span class="pill {{.Sub.Tone}}">{{.Sub.State}}</span></div>
   </div>
   <div class="card pad">
     <div class="lbl">Nächste Rechnung</div>
@@ -276,16 +316,17 @@
     {{range .Invoices}}
       <tr>
         <td data-l="Zeitraum" class="num">{{.Period}}</td>
-        <td data-l="Betrag" class="num name">{{.Amount}}</td>
+        <td data-l="Betrag" class="num name{{if .Voided}} strike{{end}}">{{.Amount}}</td>
         <td data-l="Lexware"><a href="/invoices/{{.LexwareID}}/pdf" target="_blank">PDF ↗</a></td>
         <td data-l="Status">
-          {{if .Paid}}<span class="pill ok">bezahlt</span>
+          {{if .Voided}}<span class="pill bad">storniert</span>
+          {{else if .Paid}}<span class="pill ok">bezahlt</span>
           {{else if .Overdue}}<span class="pill bad">überfällig</span>
           {{else}}<span class="pill warn">offen</span>{{end}}
         </td>
         <td data-l="Bezahlt am" class="num">{{.PaidOn}}</td>
         <td>
-          {{if not .Paid}}
+          {{if and (not .Paid) (not .Voided)}}
           <form method="post" action="/invoices/{{.LexwareID}}/remind" style="margin:0"
                 onsubmit="return confirm('Zahlungserinnerung schicken?')">
             <input type="hidden" name="csrf" value="{{$.CSRF}}">
@@ -301,7 +342,7 @@
   {{else}}<div class="empty">Noch keine Rechnung gestellt.</div>{{end}}
 </div>
 
-<h2>Ausgestellte Lizenzen</h2>
+<h2 id="lizenzen">Ausgestellte Lizenzen</h2>
 <div class="card">
   {{if .Licences}}
   <table>
@@ -321,19 +362,19 @@
           {{if .Expired}}<span class="pill bad">{{.Expires}}</span>{{else}}{{.Expires}}{{end}}
         </td>
         <td data-l="Zuletzt gesehen" class="num muted">{{.LastSeen}}</td>
-        <td data-l="Schlüssel"><code class="key">{{.Key}}</code></td>
+        <td data-l="Schlüssel">{{template "keycell" .}}</td>
         <td>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
             <form method="post" action="/subscriptions/{{$.Sub.ID}}/resend" style="margin:0">
               <input type="hidden" name="csrf" value="{{$.CSRF}}">
-              <input type="hidden" name="token" value="{{.Token}}">
+              <input type="hidden" name="licence" value="{{.ID}}">
               <button type="submit" class="ghost sm" title="Denselben Schlüssel noch einmal mailen — es wird nichts neu ausgestellt">Erneut schicken</button>
             </form>
             {{if not .Revoked}}
             <form method="post" action="/subscriptions/{{$.Sub.ID}}/revoke" style="margin:0"
-                  onsubmit="return confirm('Schlüssel für {{.OrgName}} sperren?\n\nEr wird NICHT sofort ungültig — er wird nur nicht mehr erneuert und läuft dann aus.')">
+                  onsubmit="return confirm('Schlüssel für {{.OrgName}} sperren?\n\nEr wird NICHT sofort ungültig — er wird nur nicht mehr verlängert und läuft bis zu seinem Ablaufdatum weiter.')">
               <input type="hidden" name="csrf" value="{{$.CSRF}}">
-              <input type="hidden" name="token" value="{{.Token}}">
+              <input type="hidden" name="licence" value="{{.ID}}">
               <button type="submit" class="danger sm">Sperren</button>
             </form>
             {{end}}
@@ -352,8 +393,9 @@
   <p class="dim" style="margin:0 0 16px;font-size:14px;line-height:1.7">
     Der Name der Organisation wird <strong>in den Schlüssel signiert</strong> — er erscheint in der
     Vakt-Instanz des Endkunden und lässt sich nachträglich nicht ändern. Wie viele Lizenzen wirklich
-    genutzt werden, kann Vakt nicht messen (kein Phone-Home): <strong>diese Liste ist die einzige
-    Wahrheit</strong>.
+    laufen, sieht Vakt nicht: Eine Pro-Instanz meldet sich nur kurz vor Ablauf ihres Schlüssels, um den
+    nächsten abzuholen („Zuletzt gesehen“), und mit <code>VAKT_LICENSE_AUTORENEW=false</code> gar nicht.
+    <strong>Diese Liste ist deshalb die einzige Wahrheit</strong> darüber, was ausgestellt wurde.
   </p>
   <form method="post" action="/subscriptions/{{.Sub.ID}}/seat">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -404,13 +446,15 @@
   </form>
 </div>
 
+{{if not .Sub.Cancelled}}
 <h2>Kündigen</h2>
 <div class="card pad">
   <p class="dim" style="margin:0 0 16px;font-size:14px;line-height:1.7">
-    Beendet das Abo zum Ende des <strong>bezahlten</strong> Zeitraums. Keine Rückerstattung, kein Widerruf
-    des Schlüssels — es kommt nur keine Rechnung mehr, und der aktuelle Schlüssel läuft von allein aus.
-    Widerrufen ginge ohnehin nicht: Dafür bräuchte Vakt Phone-Home — und genau das nicht zu haben, ist die
-    halbe Kaufbegründung.
+    Beendet das Abo zum Ende des <strong>bezahlten</strong> Zeitraums. Keine Rückerstattung. Es kommt keine
+    Rechnung mehr, und die Schlüssel werden nicht mehr verlängert: Eine Pro-Instanz fragt kurz vor Ablauf
+    ihres Schlüssels mit dem Lizenz-Token bei <code>api.norvikops.de</code> nach dem nächsten — nach der
+    Kündigung bekommt sie keinen mehr. Der vorhandene Schlüssel läuft bis zu seinem Ablaufdatum weiter;
+    sofort abschalten lässt er sich nicht, weil er signiert beim Kunden liegt.
   </p>
   <form method="post" action="/subscriptions/{{.Sub.ID}}/cancel"
         onsubmit="return confirm('Abo von {{.Sub.Company}} wirklich kündigen?')">
@@ -418,4 +462,5 @@
     <button type="submit" class="danger">Abo kündigen</button>
   </form>
 </div>
+{{end}}
 {{end}}

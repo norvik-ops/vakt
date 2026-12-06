@@ -12,7 +12,7 @@
 <div class="card">
   {{if .Subs}}
   <table>
-    <thead><tr><th>Firma</th><th>Tarif</th><th>Plätze</th><th>Status</th><th>Nächste Rechnung</th></tr></thead>
+    <thead><tr><th>Firma</th><th>Tarif</th><th>Plätze</th><th>Status</th><th>Nächste Rechnung</th><th><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>
     {{range .Subs}}
       <tr>
@@ -20,14 +20,9 @@
             <div class="sublabel">{{.Email}}</div></td>
         <td data-l="Tarif"><span class="pill brand">{{.Plan}}</span></td>
         <td data-l="Plätze" class="num">{{.SeatsUsed}} / {{.Quantity}}</td>
-        <td data-l="Status">
-          {{if eq .Status "bezahlt"}}<span class="pill ok">bezahlt</span>
-          {{else if eq .Status "angefragt"}}<span class="pill neutral">angefragt</span>
-          {{else if eq .Status "läuft aus"}}<span class="pill warn">läuft aus</span>
-          {{else if eq .Status "Rechnung raus"}}<span class="pill warn">Rechnung raus</span>
-          {{else}}<span class="pill bad">{{.Status}}</span>{{end}}
-        </td>
+        <td data-l="Status"><span class="pill {{.Tone}}">{{.State}}</span></td>
         <td data-l="Nächste Rechnung" class="num">{{.NextInvoice}}</td>
+        <td class="menu">{{template "rowmenu" (menu . $.CSRF)}}</td>
       </tr>
     {{end}}
     </tbody>

@@ -71,6 +71,30 @@
   {{else}}<div class="empty">Noch keine Zahlung eingegangen.</div>{{end}}
 </div>
 
+{{if .Voided}}
+<h2>Storniert</h2>
+<div class="card">
+  <table>
+    <thead><tr><th>Firma</th><th>Zeitraum</th><th>Betrag</th><th>Lexware</th><th>Status</th></tr></thead>
+    <tbody>
+    {{range .Voided}}
+      <tr>
+        <td data-l="Firma"><a href="/subscriptions/{{.SubID}}" class="name">{{.Company}}</a></td>
+        <td data-l="Zeitraum" class="num dim">{{.Period}}</td>
+        <td data-l="Betrag" class="num strike">{{.Amount}}</td>
+        <td data-l="Lexware"><a href="/invoices/{{.LexwareID}}/pdf" target="_blank">PDF ↗</a></td>
+        <td data-l="Status"><span class="pill bad">storniert</span></td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+</div>
+<p class="muted" style="font-size:13px;margin-top:10px;line-height:1.7">
+  In Lexware storniert. Zählt in keine Summe oben. Ein Storno löst keine Zahlung aus — Vakt erfährt
+  ihn nur über den <a href="/lexware">Abgleich</a>.
+</p>
+{{end}}
+
 <p class="muted" style="font-size:13px;margin-top:16px;line-height:1.7">
   <strong>„überfällig"</strong> heißt: Das Zahlungsziel der Rechnung ist abgelaufen (längstens 14 Tage).
   Der Schlüssel des Kunden funktioniert weiter bis zum Ende seines bezahlten Zeitraums plus Kulanz —

@@ -3,7 +3,8 @@
 <p class="lede">Jeder Schlüssel, den wir je ausgestellt haben. Ruft ein Kunde an — hier steht seiner.</p>
 
 <form method="get" style="margin-bottom:18px;max-width:460px">
-  <input type="search" name="q" value="{{.Q}}" placeholder="Firma, Organisation oder Schlüssel suchen …">
+  <input type="search" name="q" value="{{.Q}}" aria-label="Lizenzen durchsuchen" maxlength="60"
+         placeholder="Firma, Organisation oder Schlüsselanfang (z. B. vakt_v4.publ) …">
 </form>
 
 <div class="card">
@@ -27,7 +28,7 @@
           {{if .Expired}}<span class="pill bad">{{.Expires}}</span>{{else}}{{.Expires}}{{end}}
         </td>
         <td data-l="Zuletzt gesehen" class="num muted">{{.LastSeen}}</td>
-        <td data-l="Schlüssel"><code class="key">{{.Key}}</code></td>
+        <td data-l="Schlüssel">{{template "keycell" .}}</td>
       </tr>
     {{end}}
     </tbody>
@@ -36,9 +37,11 @@
 </div>
 
 <p class="muted" style="font-size:13px;margin-top:16px;line-height:1.75">
-  <strong>„Zuletzt gesehen"</strong> heißt: Die Instanz hat nach ihrem nächsten Schlüssel gefragt. Das
-  passiert nur im letzten Viertel der Laufzeit — bei einem Jahreskunden also etwa <em>einmal jährlich</em>,
-  nicht täglich. Wer <code>VAKT_LICENSE_AUTORENEW=false</code> gesetzt hat, meldet sich nie.
+  <strong>„Zuletzt gesehen"</strong> heißt: Die Instanz hat nach ihrem nächsten Schlüssel gefragt. Sie fragt
+  nur im letzten Viertel der Laufzeit ihres Schlüssels (höchstens 30 Tage vor Ablauf), dort einmal täglich,
+  bis die Verlängerung klappt. Bei einem Jahreskunden ist das etwa <em>einmal im Jahr</em>, bei einem
+  Monatskunden etwa <em>einmal im Monat</em> (in den letzten rund 9 Tagen des 35-Tage-Schlüssels).
+  Wer <code>VAKT_LICENSE_AUTORENEW=false</code> gesetzt hat, meldet sich nie.
   <strong>„—" heißt also nicht „ungenutzt"</strong>, sondern „hat sich nicht gemeldet". Das ist ein
   Unterschied, den wir nicht verwischen.
 </p>

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<meta name="csrf" content="{{.CSRF}}">
 <title>{{.Title}} — Vakt Billing</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%236366F1'/%3E%3Cpath d='M9,7 L20,33 L31,7' stroke='white' stroke-width='3.5' fill='none'/%3E%3C/svg%3E">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
@@ -150,6 +151,28 @@
        border:1px solid var(--line);border-radius:6px;padding:2px 7px;word-break:break-all;
        display:inline-block;color:var(--text-2)}
   code.key{max-width:100%;font-size:11px;line-height:1.45}
+  .keycell{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .keycell code.key{white-space:nowrap}
+
+  /* ── Aktionen ──────────────────────────────────────────────────── */
+  .actions{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 22px}
+  .actions form{margin:0}
+  button svg,summary svg{width:15px;height:15px;vertical-align:-3px}
+  button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--brand-soft);outline-offset:2px}
+  /* Zeilenmenü: <details> statt eigenem Popup — Tastatur und Screenreader können es
+     von Haus aus. Es klappt IN der Zelle auf, nicht darüber: .card schneidet mit
+     overflow:hidden alles ab, was über den Rand ragt. */
+  details.rowmenu summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:4px;
+    border:1px solid var(--line);border-radius:7px;padding:4px 8px;color:var(--text-2);font-size:13px}
+  details.rowmenu summary::-webkit-details-marker{display:none}
+  details.rowmenu[open] summary{color:var(--text);background:#ffffff08}
+  details.rowmenu .items{display:flex;flex-direction:column;gap:6px;margin-top:8px;min-width:150px}
+  details.rowmenu .items form{margin:0}
+  details.rowmenu .items button,details.rowmenu .items a{width:100%;text-align:left}
+  details.rowmenu .items a{display:block;font-size:13px;padding:5px 11px;border:1px solid var(--line);border-radius:7px}
+  td.menu{width:1%;white-space:nowrap}
+  .strike{text-decoration:line-through;color:var(--muted)}
+  .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0}
 
   .empty{padding:36px 20px;text-align:center;color:var(--muted);font-size:14px}
   .back{display:inline-flex;align-items:center;gap:6px;font-size:14px;margin-bottom:16px}
@@ -202,5 +225,69 @@
 
   <main>{{template "content" .}}</main>
 </div>
+{{/* „Kopieren": Der volle Schlüssel steht NICHT im HTML. Er wird erst auf Klick per
+     POST /licences/:id/key geholt (CSRF-Token aus dem meta-Tag, wie bei jedem
+     Formular) und direkt in die Zwischenablage gelegt. Klappt die Zwischenablage
+     nicht (kein HTTPS, Browser verweigert), zeigt ein prompt() ihn zum Markieren. */}}
+<script>
+(function () {
+  var meta = document.querySelector('meta[name="csrf"]');
+  var csrf = meta ? meta.getAttribute('content') : '';
+  function say(btn, text) {
+    var old = btn.getAttribute('data-label') || btn.textContent;
+    btn.setAttribute('data-label', old);
+    btn.lastChild.textContent = ' ' + text;
+    setTimeout(function () { btn.lastChild.textContent = ' ' + old.trim(); }, 1800);
+  }
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest ? e.target.closest('button[data-copy-licence]') : null;
+    if (!btn) return;
+    e.preventDefault();
+    var body = new URLSearchParams();
+    body.set('csrf', csrf);
+    fetch('/licences/' + encodeURIComponent(btn.getAttribute('data-copy-licence')) + '/key', {
+      method: 'POST', credentials: 'same-origin', body: body
+    })
+      .then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.text(); })
+      .then(function (key) {
+        if (navigator.clipboard && window.isSecureContext) {
+          return navigator.clipboard.writeText(key).then(function () { say(btn, 'Kopiert'); },
+            function () { window.prompt('Schlüssel zum Kopieren:', key); });
+        }
+        window.prompt('Schlüssel zum Kopieren:', key);
+      })
+      .catch(function () { say(btn, 'Fehler'); });
+  });
+})();
+</script>
 </body>
 </html>{{end}}
+
+{{/* Lucide-Icons (lucide.dev), inline — keine Abhängigkeit, kein CDN. */}}
+{{define "icon-copy"}}<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>{{end}}
+{{define "icon-ellipsis"}}<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>{{end}}
+
+{{/* Ein Schlüssel in einer Tabellenzeile: gekürzt plus „Kopieren". Erwartet eine licenceRow. */}}
+{{define "keycell"}}<div class="keycell"><code class="key" title="Gekürzt angezeigt — „Kopieren“ holt den vollen Schlüssel">{{.KeyShort}}</code>{{if .ID}}<button type="button" class="ghost sm" data-copy-licence="{{.ID}}" aria-label="Schlüssel für {{.OrgName}} kopieren">{{template "icon-copy"}} Kopieren</button>{{end}}</div>{{end}}
+
+{{/* Aktionsmenü je Abo-Zeile (Übersicht, Abo-Liste). Erwartet rowMenu (menu-Funktion). */}}
+{{define "rowmenu"}}<details class="rowmenu">
+  <summary aria-label="Aktionen für {{.Sub.Company}}">{{template "icon-ellipsis"}} Aktionen</summary>
+  <div class="items">
+    <a href="/subscriptions/{{.Sub.ID}}">Öffnen</a>
+    {{if gt .Sub.LiveKeys 0}}
+    <form method="post" action="/subscriptions/{{.Sub.ID}}/revoke-all"
+          onsubmit="return confirm('Alle {{.Sub.LiveKeys}} nicht gesperrten Schlüssel von {{.Sub.Company}} sperren?\n\nSie werden nicht mehr verlängert und laufen bis zu ihrem Ablaufdatum weiter. Das Abo selbst läuft weiter — dafür „Kündigen“.')">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit" class="danger sm">Sperren</button>
+    </form>
+    {{end}}
+    {{if not .Sub.Cancelled}}
+    <form method="post" action="/subscriptions/{{.Sub.ID}}/cancel"
+          onsubmit="return confirm('Abo von {{.Sub.Company}} wirklich kündigen?\n\nEs kommt keine Rechnung mehr, die Schlüssel werden nicht mehr verlängert.')">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit" class="danger sm">Kündigen</button>
+    </form>
+    {{end}}
+  </div>
+</details>{{end}}

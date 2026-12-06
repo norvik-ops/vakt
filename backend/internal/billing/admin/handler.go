@@ -5,6 +5,7 @@
 package admin
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -67,6 +68,12 @@ func Register(e *echo.Echo, h *Handler, cfg Config) {
 	g.POST("/subscriptions/:id/seat", h.IssueSeat)
 	g.POST("/subscriptions/:id/portal", h.CreatePortalLink)
 	g.POST("/subscriptions/:id/revoke", h.RevokeLicence)
+	g.POST("/subscriptions/:id/revoke-all", h.RevokeAll)
+
+	// POST, nicht GET: Der volle Schlüssel kommt nur auf ausdrückliche Anforderung
+	// und nur mit CSRF-Token — ein GET wäre per <img src> von fremden Seiten
+	// auslösbar und landete in Verlauf und Proxy-Logs.
+	g.POST("/licences/:id/key", h.RevealKey)
 }
 
 // setCSRF hands out the double-submit token. SameSite=Strict on top, so the cookie
@@ -103,13 +110,21 @@ type subRow struct {
 	Plan         string
 	Quantity     int
 	SeatsUsed    int
-	Status       string // bezahlt | läuft aus | abgelaufen | gekündigt | angefragt
+	Status       string // bezahlt | läuft aus | abgelaufen | gekündigt | angefragt — für die Seitenlogik
 	NextInvoice  string
 	OpenInvoices int
 	Discount     int  // Prozent, dauerhaft — gilt auch fuer jede Verlaengerung
 	IsFree       bool // Freilizenz: keine Rechnung, kein Lexware-Kontakt
 	MRRCents     int64
 	Notes        string
+
+	// Was der Mensch im Badge liest, abgeleitet aus Abo + Schlüsseln + Rechnungen
+	// (deriveState). Status oben bleibt für die Seitenlogik, State ist die Anzeige.
+	State     string
+	Tone      string
+	Live      bool // zählt in MRR und „Aktive Abos"
+	Cancelled bool
+	LiveKeys  int // nicht gesperrte Schlüssel — ohne sie gibt es nichts zu sperren
 }
 
 type invoiceRow struct {
@@ -121,10 +136,16 @@ type invoiceRow struct {
 	Paid      bool
 	PaidOn    string
 	Overdue   bool
+	Voided    bool // in Lexware storniert — sichtbar, nicht versteckt
 	Reminded  string
 }
 
+// licenceRow trägt bewusst WEDER den vollen Schlüssel NOCH den Renewal-Token: Was
+// nicht im Modell steht, kann kein Template ausgeben. Beide sind gleich viel wert —
+// mit dem Token holt sich jeder den Schlüssel bei api.norvikops.de. Aktionen laufen
+// über die Zeilen-ID, der Token wird erst im Handler nachgeschlagen.
 type licenceRow struct {
+	ID       string
 	SubID    string
 	Company  string
 	OrgName  string
@@ -134,8 +155,7 @@ type licenceRow struct {
 	Expired  bool
 	LastSeen string
 	Revoked  bool
-	Key      string
-	Token    string
+	KeyShort string // maskKey: Anfang … Ende, zum Abgleichen am Telefon
 	Note     string
 }
 
@@ -152,7 +172,19 @@ func (h *Handler) loadSubs(c echo.Context) ([]subRow, error) {
 		       -- provisional key with the invoice, the full one on payment). Counting rows
 		       -- would show them as "2 / 1 seats used".
 		       (SELECT count(DISTINCT bl.org_name) FROM billing_licenses bl
-		         WHERE bl.subscription_id = s.id)
+		         WHERE bl.subscription_id = s.id),
+		       -- Für den Status (deriveState): Schlüssel, gesperrte, Laufzeit,
+		       -- überfällige und stornierte Rechnungen.
+		       (SELECT count(*) FROM billing_licenses bl WHERE bl.subscription_id = s.id),
+		       (SELECT count(*) FROM billing_licenses bl
+		         WHERE bl.subscription_id = s.id AND bl.revoked_at IS NULL),
+		       (SELECT max(bl.expires_at) FROM billing_licenses bl
+		         WHERE bl.subscription_id = s.id AND bl.revoked_at IS NULL),
+		       (SELECT count(*) FROM billing_invoices bi
+		         WHERE bi.subscription_id = s.id AND bi.status = 'open'
+		           AND bi.created_at < NOW() - INTERVAL '14 days'),
+		       COALESCE((SELECT bi.status = 'voided' FROM billing_invoices bi
+		         WHERE bi.subscription_id = s.id ORDER BY bi.created_at DESC LIMIT 1), false)
 		  FROM billing_quote_requests s
 		 ORDER BY s.created_at DESC`)
 	if err != nil {
@@ -164,12 +196,21 @@ func (h *Handler) loadSubs(c echo.Context) ([]subRow, error) {
 	for rows.Next() {
 		var r subRow
 		var product, interval string
-		var next, cancelled *time.Time
+		var next, cancelled, runsUntil *time.Time
+		var keys, overdue int
+		var latestVoided bool
 		if err := rows.Scan(&r.ID, &r.Company, &r.Email, &product, &interval, &r.Quantity,
 			&r.Status, &r.Discount, &r.IsFree, &next, &cancelled, &r.Notes,
-			&r.OpenInvoices, &r.SeatsUsed); err != nil {
+			&r.OpenInvoices, &r.SeatsUsed,
+			&keys, &r.LiveKeys, &runsUntil, &overdue, &latestVoided); err != nil {
 			return nil, err
 		}
+		st := deriveState(subFacts{
+			Raw: r.Status, Cancelled: cancelled != nil, IsFree: r.IsFree,
+			Licences: keys, LiveLicences: r.LiveKeys, RunsUntil: runsUntil,
+			Open: r.OpenInvoices, Overdue: overdue, LatestVoided: latestVoided,
+		}, time.Now())
+		r.State, r.Tone, r.Live, r.Cancelled = st.Label, st.Tone, st.Live, cancelled != nil
 		r.Plan = product + "/" + interval
 		r.NextInvoice = dayp(next)
 
@@ -205,6 +246,12 @@ func (h *Handler) loadSubs(c echo.Context) ([]subRow, error) {
 		case r.Status == "approved":
 			r.Status = "Rechnung raus"
 		}
+		// Gesperrt oder storniert: Von diesem Abo kommt kein Geld, auch wenn es
+		// formal „bezahlt" ist. Es in den MRR zu zählen hieße, sich Umsatz
+		// vorzurechnen, den niemand mehr überweist.
+		if !r.Live {
+			r.MRRCents = 0
+		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -230,10 +277,10 @@ func (h *Handler) Dashboard(c echo.Context) error {
 	var mrr int64
 	for _, s := range subs {
 		mrr += s.MRRCents
-		switch s.Status {
-		case "angefragt":
+		switch {
+		case s.Status == "angefragt":
 			d.Pending = append(d.Pending, s)
-		case string(lexware.StatusPaid), string(lexware.StatusExpiring):
+		case s.Live:
 			d.Active = append(d.Active, s)
 		}
 
@@ -296,6 +343,7 @@ type invoicesData struct {
 	Q        string
 	Open     []invoiceRow
 	Paid     []invoiceRow
+	Voided   []invoiceRow // in Lexware storniert — zählt in keine Summe
 	OpenSum  string
 	PaidSum  string
 	Overdues int
@@ -308,7 +356,6 @@ func (h *Handler) Invoices(c echo.Context) error {
 		       i.created_at, i.reminded_at
 		  FROM billing_invoices i
 		  JOIN billing_quote_requests s ON s.id = i.subscription_id
-		 WHERE i.status <> 'voided'
 		 ORDER BY i.created_at DESC`)
 	if err != nil {
 		return err
@@ -335,6 +382,13 @@ func (h *Handler) Invoices(c echo.Context) error {
 		r.Reminded = dayp(reminded)
 
 		if d.Q != "" && !matches(d.Q, r.Company, r.LexwareID) {
+			continue
+		}
+		// Ein Storno verschwindet nicht einfach: Er ist der Grund, warum ein Abo
+		// plötzlich ohne Rechnung dasteht, und gehört deshalb sichtbar daneben.
+		if status == "voided" {
+			r.Voided = true
+			d.Voided = append(d.Voided, r)
 			continue
 		}
 		if r.Paid {
@@ -371,8 +425,8 @@ type licencesData struct {
 // them — if they lost it, so had we.
 func (h *Handler) Licences(c echo.Context) error {
 	rows, err := h.db.Query(c.Request().Context(), `
-		SELECT l.subscription_id, s.company_name, l.org_name, l.kind, l.license_key,
-		       l.expires_at, l.last_seen_at, l.revoked_at, l.renewal_token, l.note
+		SELECT l.id::text, l.subscription_id, s.company_name, l.org_name, l.kind, l.license_key,
+		       l.expires_at, l.last_seen_at, l.revoked_at, l.renewal_token::text, l.note
 		  FROM billing_licenses l
 		  JOIN billing_quote_requests s ON s.id = l.subscription_id
 		 ORDER BY l.created_at DESC`)
@@ -381,15 +435,17 @@ func (h *Handler) Licences(c echo.Context) error {
 	}
 	defer rows.Close()
 
-	d := licencesData{page: h.chrome(c, "Lizenzen", "licences"), Q: strings.TrimSpace(c.QueryParam("q"))}
+	d := licencesData{page: h.chrome(c, "Lizenzen", "licences"), Q: clipQuery(c.QueryParam("q"))}
 	for rows.Next() {
 		var r licenceRow
+		var key, token string
 		var expires time.Time
 		var lastSeen, revoked *time.Time
-		if err := rows.Scan(&r.SubID, &r.Company, &r.OrgName, &r.Kind, &r.Key,
-			&expires, &lastSeen, &revoked, &r.Token, &r.Note); err != nil {
+		if err := rows.Scan(&r.ID, &r.SubID, &r.Company, &r.OrgName, &r.Kind, &key,
+			&expires, &lastSeen, &revoked, &token, &r.Note); err != nil {
 			return err
 		}
+		r.KeyShort = maskKey(key)
 		r.Expires = day(expires)
 		r.Expired = expires.Before(time.Now())
 		r.Revoked = revoked != nil
@@ -401,10 +457,10 @@ func (h *Handler) Licences(c echo.Context) error {
 		} else {
 			r.LastSeen = "—"
 		}
-		if st, _, err := lexware.LicenceStatus(c.Request().Context(), h.db, r.Token); err == nil {
+		if st, _, err := lexware.LicenceStatus(c.Request().Context(), h.db, token); err == nil {
 			r.Status = string(st)
 		}
-		if d.Q == "" || matches(d.Q, r.Company, r.OrgName, r.Key) {
+		if d.Q == "" || matches(d.Q, r.Company, r.OrgName) || keyPrefixMatches(d.Q, key) {
 			d.Licences = append(d.Licences, r)
 		}
 	}
@@ -419,6 +475,12 @@ type subDetail struct {
 	Invoices  []invoiceRow
 	Licences  []licenceRow
 	SeatsLeft int
+
+	// PrimaryLicence ist der Schlüssel, den „Schlüssel erneut schicken" in der
+	// Aktionsleiste meint: der jüngste nicht gesperrte — aber nur, wenn alle nicht
+	// gesperrten Schlüssel zu EINER Organisation gehören. Bei einem MSP mit mehreren
+	// Endkunden wäre „der" Schlüssel geraten; dann bleibt nur die Liste.
+	PrimaryLicence string
 
 	// Was die naechste Rechnung sagen wird — in Euro, nicht in Prozent. Wer den
 	// Rabatt-Knopf drueckt, will „2.392 € statt 2.990 €" lesen, nicht „20 %" und
@@ -448,6 +510,12 @@ type subDetail struct {
 }
 
 func (h *Handler) Subscription(c echo.Context) error {
+	return h.renderSubscription(c, "")
+}
+
+// renderSubscription baut die Abo-Seite. flash ersetzt die Meldung aus ?flash= —
+// für Meldungen, die nie in einer URL stehen dürfen (der einmalige Portal-Link).
+func (h *Handler) renderSubscription(c echo.Context, flash string) error {
 	ctx := c.Request().Context()
 	id := c.Param("id")
 
@@ -456,6 +524,9 @@ func (h *Handler) Subscription(c echo.Context) error {
 		return err
 	}
 	d := subDetail{page: h.chrome(c, "Abo", "subs")}
+	if flash != "" {
+		d.Flash = flash
+	}
 	found := false
 	for _, s := range subs {
 		if s.ID == id {
@@ -493,8 +564,13 @@ func (h *Handler) Subscription(c echo.Context) error {
 				// es noch nicht gibt. Für einen EU-Auslandskunden schlägt die Einordnung
 				// deshalb fehl — und genau das soll das Panel zeigen, statt eine Zahl zu
 				// nennen, die so nie zustande käme.
-				amounts, taxErr := h.billing.InvoiceAmountsFor(ch.NetCents, d.CountryCode, false)
-				if taxErr != nil {
+				// Ohne Lexware (nicht konfiguriert, Tests) gibt es keine Steuer-
+				// einordnung — dann nennt die Seite den Nettobetrag, statt mit einem
+				// nil-Zeiger abzustürzen wie bisher als einzige Seite des Panels.
+				if h.billing == nil {
+					d.NextGross = d.NextNet
+					d.NextTaxNote = "Lexware ist nicht konfiguriert — Betrag ohne Steuereinordnung."
+				} else if amounts, taxErr := h.billing.InvoiceAmountsFor(ch.NetCents, d.CountryCode, false); taxErr != nil {
 					d.NextGross = d.NextNet
 					d.NextTaxNote = "Steuerliche Einordnung nicht möglich: " + taxErr.Error()
 				} else {
@@ -511,7 +587,7 @@ func (h *Handler) Subscription(c echo.Context) error {
 		SELECT lexware_invoice_id, period_start, period_end, net_amount_cents, status,
 		       paid_at, created_at, reminded_at
 		  FROM billing_invoices
-		 WHERE subscription_id = $1 AND status <> 'voided'
+		 WHERE subscription_id = $1
 		 ORDER BY period_start DESC`, id)
 	if err != nil {
 		return err
@@ -527,22 +603,37 @@ func (h *Handler) Subscription(c echo.Context) error {
 		}
 		r.Period, r.Amount = day(from)+" – "+day(to), eur(cents)
 		r.Paid, r.PaidOn = status == "paid", dayp(paid)
+		r.Voided = status == "voided"
 		r.Reminded = dayp(reminded)
-		r.Overdue = !r.Paid && time.Since(created) > 14*24*time.Hour
+		r.Overdue = !r.Paid && !r.Voided && time.Since(created) > 14*24*time.Hour
 		d.Invoices = append(d.Invoices, r)
 	}
 	rows.Close()
 
 	if st, err := h.seats.State(ctx, id); err == nil {
 		d.SeatsLeft = st.Free
+		ids, err := h.licenceIDs(ctx, id)
+		if err != nil {
+			return err
+		}
+		liveOrgs := map[string]bool{}
 		for _, l := range st.Licences {
 			r := licenceRow{
-				OrgName: l.OrgName, Kind: l.Kind, Key: l.Key, Note: l.Note,
-				Token: l.RenewalToken, Revoked: l.Revoked, Status: string(l.Status),
+				ID: ids[l.RenewalToken], OrgName: l.OrgName, Kind: l.Kind, Note: l.Note,
+				KeyShort: maskKey(l.Key), Revoked: l.Revoked, Status: string(l.Status),
 				Expires: day(l.ExpiresAt), Expired: l.ExpiresAt.Before(time.Now()),
 				LastSeen: dayp(l.LastSeen),
 			}
 			d.Licences = append(d.Licences, r)
+			if !l.Revoked {
+				liveOrgs[l.OrgName] = true
+				if d.PrimaryLicence == "" { // st.Licences ist neueste zuerst
+					d.PrimaryLicence = r.ID
+				}
+			}
+		}
+		if len(liveOrgs) != 1 {
+			d.PrimaryLicence = ""
 		}
 	}
 	return c.Render(http.StatusOK, "subscription.html", d)
@@ -557,7 +648,8 @@ func (h *Handler) CancelSubscription(c echo.Context) error {
 	}
 	log.Warn().Str("subscription_id", id).Str("by", requestEmail(c)).
 		Msg("billing admin: subscription cancelled")
-	return redirect(c, id, "Gekündigt. Keine weiteren Rechnungen; der aktuelle Schlüssel läuft von allein aus.")
+	return redirect(c, id, "Gekündigt. Keine weiteren Rechnungen, und die Schlüssel werden nicht mehr verlängert. "+
+		"Der vorhandene Schlüssel läuft bis zu seinem Ablaufdatum weiter.")
 }
 
 func (h *Handler) IssueSeat(c echo.Context) error {
@@ -584,19 +676,175 @@ func (h *Handler) CreatePortalLink(c echo.Context) error {
 	}
 	log.Warn().Str("subscription_id", id).Str("by", requestEmail(c)).
 		Msg("billing admin: portal link created/rotated — the old one is now invalid")
-	return redirect(c, id, "Neuer Portal-Link (wird NUR JETZT angezeigt, danach nie wieder): "+link)
+	// KEIN Redirect: Über ?flash= stünde der Link in der Adresszeile, im Verlauf, im
+	// Referer und in den Cloudflare-/Proxy-Logs — genau dort, wo ein einmaliges
+	// Geheimnis nicht hingehört. Die Seite wird als Antwort auf den POST gerendert,
+	// no-store, damit auch kein Cache sie aufhebt. (Neu laden fragt der Browser nach
+	// „erneut senden?" — das erzeugte einen weiteren Link, was hier nicht schadet.)
+	c.Response().Header().Set("Cache-Control", "no-store")
+	return h.renderSubscription(c, "Neuer Portal-Link (wird NUR JETZT angezeigt, danach nie wieder): "+link)
 }
 
 // RevokeLicence stops renewals for one key. It is not a kill switch and the UI says
-// so: the signed key stays valid until it expires. A self-hosted instance cannot be
-// reached — the same property that makes the product sellable at all.
+// so: the signed key stays valid until it expires. Sperren wirkt über die
+// Verlängerung: Eine Pro-Instanz fragt kurz vor Ablauf ihres Schlüssels mit dem
+// Lizenz-Token bei api.norvikops.de nach (license/autorefresh.go) und bekommt für
+// einen gesperrten Schlüssel ein 404 — also keinen neuen.
 func (h *Handler) RevokeLicence(c echo.Context) error {
 	id := c.Param("id")
-	if err := h.seats.Revoke(c.Request().Context(), c.FormValue("token"), requestEmail(c)); err != nil {
+	ctx := c.Request().Context()
+	token, err := h.licenceToken(ctx, id, c.FormValue("licence"))
+	if err != nil {
+		return redirect(c, id, "Konnte nicht sperren: Schlüssel gehört nicht zu diesem Abo.")
+	}
+	if err := h.seats.Revoke(ctx, token, requestEmail(c)); err != nil {
 		return redirect(c, id, "Konnte nicht sperren: "+err.Error())
 	}
-	return redirect(c, id,
-		"Gesperrt. Der Schlüssel wird nicht mehr erneuert und läuft aus — sofort abschalten geht nicht, dafür bräuchte Vakt Phone-Home.")
+	return redirect(c, id, revokedMsg+h.cancelHint(c, id))
+}
+
+// RevokeAll sperrt jeden noch nicht gesperrten Schlüssel des Abos — die Aktion
+// „Sperren" oben auf der Abo-Seite und im Zeilenmenü. Der Bestätigungsdialog nennt
+// die Anzahl, damit bei einem MSP niemand aus Versehen alle Endkunden sperrt.
+func (h *Handler) RevokeAll(c echo.Context) error {
+	id := c.Param("id")
+	if !isUUID(id) {
+		return c.String(http.StatusNotFound, "Abo nicht gefunden")
+	}
+	ctx := c.Request().Context()
+	rows, err := h.db.Query(ctx, `
+		SELECT renewal_token::text FROM billing_licenses
+		 WHERE subscription_id = $1::uuid AND revoked_at IS NULL`, id)
+	if err != nil {
+		log.Error().Err(err).Str("subscription_id", id).Msg("billing admin: revoke-all lookup failed")
+		return redirect(c, id, "Konnte nicht sperren — siehe Log.")
+	}
+	var tokens []string
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			rows.Close()
+			log.Error().Err(err).Str("subscription_id", id).Msg("billing admin: revoke-all scan failed")
+			return redirect(c, id, "Konnte nicht sperren — siehe Log. Es wurde nichts gesperrt.")
+		}
+		tokens = append(tokens, t)
+	}
+	rows.Close()
+	// Ein Abbruch mitten in der Liste hieße: nur ein Teil gesperrt, und die Meldung
+	// behauptete trotzdem „alle". Dann lieber gar nichts tun und es sagen.
+	if err := rows.Err(); err != nil {
+		log.Error().Err(err).Str("subscription_id", id).Msg("billing admin: revoke-all lookup failed")
+		return redirect(c, id, "Konnte nicht sperren — siehe Log. Es wurde nichts gesperrt.")
+	}
+	if len(tokens) == 0 {
+		return redirect(c, id, "Es gibt keinen Schlüssel mehr, der sich sperren ließe.")
+	}
+	done := 0
+	for _, t := range tokens {
+		if err := h.seats.Revoke(ctx, t, requestEmail(c)); err != nil {
+			log.Error().Err(err).Str("subscription_id", id).Msg("billing admin: revoke failed")
+			continue
+		}
+		done++
+	}
+	if done < len(tokens) {
+		return redirect(c, id, fmt.Sprintf("Nur %d von %d Schlüsseln gesperrt — siehe Log.", done, len(tokens)))
+	}
+	return redirect(c, id, fmt.Sprintf("%d Schlüssel gesperrt. ", done)+revokedMsg+h.cancelHint(c, id))
+}
+
+const revokedMsg = "Gesperrt: Fragt die Instanz kurz vor Ablauf nach dem nächsten Schlüssel, " +
+	"bekommt sie keinen mehr. Der vorhandene Schlüssel läuft bis zu seinem Ablaufdatum weiter."
+
+// cancelHint ist die Rückfrage nach dem Sperren. Sperren beendet NICHT das Abo: Ohne
+// Kündigung geht zum nächsten Termin trotzdem eine Rechnung raus — für einen
+// Schlüssel, der nicht mehr verlängert wird.
+func (h *Handler) cancelHint(c echo.Context, subID string) string {
+	var next, cancelled *time.Time
+	var isFree bool
+	if err := h.db.QueryRow(c.Request().Context(), `
+		SELECT next_invoice_at, cancelled_at, is_free
+		  FROM billing_quote_requests WHERE id = $1::uuid`, subID).
+		Scan(&next, &cancelled, &isFree); err != nil || cancelled != nil || isFree {
+		return ""
+	}
+	if next == nil {
+		return " Das Abo läuft weiter. Auch kündigen? Dann oben „Kündigen“."
+	}
+	return " Abo auch kündigen? Sonst kommt am " + day(*next) + " eine neue Rechnung."
+}
+
+// licenceIDs ordnet den Renewal-Tokens eines Abos ihre Zeilen-IDs zu. Die Seite
+// trägt nur die ID; der Token bleibt auf dem Server (siehe licenceRow).
+func (h *Handler) licenceIDs(ctx context.Context, subID string) (map[string]string, error) {
+	rows, err := h.db.Query(ctx, `
+		SELECT renewal_token::text, id::text FROM billing_licenses WHERE subscription_id = $1::uuid`, subID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var tok, lid string
+		if err := rows.Scan(&tok, &lid); err != nil {
+			return nil, err
+		}
+		out[tok] = lid
+	}
+	return out, rows.Err()
+}
+
+// licenceToken schlägt den Token zu einer Zeilen-ID nach — nur innerhalb des Abos,
+// auf dessen Seite geklickt wurde. Eine ID aus einem anderen Abo ergibt einen Fehler,
+// keinen Treffer.
+func (h *Handler) licenceToken(ctx context.Context, subID, licenceID string) (string, error) {
+	if !isUUID(subID) || !isUUID(licenceID) {
+		return "", fmt.Errorf("ungültige ID")
+	}
+	var tok string
+	err := h.db.QueryRow(ctx, `
+		SELECT renewal_token::text FROM billing_licenses
+		 WHERE id = $1::uuid AND subscription_id = $2::uuid`, licenceID, subID).Scan(&tok)
+	return tok, err
+}
+
+// RevealKey liefert den vollen Schlüssel einer Lizenz — nur auf Klick („Kopieren"),
+// nur per POST mit CSRF-Token, nie im HTML. no-store, damit er in keinem Cache
+// liegen bleibt. Geloggt wird, WER ihn abgerufen hat, nie der Schlüssel selbst.
+func (h *Handler) RevealKey(c echo.Context) error {
+	lid := c.Param("id")
+	if !isUUID(lid) {
+		return c.String(http.StatusNotFound, "nicht gefunden")
+	}
+	var key string
+	if err := h.db.QueryRow(c.Request().Context(),
+		`SELECT license_key FROM billing_licenses WHERE id = $1::uuid`, lid).Scan(&key); err != nil || key == "" {
+		return c.String(http.StatusNotFound, "nicht gefunden")
+	}
+	log.Info().Str("licence_id", lid).Str("by", requestEmail(c)).Msg("billing admin: licence key revealed for copying")
+	c.Response().Header().Set("Cache-Control", "no-store")
+	return c.String(http.StatusOK, key)
+}
+
+// isUUID prüft nur die Form — damit eine kaputte ID ein 404 wird und kein
+// Postgres-Fehler im Log.
+func isUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i, r := range s {
+		switch i {
+		case 8, 13, 18, 23:
+			if r != '-' {
+				return false
+			}
+		default:
+			if !strings.ContainsRune("0123456789abcdefABCDEF", r) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func redirect(c echo.Context, id, flash string) error {
@@ -855,7 +1103,11 @@ func (h *Handler) ResendKey(c echo.Context) error {
 	if h.billing == nil {
 		return redirect(c, id, "nicht konfiguriert")
 	}
-	if err := h.billing.ResendKey(c.Request().Context(), c.FormValue("token"),
+	token, err := h.licenceToken(c.Request().Context(), id, c.FormValue("licence"))
+	if err != nil {
+		return redirect(c, id, "Konnte nicht verschickt werden: Schlüssel gehört nicht zu diesem Abo.")
+	}
+	if err := h.billing.ResendKey(c.Request().Context(), token,
 		strings.TrimSpace(c.FormValue("email")), requestEmail(c)); err != nil {
 		return redirect(c, id, "Konnte nicht verschickt werden: "+err.Error())
 	}
@@ -875,4 +1127,29 @@ func (h *Handler) InvoicePDF(c echo.Context) error {
 	}
 	c.Response().Header().Set("Content-Disposition", `inline; filename="Rechnung.pdf"`)
 	return c.Blob(http.StatusOK, "application/pdf", pdf)
+}
+
+// Suche nach Schlüssel: nur über den ANFANG, höchstens keyPrefixMax Zeichen.
+//
+// Die Suche ist ein GET — was man eintippt, steht in der Adresszeile, im Verlauf und
+// in den Cloudflare-Logs. Den ganzen Schlüssel dort zu suchen hieße, ihn genau dort
+// abzulegen, wo die gekürzte Anzeige ihn fernhalten soll. Der Anfang (so, wie die
+// Liste ihn zeigt) reicht, um die Zeile zu finden; er allein ist kein Schlüssel.
+const (
+	keyPrefixMax = 24 // mehr als die angezeigten 12 Zeichen, weit weniger als ein Schlüssel
+	queryMax     = 60 // = maxlength des Suchfelds; schneidet einen eingefügten Schlüssel ab
+)
+
+func keyPrefixMatches(q, key string) bool {
+	return len(q) <= keyPrefixMax && strings.HasPrefix(strings.ToLower(key), strings.ToLower(q))
+}
+
+// clipQuery kürzt die Suche auf queryMax Zeichen, bevor sie zurück ins Suchfeld
+// geschrieben wird — ein trotzdem eingefügter Schlüssel steht so nie vollständig im HTML.
+func clipQuery(q string) string {
+	q = strings.TrimSpace(q)
+	if r := []rune(q); len(r) > queryMax {
+		q = string(r[:queryMax])
+	}
+	return q
 }

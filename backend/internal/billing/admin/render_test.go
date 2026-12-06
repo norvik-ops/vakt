@@ -38,7 +38,7 @@ func TestEveryPageRenders(t *testing.T) {
 		}},
 		Licences: []licenceRow{{
 			OrgName: "Müller", Kind: "full", Status: "aktiv", Expires: "01.09.2027",
-			Key: "vakt_x", Token: "t",
+			ID: "22222222-2222-2222-2222-222222222222", KeyShort: maskKey("vakt_x"),
 		}},
 	}
 
