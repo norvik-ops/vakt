@@ -6,6 +6,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+---
+## [0.46.13] — 2026-12-06
+
 ### Sicherheit
 - **Lizenz-Signaturschlüssel als Datei statt als Umgebungsvariable** (nur Norviks Billing-Dienst,
   nicht die Kunden-Instanz). `vakt-billing` und `vakt-admin license-issue` lesen den Schlüssel jetzt
@@ -51,6 +54,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Sperren und „Schlüssel erneut schicken“ stehen oben auf der Abo-Seite und im Zeilenmenü der
   Listen. Falsche Texte zu „kein Phone-Home“ korrigiert.
 - **Bestellformular zeigt nach dem Bestellen wieder die Danke-Meldung.** Auf `/angebot` sah man nach „Kostenpflichtig bestellen“ nur eine leere Karte, weil die Meldung mit dem Formular versteckt wurde; die Bestellung selbst kam an.
+
+### Dokumentation
+- **Lizenz-Erneuerung so beschrieben, wie der Code sie macht.** Pro erneuert standardmäßig (der Token
+  steckt im signierten Schlüssel), nicht erst per `VAKT_LICENSE_TOKEN`. Die Instanz fragt
+  `api.norvikops.de` nur im letzten Viertel der Laufzeit (höchstens im letzten Monat), dann täglich bis
+  zur Erneuerung, und überträgt nur den Token. Abschaltbar mit `VAKT_LICENSE_AUTORENEW=false`;
+  Community sendet nichts. `VAKT_LICENSE_TOKEN` ist nur noch der Rückfall für ältere Schlüssel.
+  Korrigiert in Konfigurationsdoku, Compose-Kommentaren und der Beschreibung der API-Spezifikation
+  (vorher „opt-in“ bzw. „kein Phone-Home“). Kein Verhaltensunterschied.
 
 ---
 ## [0.46.12] — 2026-12-06
