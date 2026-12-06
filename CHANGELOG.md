@@ -6,6 +6,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+---
+## [0.46.11] — 2026-12-06
+
 ### Sicherheit
 - **Freigabepflicht für Kontroll-Statusänderungen jetzt auch im Server durchgesetzt.** Ist in
   der Organisation „Statusänderungen brauchen eine Freigabe“ eingeschaltet, durfte bisher nur
