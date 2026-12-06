@@ -10,8 +10,11 @@ This guide takes you from zero to a running Vakt instance with your first compli
 |---|---|---|
 | Docker Engine | 24+ | [Install Docker](https://docs.docker.com/engine/install/) |
 | Docker Compose | v2 (built-in) | `docker compose version` to verify |
-| RAM | 4 GB | 2 GB minimum without AI advisor |
-| Disk | 10 GB free | 3 GB additional for AI model (downloaded on first start) |
+| CPU | 4 cores | With the AI advisor (default), no GPU needed. Without AI: 2 cores minimum, 4 recommended |
+| RAM | 8 GB | With the AI advisor (default, `qwen2.5:7b`). Without AI: 2 GB minimum, 4 GB recommended |
+| Disk | 40 GB SSD | Plus ~5 GB for the AI model (downloaded on first start). Without AI: 20 GB minimum, 40 GB recommended |
+
+Values as in the [README system requirements](../../README.md#system-requirements).
 
 **No** Go, Node.js, or PostgreSQL installation required — everything runs in containers.
 

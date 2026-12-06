@@ -58,7 +58,7 @@ Output:
 SLUG               NAME              USERS  CREATED
 acme               Acme GmbH         42     2026-01-15
 demo-a3f2b1c9      Demo Visitor      2      2026-05-21
-norvik             Norvik Ops Test   1      2024-11-01
+norvik             NorvikOps Test    1      2024-11-01
 ```
 
 ### `list-users [org-slug]`
