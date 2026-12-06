@@ -6,6 +6,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Sicherheit
+- **Promtail auf dem eigenen Server ohne Docker-Socket** (nur NorvikOps-Infrastruktur, nicht das
+  Produkt). Promtail liest die Container-Logs jetzt direkt als Dateien statt über die Docker-API.
+  Bisher hielt es den Socket nur, um Container zu finden — und hatte damit root-gleiche Rechte auf
+  dem Host mit dem Lizenz-Signaturschlüssel. Zusätzlich ohne Capabilities, mit schreibgeschütztem
+  Dateisystem und dauerhaft gespeicherten Lesepositionen. Wie bisher gehen nur Logs des eigenen
+  Compose-Stacks an Loki: Jeder Dienst schreibt sein Projekt per Log-Option in die Logzeile, der Rest
+  wird verworfen. Die Labels `host` und `service` bleiben, `container` wird durch `container_id` ersetzt.
+
 ### Geändert
 - **Compliance-Übersicht und SoA als PDF im ruhigen Prüfbericht-Stil.** Statt blauem Kopfbalken,
   gelber Kachel und rosa Zeilen: Titelblock mit Organisation, Framework, Version und Stand;
