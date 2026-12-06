@@ -40,13 +40,18 @@ Aufgabenorientierte Schritt-für-Schritt-Anleitungen für die tägliche ISMS-Arb
 
 ## Kurzübersicht
 
-```
+```bash
+cp .env.example .env
+sed -i "s/^VAKT_SECRET_KEY=.*/VAKT_SECRET_KEY=$(openssl rand -hex 32)/" .env
+sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" .env
+sed -i "s/^REDIS_PASSWORD=.*/REDIS_PASSWORD=$(openssl rand -hex 24)/" .env
+# auf einem Server zusätzlich VAKT_DOMAIN und VAKT_FRONTEND_URL setzen
 docker compose up -d
 ```
 
-Das ist alles. Vakt ist in **unter 5 Minuten startbereit** unter `http://localhost`. Die mitgelieferte lokale KI braucht beim **ersten** Start zusätzlich Zeit, um das Default-Modell (`qwen2.5:7b`, ~4.5 GB, braucht 8 GB RAM; auf kleinen VMs `qwen2.5:3b`) zu laden — je nach Internet-Verbindung **3–30 Minuten extra**, bis die KI-Funktionen nutzbar sind. Die Plattform selbst funktioniert sofort, du musst nicht auf das Modell warten.
+Die einzelnen Schritte stehen in der [Installation](installation.md). Vakt ist in **unter 5 Minuten startbereit** — lokal unter `http://localhost`, auf dem Server unter deiner Domain; beim ersten Aufruf legst du unter `/setup` den ersten Admin an. Die mitgelieferte lokale KI braucht beim **ersten** Start zusätzlich Zeit, um das Default-Modell (`qwen2.5:7b`, ~4.5 GB, braucht 8 GB RAM; auf kleinen VMs `qwen2.5:3b`) zu laden — je nach Internet-Verbindung **3–30 Minuten extra**, bis die KI-Funktionen nutzbar sind. Die Plattform selbst funktioniert sofort, du musst nicht auf das Modell warten.
 
-Datenbankmigrationen laufen automatisch beim Start. Kein manueller Setup-Schritt erforderlich.
+Datenbankmigrationen laufen automatisch beim Start.
 
 ---
 

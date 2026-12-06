@@ -1,6 +1,6 @@
 # Vakt
 
-**Self-hosted Security & Compliance Platform — NIS2, ISO 27001, BSI-Grundschutz, EU AI Act. Deploy in 5 minutes. Local AI — your data never leaves your server.**
+**Self-hosted Security & Compliance Platform — NIS2, ISO 27001, BSI-Grundschutz, EU AI Act. Deploy in 5 minutes. Local AI by default — your data stays on your server.**
 
 ![License: ELv2](https://img.shields.io/badge/license-Elastic_License_2.0-blue)
 ![Go](https://img.shields.io/badge/go-1.26%2B-blue)
@@ -8,7 +8,7 @@
 
 > **Support and updates:** Vakt Pro per the [SLA](https://vakt.norvikops.de/sla) (e-mail, target first response within 3 business days); Community is best-effort via GitHub Issues. How releases are versioned and how to upgrade safely is described in the [Upgrade Guide](docs/UPGRADE.md). As a self-hosted product, **backups/restore are your responsibility** (scripts + runbook included). Feedback welcome: [hello@norvikops.de](mailto:hello@norvikops.de)
 
-**Try it locally** — `docker compose up -d` and open [http://localhost](http://localhost). No sign-up, no cloud, no data leaving your machine.
+**Try it locally** — create `.env` from `.env.example`, set three secrets, run `docker compose up -d` and open [http://localhost](http://localhost) (all steps: [Quick Start](#quick-start)). No sign-up, no cloud.
 
 ![Vakt Platform Walkthrough](docs/wiki/assets/screenshots/vakt-platform-walkthrough.gif)
 
@@ -16,9 +16,9 @@
 
 ## What is Vakt?
 
-Vakt is a **self-hosted, source-available** compliance documentation platform for SMEs in the DACH region. It helps IT security officers implement and document NIS2, ISO 27001, BSI IT-Grundschutz, GDPR (Art. 32 TOM), and more — **without sending any data outside your own infrastructure**.
+Vakt is a **self-hosted, source-available** compliance documentation platform for SMEs in the DACH region. It helps IT security officers implement and document NIS2, ISO 27001, BSI IT-Grundschutz, GDPR (Art. 32 TOM), and more — **by default without sending any data outside your own infrastructure**.
 
-**Why self-hosted?** Compliance data (vulnerability findings, risk registers, audit evidence) is among the most sensitive data your organisation holds. Sending it to a US cloud compliance platform creates regulatory exposure (SCHREMS II, GDPR Art. 44+) and strategic risk. Vakt keeps all data local — including the AI advisor, which runs via Ollama on your own server.
+**Why self-hosted?** Compliance data (vulnerability findings, risk registers, audit evidence) is among the most sensitive data your organisation holds. Sending it to a US cloud compliance platform creates regulatory exposure (SCHREMS II, GDPR Art. 44+) and strategic risk. Vakt keeps the data on your own server — including the AI advisor, which by default runs via Ollama on that server.
 
 **Why source-available?** Business continuity. An ISMS platform is critical infrastructure. With ELv2, the full source code is auditable and you can keep running Vakt independently if we ever disappear — no data held hostage, no vendor lock-in.
 
@@ -95,8 +95,14 @@ For a server with a public domain, set `VAKT_DOMAIN` in your `.env` before start
 
 ```bash
 echo 'VAKT_DOMAIN=vakt.example.com' >> .env
+# Links in invitation and notification e-mails use this URL (default: http://localhost:5173)
+sed -i "s|^VAKT_FRONTEND_URL=.*|VAKT_FRONTEND_URL=https://vakt.example.com|" .env
 docker compose up -d
 ```
+
+Then open `https://vakt.example.com`. On first start you are taken to `/setup`, where you create the first admin account.
+
+To send invitations and notifications, point the `VAKT_SMTP_*` variables in `.env` at your own mail server (see [configuration](docs/wiki/configuration.md)). Without SMTP, Vakt runs, but sends no e-mail.
 
 Caddy will automatically fetch a Let's Encrypt certificate for your domain (ports 80 and 443 must be reachable from the internet). **Without `VAKT_DOMAIN`, Caddy only answers to the name `localhost`.** Reaching the server by IP then does not work — and not with a click-through certificate warning. Measured: `http://server-ip` returns an empty `200` (a blank page, nothing that looks like an error), and `https://server-ip` has no certificate for that address, so the TLS handshake is aborted (`ERR_SSL_*`). Expect a blank page or a connection error, never a security prompt you can accept. Always use a real domain for production. See [Deployment Guide](docs/setup.md) for details.
 
@@ -176,16 +182,7 @@ The AI advisor runs locally via Ollama on CPU — no GPU, no cloud API key requi
 
 ## Compared to
 
-| | Vakt | verinice | secjur | Vanta |
-|---|:---:|:---:|:---:|:---:|
-| Self-hosted | ✅ | ✅ | ❌ | ❌ |
-| Local AI (no cloud) | ✅ | ❌ | ❌ cloud | ❌ Azure |
-| NIS2 native | ✅ | ⚠️ plugin | ✅ | ✅ |
-| BSI IT-Grundschutz | ✅ | ✅ | ❌ | ❌ |
-| Modern web UI | ✅ | ❌ Eclipse | ✅ | ✅ |
-| Source-available | ✅ ELv2 | ⚠️ partial | ❌ | ❌ |
-| Free self-hosted | ✅ | ❌ | ❌ | ❌ |
-| No GDPR data transfer risk | ✅ | ✅ | ❌ SaaS | ❌ US cloud |
+Vakt is self-hosted and source-available (ELv2); the AI advisor runs locally by default. Please check the feature set of other products directly with their vendors — we do not publish a feature-by-feature comparison.
 
 verinice users: Vakt can import `.vna` exports — no rebuilding from scratch.
 
@@ -304,7 +301,7 @@ See [`docs/wiki/installation.md`](docs/wiki/installation.md) for:
 - Kubernetes deployment via Helm chart (`/helm/vakt`)
 - Upgrade procedure between versions
 
-For MSPs deploying Vakt per customer, see [`docs/wiki/msp-onboarding.md`](docs/wiki/msp-onboarding.md).
+IT service providers and consultants who set up and look after Vakt **on their customers' own infrastructure** (one instance per customer, the customer is the licensee): see [`docs/wiki/msp-onboarding.md`](docs/wiki/msp-onboarding.md). Running Vakt on your own infrastructure for customers is a hosted or managed service and not permitted under ELv2.
 
 ### Key Links
 

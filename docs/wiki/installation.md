@@ -53,17 +53,33 @@ POSTGRES_PASSWORD=<Ausgabe von: openssl rand -hex 24>
 REDIS_PASSWORD=<Ausgabe von: openssl rand -hex 24>
 ```
 
-### 3. Starten
+### 3. Auf einem Server: Adresse setzen
+
+Lokal zum Ausprobieren überspringst du diesen Schritt. Auf einem Server sind zwei Werte nötig:
+
+```bash
+echo 'VAKT_DOMAIN=vakt.example.com' >> .env
+sed -i "s|^VAKT_FRONTEND_URL=.*|VAKT_FRONTEND_URL=https://vakt.example.com|" .env
+```
+
+- **`VAKT_DOMAIN`** — ohne diesen Wert antwortet Caddy nur auf `localhost`; über die IP oder
+  einen anderen Namen kommt eine leere Seite (Details unter [HTTPS](#https)).
+- **`VAKT_FRONTEND_URL`** — Links in Einladungs- und Benachrichtigungs-Mails zeigen sonst auf
+  `http://localhost:5173`.
+- **SMTP** (`VAKT_SMTP_*`) — für Einladungen und Benachrichtigungen auf deinen Mailserver setzen
+  (siehe [SMTP](#smtp-für-benachrichtigungen)). Ohne SMTP läuft Vakt, verschickt aber keine Mails.
+
+### 4. Starten
 
 ```bash
 docker compose up -d
 ```
 
-Vakt startet und ist nach ca. 30–60 Sekunden unter `http://localhost` erreichbar. Datenbankmigrationen laufen automatisch beim ersten Start.
+Vakt startet und ist nach ca. 30–60 Sekunden erreichbar — lokal unter `http://localhost`, auf dem Server unter deiner Domain. Datenbankmigrationen laufen automatisch beim ersten Start.
 
-### 4. Ersten Benutzer anlegen
+### 5. Ersten Benutzer anlegen
 
-Beim ersten Aufruf erscheint der Setup-Wizard. Dort legst du die Organisation und den ersten Admin-Account an. Danach ist der Setup-Wizard dauerhaft deaktiviert.
+Beim ersten Aufruf leitet Vakt auf `/setup` weiter, den Setup-Wizard. Dort legst du die Organisation und den ersten Admin-Account an. Danach ist der Setup-Wizard dauerhaft deaktiviert.
 
 ---
 
