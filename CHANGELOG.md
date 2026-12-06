@@ -9,6 +9,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Behoben
 - **Bestellformular (vakt.norvikops.de/angebot):** Die Auswahllisten „Laufzeit“ und „Land“ zeigten aufgeklappt unter Windows weiße Schrift auf weißem Grund, die Monatslizenz war unsichtbar. Auswahllisten laufen jetzt mit `color-scheme: dark` und festen Optionsfarben.
 
+### Hinzugefügt
+- **Blog:** Neuer Artikel „NISG 2026 in Österreich“ zu Betroffenheit, Registrierung, Meldefristen und Strafen nach dem österreichischen NIS-2-Gesetz, mit Primärquellen.
+
 ### Geändert
 - Website-Blog: neuer Artikel „Umstieg von verinice: was jetzt zu tun ist“; „verinice Alternative“ auf das Verkaufsende 31.12.2026 aktualisiert (Herstellerangaben mit Quelle und Abrufdatum, .vna-Import so beschrieben, wie er im Code arbeitet).
 
