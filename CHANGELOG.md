@@ -6,6 +6,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Behoben
+- **Bestellformular zeigt nach dem Bestellen wieder die Danke-Meldung.** Auf `/angebot` sah man nach „Kostenpflichtig bestellen“ nur eine leere Karte, weil die Meldung mit dem Formular versteckt wurde; die Bestellung selbst kam an.
+
 ---
 ## [0.46.12] — 2026-12-06
 
