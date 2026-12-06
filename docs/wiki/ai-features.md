@@ -1,8 +1,10 @@
 # Vakt KI-Funktionen
 
-Vakt enthält einen **lokalen KI-Berater**, der auf deiner eigenen Infrastruktur läuft — **kein Cloud-API-Key, kein GPU, keine Daten verlassen die Instanz** (siehe ADR-0001, Design-Entscheidung im Entwicklungs-Repo).
+Vakt enthält einen **lokalen KI-Berater**, der auf deiner eigenen Infrastruktur läuft — **kein Cloud-API-Key, kein GPU**. **Im Standard (lokales Ollama) verlassen keine Daten die Instanz** (siehe ADR-0001, Design-Entscheidung im Entwicklungs-Repo).
 
-> **Community-Feature:** Seit v0.6.x sind alle KI-Funktionen in jeder Vakt-Instanz enthalten — keine Pro-Lizenz nötig. Mit dem Default-Modell `qwen2.5:7b` (Apache 2.0, ~4.5 GB RAM, CPU-tauglich, 8 GB RAM) läuft die KI lokal — auf VMs mit < 8 GB RAM alternativ `qwen2.5:3b` (~1.9 GB); ein Pro-Gate würde nur Marketing-Limit ohne echten Schutz bedeuten. **Premium-Compliance-Features** (NIS2-Meldungsassistent, EU AI Act, AuditPDF, SSO, API-Access, Granular-Permissions, Supplier-Portal) bleiben dem Pro-Plan vorbehalten.
+> **Achtung bei externer KI:** Das gilt nur für den Standard. Wer `VAKT_AI_PROVIDER=openai` setzt und `VAKT_AI_BASE_URL` auf einen externen Anbieter richtet, sendet die Inhalte jeder KI-Anfrage an diesen Anbieter — Kontrollen, Risiken, Vorfälle und die eigenen Fragen. Vakt zeigt dafür heute keine eigene Warnung an. Ohne AVV mit dem Anbieter (DSGVO Art. 28) solltest du das nicht einschalten. Details: [Datenschutz-Garantie](#datenschutz-garantie).
+
+> **Community-Feature:** Seit v0.6.x sind alle KI-Funktionen in jeder Vakt-Instanz enthalten — keine Pro-Lizenz nötig, und seit 2026-12-06 auch **ohne Mengengrenze** (vorher 25 Anfragen im Monat in Community). Ausnahme: der experimentelle KI-Agent mit Schreibrechten bleibt Pro. Mit dem Default-Modell `qwen2.5:7b` (Apache 2.0, ~4.5 GB RAM, CPU-tauglich, 8 GB RAM) läuft die KI lokal — auf VMs mit < 8 GB RAM alternativ `qwen2.5:3b` (~1.9 GB); ein Pro-Gate würde nur Marketing-Limit ohne echten Schutz bedeuten. **Premium-Compliance-Features** (NIS2-Meldungsassistent, EU AI Act, AuditPDF, SSO, API-Access, Granular-Permissions, Supplier-Portal) bleiben dem Pro-Plan vorbehalten.
 
 ---
 
@@ -94,7 +96,7 @@ Modell schon im Volume ist, ist der Pull ein No-Op.
 
 ## Datenschutz-Garantie
 
-Vakt's KI-Funktionen verletzen **niemals** das self-hosted-Prinzip (ADR-0001):
+Im Standard bleibt alles auf deinem Server (ADR-0001). Mit einem externen Anbieter ändert sich das — die Tabelle zeigt den Unterschied:
 
 | Lokales Modell (Default) | Cloud-Modell (opt-in) |
 |--------------------------|----------------------|

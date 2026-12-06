@@ -2718,8 +2718,7 @@
     "notConfigured": "KI nicht konfiguriert —",
     "configure": "KI einrichten",
     "loadRecommendations": "Empfehlungen laden",
-    "reload": "Neu laden",
-    "ceLimitReached": "KI-Monatslimit (25 Anfragen) erreicht. Upgrade auf Pro für unbegrenzte Anfragen."
+    "reload": "Neu laden"
   },
   "bcp": {
     "title": "Notfallhandbuch / BCP",

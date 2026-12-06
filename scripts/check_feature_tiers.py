@@ -36,12 +36,13 @@ WAS DIESER CHECK NICHT ANSIEHT — und das gehoert hierher, nicht in eine Fussno
     Staende fest. Eine Korrektur dort waere eine Faelschung des Protokolls.
   * i18n-Kataloge des Frontends: dort steht die Zusage als Fliesstext in einem
     JSON-String, siehe erster Punkt.
-  * MENGENBEGRENZTE Faehigkeiten. Der KI-Berater ist in Community enthalten und dort
-    auf 25 Anfragen/Monat begrenzt (ai/usage.go: CEMonthlyLimit), in Pro unbegrenzt —
-    er gehoert also zu Recht in BEIDE Spalten. Ein Listen-Extraktor kann „in beiden"
-    nicht ausdruecken und wuerde die korrekte Seite rot faerben. Bewusste Luecke: die
-    Behauptung „KI-Berater nur in Pro" faengt dieser Check NICHT. Wer eine Quote
-    einfuehrt, prueft sie von Hand gegen ai/usage.go.
+  * MENGENBEGRENZTE Faehigkeiten. Ein Listen-Extraktor kann „in beiden Spalten, mit
+    Grenze in einer" nicht ausdruecken. Bis 2026-12-06 betraf das den KI-Berater
+    (Community 25 Anfragen/Monat); die Grenze ist entfallen (Story
+    zuschnitt-community-pro, Paket 1), der KI-Berater ist Community ohne Grenze.
+    Bewusste Luecke bleibt: die Behauptung „KI-Berater nur in Pro" oder eine
+    erfundene Mengengrenze faengt dieser Check NICHT. Wer wieder eine Quote
+    einfuehrt, prueft sie von Hand gegen backend/internal/services/ai/.
 Alles, was ein Extraktor sieht, aber nicht zuordnen kann, wird GEZAEHLT UND BENANNT
 (`skipped`) — nie stillschweigend uebersprungen.
 
@@ -240,6 +241,14 @@ REGISTRY: list[dict] = [
     {"key": "ldap",
      "route": 'backend/internal/admin/routes.go::"/org/ldap"',
      "labels": [r"LDAP ?/ ?Active Directory", r"LDAP[- ]Sync"]},
+    # Seit 2026-12-06 Community (Story zuschnitt-community-pro, Paket 4). Vorher hingen
+    # beide Schalter an FeatureAPI, verkauft wurden sie nirgends ausdruecklich.
+    {"key": "ip_allowlist",
+     "route": 'backend/internal/admin/routes.go::"/org/ip-allowlist"',
+     "labels": [r"IP[- ]Allowlist", r"IP allowlist"]},
+    {"key": "mfa_sensitive",
+     "route": 'backend/internal/admin/routes.go::"/org/mfa-sensitive"',
+     "labels": [r"MFA (für|for) sensible", r"MFA for sensitive", r"2FA (für|for) sensible"]},
 ]
 
 # Merkmale, die in Verkaufstexten standen und im Code NICHT existieren. Sie duerfen

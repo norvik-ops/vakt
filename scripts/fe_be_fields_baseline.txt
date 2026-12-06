@@ -54,7 +54,6 @@ frontend/src/modules/vaktcomply/hooks/useNIS2Reporting.ts::NIS2SubmitStagePayloa
 # follow up ("plausibel abgetan, nicht bewiesen"); the rest the gate surfaced on
 # its own. They are carried, not cleared — fixing them is a scoping decision, and
 # claiming they were checked would be the exact lie this gate exists to prevent.
-frontend/src/modules/vaktcomply/hooks/useAIAdvisor.ts::AIStatus.provider_host  # carried: orphan — no Go struct, spec key or column has provider_host; needs a live GET /ai/status
 frontend/src/modules/vaktcomply/types.ts::Assessment.share_url  # carried: vaktcomply.Assessment emits no share_url; may come from the share-link endpoint
 frontend/src/modules/vaktcomply/types.ts::AuditorLink.access_count  # carried: KONV-K5 §4.6 candidate — Go AuditorLink emits used_count
 frontend/src/modules/vaktcomply/types.ts::AuditorLink.label  # carried: KONV-K5 §4.6 candidate — Go AuditorLink emits description

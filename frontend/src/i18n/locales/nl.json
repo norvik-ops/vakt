@@ -2718,8 +2718,7 @@
     "notConfigured": "AI niet geconfigureerd —",
     "configure": "AI instellen",
     "loadRecommendations": "Aanbevelingen laden",
-    "reload": "Opnieuw laden",
-    "ceLimitReached": "Maandelijkse AI-limiet (25 verzoeken) bereikt. Upgrade naar Pro voor onbeperkte verzoeken."
+    "reload": "Opnieuw laden"
   },
   "bcp": {
     "title": "Bedrijfscontinuïteitsplannen",

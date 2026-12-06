@@ -28,9 +28,6 @@ var ErrQuotaExceeded = errors.New("ai: daily token quota exceeded for organizati
 // finding (Sprint-60 / final_audit.md Top-3 #2).
 var ErrUsageCheckUnavailable = errors.New("ai: usage check unavailable (backend outage, fail-closed)")
 
-// CEMonthlyLimit is the number of AI requests allowed per month for Community Edition orgs.
-const CEMonthlyLimit = 25
-
 // UsageTracker buendelt Rate-Limit, Tages-Quota, Response-Cache und
 // Usage-Persistierung. Der Tracker ist optional: wenn rdb oder db nil ist,
 // faellt der jeweilige Pfad auf "always allow" / "no cache" / "no persist"
@@ -147,13 +144,20 @@ func (u *UsageTracker) CheckDailyQuota(ctx context.Context, orgID string) error 
 	return nil
 }
 
-// CacheKey baut einen stabilen sha256-Hash aus Model + Prompt-Inhalt fuer
-// das Response-Caching. Inputs sind die gleichen Bytes, die an das LLM
-// gehen — deterministisch.
-func CacheKey(model string, messages []chatMessage) string {
+// CacheKey baut einen stabilen sha256-Hash fuer das Response-Caching aus
+// Organisation, effektiver Basis-URL, Modell und Prompt-Inhalt.
+//
+// Organisation und Basis-URL gehoeren seit 2026-12-06 dazu (R1-SEC-15): Vorher
+// teilten sich alle Organisationen einen Cache-Eintrag, sobald Modell und Prompt
+// gleich waren. Organisation B bekam dann die Antwort, die fuer A erzeugt wurde
+// — womoeglich von A's eigenem KI-Endpunkt (Org-Override) —, ohne dass ihre
+// Anfrage den Anbieter erreichte.
+func CacheKey(orgID, baseURL, model string, messages []chatMessage) string {
 	h := sha256.New()
-	h.Write([]byte(model))
-	h.Write([]byte{0})
+	for _, part := range []string{orgID, baseURL, model} {
+		h.Write([]byte(part))
+		h.Write([]byte{0})
+	}
 	for _, m := range messages {
 		h.Write([]byte(m.Role))
 		h.Write([]byte{0})
@@ -221,17 +225,18 @@ func (u *UsageTracker) Record(ctx context.Context, r UsageRecord) {
 	}
 }
 
-// CEMonthlyUsage returns how many AI requests the org has made this calendar month.
-// Only successful, non-cached requests are counted (status = 'ok').
+// MonthlyRequests returns how many AI requests the org has made this calendar
+// month. Only successful, non-cached requests are counted (status = 'ok').
 //
-// On DB error: returns CEMonthlyLimit when failOpenOnOutage is false (default
-// fail-closed — the middleware then responds 402 and we don't let unlimited
-// CE traffic through during a DB outage). When failOpenOnOutage is true the
-// old behaviour (return 0, allow through) is preserved for operators who
-// opt in via VAKT_AI_FAIL_OPEN_ON_OUTAGE=true.
-func (u *UsageTracker) CEMonthlyUsage(ctx context.Context, orgID string) int {
+// This is a statistic, never a gate: Community had a 25-request monthly cap
+// until 2026-12-06 (402 from a route middleware). The cap is gone — the AI runs on the
+// customer's own server, so it cost NorvikOps nothing and contradicted ADR-0014
+// (Story zuschnitt-community-pro, Paket 1). What still protects the server is
+// the per-minute rate limit and the daily token quota above. A DB error here
+// therefore blocks nobody; it returns the error and the caller reports 0.
+func (u *UsageTracker) MonthlyRequests(ctx context.Context, orgID string) (int, error) {
 	if u.db == nil || orgID == "" {
-		return 0
+		return 0, nil
 	}
 	var count int
 	err := u.db.QueryRow(ctx, `
@@ -242,12 +247,7 @@ func (u *UsageTracker) CEMonthlyUsage(ctx context.Context, orgID string) int {
 		  AND created_at >= date_trunc('month', NOW() AT TIME ZONE 'UTC')
 	`, orgID).Scan(&count)
 	if err != nil {
-		log.Warn().Err(err).Str("org_id", orgID).Bool("fail_open", u.failOpenOnOutage).
-			Msg("ai: CE monthly usage lookup failed")
-		if u.failOpenOnOutage {
-			return 0
-		}
-		return CEMonthlyLimit
+		return 0, fmt.Errorf("ai: monthly usage lookup: %w", err)
 	}
-	return count
+	return count, nil
 }

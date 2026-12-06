@@ -76,23 +76,26 @@ func RegisterWithOptions(g *echo.Group, db *pgxpool.Pool, provider, baseURL, api
 	}
 	h := NewHandler(svc)
 
-	// Every LLM-producing endpoint goes through the same CE-quota gate.
-	// Centralising in middleware closed audit finding F3 — GenerateReport
-	// and the agent endpoints were previously the unmonitored bypass.
-	aiLimit := RequireAILimit(svc)
+	// No monthly cap on any LLM route (Story zuschnitt-community-pro, Paket 1,
+	// 2026-12-06): Community had a 402 middleware with 25 requests/month until
+	// then. The AI runs on the customer's own server, ADR-0014 says "kein
+	// Pro-Gate". What protects that server is the per-minute rate limit and the
+	// daily token quota: RequireAIRateAndQuota hangs on every LLM route below
+	// (ratequota.go). Before 2026-12-06 four of them had no such gate at all.
+	aiLoad := RequireAIRateAndQuota(svc)
 
 	g.GET("/ai/status", h.Status)
-	// CE monthly usage counter — used by frontend to show "18/25 Anfragen diesen Monat".
+	// Monthly request statistic (limit is always -1 — there is no cap).
 	g.GET("/ai/usage", h.Usage)
 	// S32-3: Ollama model list for org settings model dropdown.
 	g.GET("/ai/models", h.ListOllamaModels)
-	g.POST("/ai/report", h.GenerateReport, aiLimit)
-	g.POST("/ai/advice", h.ComplianceAdvice, aiLimit)
+	g.POST("/ai/report", h.GenerateReport, aiLoad)
+	g.POST("/ai/advice", h.ComplianceAdvice, aiLoad)
 	// AI Copilot — Policy-Drafting + Incident-Response-Guide (Sprint 12)
-	g.POST("/ai/draft-policy", h.DraftPolicy, aiLimit)
-	g.POST("/ai/incident-guide", h.IncidentResponseGuide, aiLimit)
+	g.POST("/ai/draft-policy", h.DraftPolicy, aiLoad)
+	g.POST("/ai/incident-guide", h.IncidentResponseGuide, aiLoad)
 	// Sprint 15 / S15-5: SSE-Streaming-Endpoint fuer AI-Advisor + Documentation.
-	g.POST("/ai/chat/stream", h.ChatStream, aiLimit)
+	g.POST("/ai/chat/stream", h.ChatStream, aiLoad)
 	// Schreib-Rolle für alle zustandsändernden AI-Routen. Steht hier oben, weil
 	// sowohl die Agent-Routen als auch die Narrative-/Insight-Routen sie brauchen.
 	aiWrite := auth.RequireRole(WriterRoles...)
@@ -102,9 +105,6 @@ func RegisterWithOptions(g *echo.Group, db *pgxpool.Pool, provider, baseURL, api
 	runMgr := &AgentRunManager{}
 	runner := NewAgentRunnerWithManager(svc.client, svc.model, db, svc.usage, DefaultAgentTools(db), runMgr)
 	agentH := NewAgentHandler(svc.client, svc.model, runner, runMgr, db)
-	// Agent run is itself a (chain of) LLM call(s) — same CE gate applies.
-	// Approve/Reject are not LLM-generating, so they only run after the
-	// initial AgentRun was already accounted for.
 	// Agent run requires the agent_write_tools feature (Pro+).
 	// The endpoint is experimental — callers receive X-Vakt-Status: experimental.
 	//
@@ -116,22 +116,22 @@ func RegisterWithOptions(g *echo.Group, db *pgxpool.Pool, provider, baseURL, api
 	// Lauf freigeben darf, entscheidet über die Ausführung. Der Owner-Check in
 	// AgentRunManager.Decide beantwortet nur "wer", nie "darf diese Rolle".
 	//
-	// aiWrite steht bewusst VOR aiLimit und license.Require: eine Rolle, die den
-	// Endpoint gar nicht benutzen darf, soll weder Quota verbrauchen noch eine
+	// aiWrite steht bewusst VOR license.Require: eine Rolle, die den
+	// Endpoint gar nicht benutzen darf, soll keine
 	// 402 sehen, die einen fehlenden Lizenz-Baustein statt fehlender Rechte
 	// suggeriert. Zusätzlich prüfen die Handler selbst (agent_handler.go) —
 	// Begründung dort.
-	g.POST("/ai/agent/run", agentH.AgentRun, aiWrite, aiLimit, license.Require(license.FeatureAgentWriteTools))
+	g.POST("/ai/agent/run", agentH.AgentRun, aiWrite, license.Require(license.FeatureAgentWriteTools))
 	g.POST("/ai/agent/runs/:run_id/approve", agentH.ApproveRun, aiWrite, license.Require(license.FeatureAgentWriteTools))
 	g.POST("/ai/agent/runs/:run_id/reject", agentH.RejectRun, aiWrite, license.Require(license.FeatureAgentWriteTools))
 	// Sprint 52 (S52-2): Gap-Explain SSE streaming per control.
-	g.POST("/ai/controls/:id/explain", h.GapExplain, aiLimit)
+	g.POST("/ai/controls/:id/explain", h.GapExplain, aiLoad)
 	// Sprint 52 (S52-3): Risk narrative generation + persistence.
 	// S124-8 (N3): this route PERSISTS the generated narrative onto the risk, so
-	// unlike the pure-generation routes above (quota/license-gated by design, MA-04)
+	// unlike the pure-generation routes above (rate-limited by design, MA-04)
 	// it is a state-mutating write and must require a writer role. A Viewer must
 	// not be able to overwrite a risk's narrative.
-	g.POST("/ai/risks/:id/narrative", h.RiskNarrative, aiLimit, aiWrite)
+	g.POST("/ai/risks/:id/narrative", h.RiskNarrative, aiWrite, aiLoad)
 	// Sprint 52 (S52-6): AI Insights list + dismiss.
 	g.GET("/ai/insights", h.ListInsights)
 	// S124-8 (N3): dismiss DELETES an org insight — writer role required.

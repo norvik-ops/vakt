@@ -197,7 +197,9 @@ VAKT_SMTP_FROM=vakt@meine-firma.de
 
 Vakt enthält einen integrierten KI-Compliance-Berater, der lokal via Ollama läuft — **standardmäßig aktiv**. Das Default-Modell `qwen2.5:7b` (~4.5 GB, Apache 2.0, CPU-tauglich) wird beim ersten `docker compose up` automatisch geladen — kein GPU, kein Cloud-API-Key, kein manueller Schritt nötig. Auf VMs mit < 8 GB RAM `qwen2.5:3b` verwenden. Deaktivieren: `VAKT_AI_PROVIDER=disabled` in `.env` setzen.
 
-Cloud-Alternative: **Mistral AI** (EU-Server, DSGVO-freundlich via AVV) — schneller, aber Daten verlassen die Instanz.
+Der KI-Berater hat in keiner Edition eine Mengengrenze (seit 2026-12-06; vorher 25 Anfragen im Monat in Community). Den Server schützen das Rate-Limit je Minute und die optionale Tages-Token-Quote unten.
+
+> **Datenschutz bei externer KI:** Nur der Standard (lokales Ollama) hält alle Daten auf deinem Server. Zeigt `VAKT_AI_BASE_URL` auf einen externen Anbieter (z. B. Mistral, OpenAI), sendet Vakt die Inhalte der KI-Anfragen dorthin — Kontrollen, Risiken, Vorfälle und deine Fragen. Dafür brauchst du einen AVV mit dem Anbieter (DSGVO Art. 28), bei Anbietern außerhalb der EU zusätzlich Maßnahmen für die Drittlandübermittlung. Vakt warnt dabei nicht von selbst; die Entscheidung liegt bei dir.
 
 | Variable | Pflicht | Standard | Beschreibung |
 |----------|---------|----------|--------------|
@@ -511,8 +513,12 @@ Die folgenden Integrationen werden **pro Organisation** in der Vakt-Oberfläche 
 | **OIDC via Casdoor** | Pro | `CASDOOR_*`-Vars (siehe oben) |
 | **SCIM 2.0 Provisioning** | Pro | Admin → SSO → SCIM → Token generieren |
 | **SIEM-Forwarder** (Splunk, Elastic, Webhook) | Pro | Admin → Integrationen → SIEM → Adapter + Endpoint konfigurieren |
-| **IP-Allowlist für Admin-Endpunkte** | Pro | Admin → Sicherheit → IP-Allowlist → CIDR-Einträge |
-| **MFA für sensitive API-Calls** | Pro | Admin → Sicherheit → MFA-Enforcement |
+| **IP-Allowlist für Admin-Endpunkte** | Community | Noch ohne Oberfläche: `PUT /api/v1/admin/org/ip-allowlist` (Admin-Rolle) oder instanzweit `VAKT_ADMIN_ALLOWED_IPS` |
+| **MFA für sensible Aktionen** | Community | Einstellungen → Organisation → „Sensible Aktionen mit 2FA bestätigen" (Admin-Rolle) |
+
+> Hinweis (2026-12-06): IP-Allowlist und MFA für sensible Aktionen sind seit diesem Stand
+> Community. Vorher verlangten die zwei Schalter eine Pro-Lizenz; die Durchsetzung hing nie an
+> einer Lizenz. Die Überschrift „Pro-Integrationen" gilt für die übrigen Zeilen.
 
 > **IP-Allowlist — Aussperr-Recovery (S131-C2/R-H17):** Die org-weite Admin-IP-Allowlist
 > (DB-Spalte `admin_ip_allowlist`) wird auf allen `/admin`-Routen durchgesetzt. Das Speichern

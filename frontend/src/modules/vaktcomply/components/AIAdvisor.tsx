@@ -7,7 +7,6 @@ import { ProGate } from '../../../shared/components/ProGate'
 import { useAIStream } from '../../../shared/hooks/useAIStream'
 import { LocalLLMBadge } from '../../../shared/components/LocalLLMBadge'
 import { TokenCostIndicator } from '../../../shared/components/TokenCostIndicator'
-import { CEAICounter } from '../../../shared/components/CEAICounter'
 
 interface SourceRef {
   label: string
@@ -93,7 +92,6 @@ export function AIAdvisor({ aiAvailable, providerHost, model }: Props) {
     const code = (error as Error & { code?: string }).code
     if (code === 'AI_RATE_LIMITED') return t('ai.stream.rateLimited')
     if (code === 'AI_QUOTA_EXCEEDED') return t('ai.stream.quotaExceeded')
-    if (code === 'AI_CE_MONTHLY_LIMIT') return t('ai.ceLimitReached')
     return null
   })()
 
@@ -106,7 +104,6 @@ export function AIAdvisor({ aiAvailable, providerHost, model }: Props) {
           <h2 className="text-sm font-semibold text-primary">{t('ai.title')}</h2>
         </div>
         <div className="flex items-center gap-2">
-          <CEAICounter />
           {aiAvailable && <LocalLLMBadge providerHost={providerHost} model={model} />}
         </div>
       </div>

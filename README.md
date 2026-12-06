@@ -180,11 +180,15 @@ The AI advisor runs locally via Ollama on CPU — no GPU, no cloud API key requi
 
 | Feature | Community | Pro |
 |---|:---:|:---:|
-| AI Compliance Advisor | 25 req/month | Unlimited |
+| AI Compliance Advisor (local) | Unlimited | Unlimited |
 | Evidence versioning | ✅ | ✅ |
 | Webhook integrations | ✅ | ✅ |
 | LDAP / Active Directory user sync | ✅ | ✅ |
-| PDF audit exports | — | ✅ |
+| IP allowlist for admin endpoints | ✅ | ✅ |
+| MFA for sensitive actions | ✅ | ✅ |
+| Statement of Applicability as PDF (with approval) | ✅ | ✅ |
+| Audit package ZIP (CSV + original evidence files) | ✅ | ✅ |
+| Audit-ready report PDFs (framework, audit, BSI reports, executive summary), SoA as Word/Excel | — | ✅ |
 | SSO / OIDC | — | ✅ |
 | SAML 2.0 | — | ✅ |
 | NIS2 reporting assistant | — | ✅ |
@@ -234,7 +238,7 @@ See [`docs/wiki/configuration.md`](docs/wiki/configuration.md) for the full refe
 
 Vakt includes a built-in AI advisor that analyses your organisation's real compliance gaps and answers "What should I do this week?" — specific to your data, running entirely on your server.
 
-Runs **by default** via a local Ollama container (CPU-only, no GPU, no API key, no Pro license). The Community edition includes **25 AI requests per month**; Pro is unlimited. Default model is `qwen2.5:7b` (Apache 2.0, ~4.5 GB RAM, needs 8 GB, best German compliance quality). The model is pulled automatically by the `ollama-init` container on first launch — no manual step. To disable: set `VAKT_AI_PROVIDER=disabled`. On VMs with less than 8 GB RAM, switch to `qwen2.5:3b` (~1.9 GB).
+Runs **by default** via a local Ollama container (CPU-only, no GPU, no API key, no Pro license). There is **no request limit** in any edition; a per-minute rate limit and an optional daily token budget protect your server. Default model is `qwen2.5:7b` (Apache 2.0, ~4.5 GB RAM, needs 8 GB, best German compliance quality). The model is pulled automatically by the `ollama-init` container on first launch — no manual step. To disable: set `VAKT_AI_PROVIDER=disabled`. On VMs with less than 8 GB RAM, switch to `qwen2.5:3b` (~1.9 GB).
 
 To switch to a different model:
 
@@ -255,7 +259,7 @@ docker compose restart api worker
 | `phi3.5:mini` | 2.3 GB | MIT | Microsoft, structured outputs |
 | `gemma2:2b` | 1.6 GB | Gemma Terms | Google, more restrictive license |
 
-To use a cloud provider instead (e.g. Mistral AI EU, OpenAI):
+You can point Vakt at an external OpenAI-compatible provider instead (e.g. Mistral AI EU, OpenAI). **Then your data leaves your server:** every AI request — including control, risk and incident content — goes to that provider. You need a data processing agreement with it (GDPR Art. 28), and for providers outside the EU additional transfer safeguards. Vakt does not warn about this in the UI.
 
 ```env
 VAKT_AI_BASE_URL=https://api.mistral.ai/v1

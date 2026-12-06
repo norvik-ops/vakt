@@ -9903,7 +9903,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Provider availability and CE usage summary */
+                /** @description Provider availability, model and provider host */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -9911,10 +9911,9 @@ export interface paths {
                     content: {
                         "application/json": {
                             available?: boolean;
-                            provider?: string;
                             model?: string;
-                            monthly_usage?: number;
-                            monthly_limit?: number;
+                            /** @description Host of the configured AI endpoint (empty when unparsable). Used by the frontend to show local vs. cloud. */
+                            provider_host?: string;
                         };
                     };
                 };
@@ -9935,7 +9934,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** CE monthly AI usage counter */
+        /**
+         * Monthly AI request statistic
+         * @description Number of successful AI requests of the org in the current calendar month. Statistic only — no tier has a monthly cap since 2026-12-06, so `limit` is always -1. The per-minute rate limit and the daily token quota still apply.
+         */
         get: {
             parameters: {
                 query?: never;
@@ -9945,7 +9947,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Usage counter for the current calendar month */
+                /** @description Request count for the current calendar month */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -9953,7 +9955,9 @@ export interface paths {
                     content: {
                         "application/json": {
                             used?: number;
+                            /** @description Always -1 (no monthly cap). */
                             limit?: number;
+                            is_pro?: boolean;
                         };
                     };
                 };
@@ -10045,8 +10049,15 @@ export interface paths {
                         };
                     };
                 };
-                /** @description CE monthly quota exceeded */
-                402: {
+                /** @description Daily AI token quota exceeded (AI_QUOTA_EXCEEDED) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description AI rate limit per organisation and minute exceeded (AI_RATE_LIMITED, Retry-After header) */
+                429: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -10105,6 +10116,27 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Daily AI token quota exceeded (AI_QUOTA_EXCEEDED) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description AI rate limit per organisation and minute exceeded (AI_RATE_LIMITED, Retry-After header) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description AI provider or usage check unavailable (AI_USAGE_CHECK_UNAVAILABLE) */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         delete?: never;
@@ -10151,6 +10183,27 @@ export interface paths {
                             ai_generated: true;
                         };
                     };
+                };
+                /** @description Daily AI token quota exceeded (AI_QUOTA_EXCEEDED) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description AI rate limit per organisation and minute exceeded (AI_RATE_LIMITED, Retry-After header) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description AI provider or usage check unavailable (AI_USAGE_CHECK_UNAVAILABLE) */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
             };
         };
@@ -10199,6 +10252,27 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Daily AI token quota exceeded (AI_QUOTA_EXCEEDED) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description AI rate limit per organisation and minute exceeded (AI_RATE_LIMITED, Retry-After header) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description AI provider or usage check unavailable (AI_USAGE_CHECK_UNAVAILABLE) */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         delete?: never;
@@ -10244,6 +10318,27 @@ export interface paths {
                         "text/event-stream": string;
                     };
                 };
+                /** @description Daily AI token quota exceeded (AI_QUOTA_EXCEEDED) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description AI rate limit per organisation and minute exceeded (AI_RATE_LIMITED, Retry-After header) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description AI provider or usage check unavailable (AI_USAGE_CHECK_UNAVAILABLE) */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         delete?: never;
@@ -10281,6 +10376,27 @@ export interface paths {
                     content: {
                         "text/event-stream": string;
                     };
+                };
+                /** @description Daily AI token quota exceeded (AI_QUOTA_EXCEEDED) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description AI rate limit per organisation and minute exceeded (AI_RATE_LIMITED, Retry-After header) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description AI provider or usage check unavailable (AI_USAGE_CHECK_UNAVAILABLE) */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
             };
         };
@@ -10323,6 +10439,27 @@ export interface paths {
                             ai_generated: true;
                         };
                     };
+                };
+                /** @description Daily AI token quota exceeded (AI_QUOTA_EXCEEDED), or writer role required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description AI rate limit per organisation and minute exceeded (AI_RATE_LIMITED, Retry-After header) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description AI provider or usage check unavailable (AI_USAGE_CHECK_UNAVAILABLE) */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
             };
         };
@@ -11746,7 +11883,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Update the admin IP allowlist (Pro) */
+        /** Update the admin IP allowlist */
         put: {
             parameters: {
                 query?: never;
@@ -11788,7 +11925,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Admin role, IP allowlist, or Pro feature (API) required */
+                /** @description Admin role required, or request from an IP outside the allowlist */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -11812,7 +11949,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Toggle MFA requirement for sensitive calls (Pro) */
+        /** Toggle MFA requirement for sensitive calls */
         put: {
             parameters: {
                 query?: never;
@@ -11853,7 +11990,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Admin role, IP allowlist, or Pro feature (API) required */
+                /** @description Admin role required, or request from an IP outside the allowlist */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -26689,7 +26826,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Forbidden — role Admin/SecurityAnalyst required */
+                /** @description Forbidden — role Admin/SecurityAnalyst required, or daily AI token quota exceeded (AI_QUOTA_EXCEEDED) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -26703,7 +26840,14 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description AI provider not configured */
+                /** @description AI rate limit per organisation and minute exceeded (AI_RATE_LIMITED, Retry-After header) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description AI provider not configured, or AI usage check unavailable (AI_USAGE_CHECK_UNAVAILABLE) */
                 503: {
                     headers: {
                         [name: string]: unknown;

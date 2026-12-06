@@ -16,7 +16,7 @@ import (
 // Privacy: this call runs against the configured AI provider (local Ollama
 // by default). If the operator points OPENAI_BASE_URL at a cloud endpoint,
 // the topic string leaves the instance — by Vakt's defaults, it doesn't.
-func (s *Service) DraftPolicy(ctx context.Context, topic, framework string) (string, error) {
+func (s *Service) DraftPolicy(ctx context.Context, orgID, topic, framework string) (string, error) {
 	if topic == "" {
 		return "", fmt.Errorf("topic is required")
 	}
@@ -36,13 +36,15 @@ func (s *Service) DraftPolicy(ctx context.Context, topic, framework string) (str
 		prompt += fmt.Sprintf("\nDie Richtlinie soll den Anforderungen von %s genügen.", wrapUserContent(framework))
 	}
 
-	return s.client.GenerateWithSystem(ctx, system, prompt)
+	// Über gateAndGenerate, damit Tokens in ai_usage landen (Tages-Quote) und
+	// ein Org-Override gilt — bis 2026-12-06 rief diese Funktion den Client direkt.
+	return s.gateAndGenerate(ctx, orgID, "draft-policy", system, prompt, false) // „neu erzeugen" → kein Cache
 }
 
 // IncidentResponseGuide produces a step-by-step response checklist for an
 // incident description. Useful at the moment an incident is created — the
 // operator can paste it directly into the incident notes.
-func (s *Service) IncidentResponseGuide(ctx context.Context, incidentSummary, incidentType string) (string, error) {
+func (s *Service) IncidentResponseGuide(ctx context.Context, orgID, incidentSummary, incidentType string) (string, error) {
 	if incidentSummary == "" {
 		return "", fmt.Errorf("incident summary is required")
 	}
@@ -60,5 +62,5 @@ func (s *Service) IncidentResponseGuide(ctx context.Context, incidentSummary, in
 		prompt += fmt.Sprintf("\nTyp: %s.", wrapUserContent(incidentType))
 	}
 
-	return s.client.GenerateWithSystem(ctx, system, prompt)
+	return s.gateAndGenerate(ctx, orgID, "incident-guide", system, prompt, false)
 }
