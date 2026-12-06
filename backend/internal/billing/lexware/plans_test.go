@@ -7,8 +7,6 @@ package lexware
 import (
 	"testing"
 	"time"
-
-	"github.com/matharnica/vakt/internal/license"
 )
 
 // TestKeyCoversExactlyWhatWasPaidFor pins the rule that makes licence control safe.
@@ -42,11 +40,47 @@ func TestKeyCoversExactlyWhatWasPaidFor(t *testing.T) {
 		})
 	}
 
-	// The pre-payment key is a bet on someone who has not paid. It must be short, and
-	// it must not be derived from the billing period.
-	trial := int(time.Until(license.TrialExpiry()).Hours()/24 + 0.5)
-	if trial != license.TrialLifetimeDays || trial > 60 {
-		t.Errorf("trial key lives %d days — issued before any money arrived, it must stay short", trial)
+}
+
+// TestTrialKeyNeverOutlivesFullKey: Der vorläufige Schlüssel ist eine Wette auf
+// jemanden, der noch nicht bezahlt hat — kurz, aber länger als das Zahlungsziel. Und der
+// Vollschlüssel nach der Zahlung muss IMMER länger laufen als der vorläufige, den er
+// ersetzt; sonst wirkt Bezahlen wie eine Verkürzung (Testkauf 2026-12-06, Monatslizenz:
+// vorläufig bis 20.01.2027, voll bis 11.01.2027).
+func TestTrialKeyNeverOutlivesFullKey(t *testing.T) {
+	want := map[string]int{PeriodKey("pro", "month"): 14, PeriodKey("pro", "year"): 45}
+	// Ungünstigster Kaufzeitpunkt: kürzester Monat (Februar, kein Schaltjahr).
+	ordered := time.Date(2027, 2, 1, 14, 0, 0, 0, time.UTC)
+	for key, p := range plans {
+		t.Run(key, func(t *testing.T) {
+			if w, ok := want[key]; ok && p.TrialDays != w {
+				t.Errorf("TrialDays = %d, erwartet %d", p.TrialDays, w)
+			}
+			if p.TrialDays <= p.DueDays {
+				t.Errorf("vorläufiger Schlüssel (%d Tage) endet vor dem Zahlungsziel (%d Tage)", p.TrialDays, p.DueDays)
+			}
+			if p.TrialDays > 60 {
+				t.Errorf("vorläufiger Schlüssel %d Tage — vor jeder Zahlung ausgestellt, er muss kurz bleiben", p.TrialDays)
+			}
+			trialUntil := p.TrialExpiry(ordered)
+			_, periodEnd := p.Period(ordered)
+			fullUntil := periodEnd.AddDate(0, 0, p.GraceDays) // wie settle() in handler.go
+			if !fullUntil.After(trialUntil) {
+				t.Errorf("Vollschlüssel bis %s endet nicht nach dem vorläufigen bis %s",
+					fullUntil.Format("02.01.2006"), trialUntil.Format("02.01.2006"))
+			}
+		})
+	}
+
+	// Der gemeldete Fall, wörtlich: Bestellung 06.12.2026, Monatslizenz.
+	m := plans[PeriodKey("pro", "month")]
+	ordered = time.Date(2026, 12, 6, 14, 0, 0, 0, time.UTC)
+	if got := m.TrialExpiry(ordered).Format("02.01.2006"); got != "20.12.2026" {
+		t.Errorf("vorläufig bis %s, erwartet 20.12.2026", got)
+	}
+	_, end := m.Period(ordered)
+	if got := end.AddDate(0, 0, m.GraceDays).Format("02.01.2006"); got != "11.01.2027" {
+		t.Errorf("voll bis %s, erwartet 11.01.2027", got)
 	}
 }
 

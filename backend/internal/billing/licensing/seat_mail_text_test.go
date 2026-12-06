@@ -32,7 +32,7 @@ func TestSeatMailNeverClaimsAPaymentTheRecipientDidNotMake(t *testing.T) {
 			"Endkunde GmbH", "endkunde@example.com", "year").ForSeat().r,
 		"vakt_key", expires)
 
-	for _, forbidden := range []string{"Zahlung", "Auftragsbestätigung", "45-Tage", "Rechnung"} {
+	for _, forbidden := range []string{"Zahlung", "Auftragsbestätigung", "45-Tage", "vorläufig", "Rechnung"} {
 		if strings.Contains(body, forbidden) {
 			t.Errorf("Sitzlizenz-Mail behauptet %q gegenüber einem Empfänger, der nie gezahlt hat:\n%s", forbidden, body)
 		}
@@ -85,7 +85,7 @@ func TestPayingCustomerMailStillNamesThePayment(t *testing.T) {
 	if !strings.Contains(subject, "Zahlung eingegangen") {
 		t.Errorf("die Mail nach dem Zahlungseingang muss ihn benennen: %q", subject)
 	}
-	for _, want := range []string{"Zahlung ist eingegangen", "Auftragsbestätigung", "ein volles Jahr"} {
+	for _, want := range []string{"Zahlung ist eingegangen", "aus der Mail mit deiner Rechnung", "ein volles Jahr"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Mail an den zahlenden Direktkunden nennt %q nicht mehr:\n%s", want, body)
 		}
@@ -93,7 +93,7 @@ func TestPayingCustomerMailStillNamesThePayment(t *testing.T) {
 }
 
 // TestTrialMailIsUnchangedBySeatHandling haelt fest, dass der dritte Zweig die
-// beiden alten nicht verschoben hat — der 45-Tage-Fall ist derjenige, der eine
+// beiden alten nicht verschoben hat — der vorläufige Fall ist derjenige, der eine
 // Zahlung ANKUENDIGT statt sie zu behaupten.
 func TestTrialMailIsUnchangedBySeatHandling(t *testing.T) {
 	expires := time.Date(2026, 9, 10, 8, 0, 0, 0, time.UTC)
@@ -103,7 +103,7 @@ func TestTrialMailIsUnchangedBySeatHandling(t *testing.T) {
 			"Neukunde GmbH", "neu@example.com", "month").AsTrial().r,
 		"vakt_key", expires)
 
-	if !strings.Contains(subject, "45 Tage") {
+	if !strings.Contains(subject, "vorläufig, bis zum Zahlungseingang") {
 		t.Errorf("Trial-Betreff verändert: %q", subject)
 	}
 	if !strings.Contains(body, "Sobald deine Zahlung eingegangen ist") {

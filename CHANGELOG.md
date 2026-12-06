@@ -6,6 +6,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Geändert
+- **Vorläufiger Lizenzschlüssel je Plan.** Der Schlüssel, der mit der Rechnung vor der Zahlung
+  kommt, gilt bei der Monatslizenz 14 Tage (10 Tage Zahlungsziel + 4 Tage Puffer), bei der
+  Jahreslizenz weiter 45 Tage. Bisher galten pauschal 45 Tage; bei der Monatslizenz lief der
+  Vollschlüssel nach der Zahlung (1 Monat + 5 Tage) dadurch kürzer als der vorläufige. Bestellseite,
+  Preisbox und README nennen die Laufzeit je Plan.
+- **Billing: Freigabe-Seite statt Textzeile.** Der Freigabe-Link aus der Bestell-Mail zeigt eine
+  kleine Seite mit Status, Firma, Lexware-Beleg-ID, Betrag netto/brutto, Empfänger und Ablauf des
+  vorläufigen Schlüssels und dem nächsten Schritt. Fehler erscheinen ohne interne Details.
+- **Billing-Mails:** Die Admin-Mail heißt „Neue Bestellung“ statt „Angebotsanfrage“, nennt die
+  Laufzeit deutsch („Monatslizenz“/„Jahreslizenz“) statt „month“/„year“ und keine feste
+  Schlüssellaufzeit mehr. Die Kunden-Mails sprechen vom „vorläufigen“ Schlüssel statt vom
+  „45-Tage-Schlüssel“.
+
 ### Behoben
 - **Bestellformular zeigt nach dem Bestellen wieder die Danke-Meldung.** Auf `/angebot` sah man nach „Kostenpflichtig bestellen“ nur eine leere Karte, weil die Meldung mit dem Formular versteckt wurde; die Bestellung selbst kam an.
 

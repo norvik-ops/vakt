@@ -21,7 +21,7 @@ import (
 // It is a SEPARATE case, not a 100 % discount, and the reason is worth stating once:
 // a 0 € invoice is never transferred, so Lexware never reports it "balanced", so
 // settle() never runs — and settle() is the only thing that issues the full key and
-// sets next_invoice_at. A 100 % customer would silently go dark on day 45. The rebate
+// sets next_invoice_at. A 100 % customer would silently go dark when the provisional key expires. The rebate
 // therefore stops at 90 % (see ValidateDiscount) and "free" comes through here, where
 // no invoice is involved at all.
 //
@@ -60,13 +60,13 @@ func freeInvoiceRef(subID string, periodStart time.Time) string {
 // whole reason it can be this short.
 func (h *Handler) approveFree(ctx context.Context, id, company, email, product, interval string, quantity int, by string) ApproveResult {
 	if !h.issuer.Enabled() {
-		return ApproveResult{Message: "Der Lizenz-Signierschlüssel fehlt auf dieser Instanz " +
+		return ApproveResult{Free: true, Company: company, Message: "Der Lizenz-Signierschlüssel fehlt auf dieser Instanz " +
 			"(VAKT_LICENSE_PRIVATE_KEY). Es wurde nichts erstellt."}
 	}
 
 	plan, err := PlanFor(product, interval)
 	if err != nil {
-		return ApproveResult{Message: "FEHLER: Für diese Kombination gibt es keinen Tarif (" +
+		return ApproveResult{Free: true, Company: company, Message: "FEHLER: Für diese Kombination gibt es keinen Tarif (" +
 			product + "/" + interval + "). Es wurde nichts erstellt."}
 	}
 
@@ -86,17 +86,17 @@ func (h *Handler) approveFree(ctx context.Context, id, company, email, product, 
 		RETURNING renewal_token`,
 		id, company, entitledTo).Scan(&renewalToken); err != nil {
 		log.Error().Err(err).Str("request_id", id).Msg("billing: create free licence row")
-		return ApproveResult{Message: "FEHLER: Lizenz-Datensatz konnte nicht angelegt werden.\n\n" + err.Error()}
+		return ApproveResult{Free: true, Company: company, Message: "FEHLER: Lizenz-Datensatz konnte nicht angelegt werden.\n\n" + err.Error()}
 	}
 
-	// A FULL key straight away — not a 45-day trial. A trial key is a placeholder for a
+	// A FULL key straight away — not a provisional key. A trial key is a placeholder for a
 	// payment that is coming; here no payment is coming, so there is nothing to hold the
 	// key back for.
 	key, err := h.issuer.SignUntil(
 		licensing.ForLicence(renewalToken, company, email, interval), entitledTo)
 	if err != nil {
 		log.Error().Err(err).Str("request_id", id).Msg("billing: sign free licence")
-		return ApproveResult{Message: "FEHLER: Schlüssel konnte nicht signiert werden.\n\n" + err.Error()}
+		return ApproveResult{Free: true, Company: company, Message: "FEHLER: Schlüssel konnte nicht signiert werden.\n\n" + err.Error()}
 	}
 
 	// Both writes together. The invoice row IS the entitlement — without it the customer
@@ -104,7 +104,7 @@ func (h *Handler) approveFree(ctx context.Context, id, company, email, product, 
 	// panel shows a paid-looking subscription with no licence.
 	tx, err := h.db.Begin(ctx)
 	if err != nil {
-		return ApproveResult{Message: "FEHLER: " + err.Error()}
+		return ApproveResult{Free: true, Company: company, Message: "FEHLER: " + err.Error()}
 	}
 	_, err = tx.Exec(ctx, `
 		UPDATE billing_quote_requests
@@ -140,7 +140,7 @@ func (h *Handler) approveFree(ctx context.Context, id, company, email, product, 
 	}
 	if err != nil {
 		log.Error().Err(err).Str("request_id", id).Msg("billing: record free licence")
-		return ApproveResult{Message: "FEHLER: Freilizenz konnte nicht verbucht werden.\n\n" + err.Error()}
+		return ApproveResult{Free: true, Company: company, Message: "FEHLER: Freilizenz konnte nicht verbucht werden.\n\n" + err.Error()}
 	}
 
 	body := fmt.Sprintf(`Hallo,
@@ -176,12 +176,12 @@ Norvik Ops
 		Msg("billing: free licence issued — no invoice, no Lexware")
 
 	if mailErr != nil {
-		return ApproveResult{
+		return ApproveResult{Free: true, Partial: true, Company: company,
 			Message: "Die Freilizenz ist ausgestellt (gültig bis " + entitledTo.Format("02.01.2006") +
 				"), aber die E-Mail an " + email + " ist fehlgeschlagen. Den Schlüssel findest du " +
 				"unten unter „Ausgestellte Lizenzen“ — bitte von Hand schicken."}
 	}
-	return ApproveResult{OK: true,
+	return ApproveResult{OK: true, Free: true, Company: company, Email: email,
 		Message: "Freilizenz ausgestellt und an " + email + " verschickt — gültig bis " +
 			entitledTo.Format("02.01.2006") + ". Es wurde KEINE Rechnung erstellt und kein " +
 			"Lexware-Kontakt angelegt. Sie verlängert sich automatisch, bis du das Abo kündigst."}

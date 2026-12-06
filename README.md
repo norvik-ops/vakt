@@ -196,7 +196,7 @@ The AI advisor runs locally via Ollama on CPU — no GPU, no cloud API key requi
 | SCIM provisioning | — | ✅ |
 | SIEM export (Splunk, Elastic, Webhook) | — | ✅ |
 
-**Get a license key:** [request a quote](https://vakt.norvikops.de/angebot) — you receive the invoice by email together with a 45-day licence key, so you can start right away; once your payment arrives, the key for the full term follows automatically. Activate it in **Settings → License**. Payment is by bank transfer; no payment processor sits between you and us.
+**Get a license key:** [request a quote](https://vakt.norvikops.de/angebot) — you receive the invoice by email together with a provisional licence key (45 days for the annual plan, 14 days for the monthly plan), so you can start right away; once your payment arrives, the key for the full term follows automatically. Activate it in **Settings → License**. Payment is by bank transfer; no payment processor sits between you and us.
 
 ---
 

@@ -106,7 +106,7 @@ func (s *Seats) State(ctx context.Context, subID string) (*SeatState, error) {
 		orgs[l.OrgName] = true
 	}
 	// A seat is an ORGANISATION, not a key: a normal customer holds two keys for one
-	// company (the 45-day trial, then the full one). Counting keys would report them
+	// company (the provisional key, then the full one). Counting keys would report them
 	// as using two of their one seat.
 	st.Used = len(orgs)
 	st.Free = st.Quantity - st.Used
@@ -176,7 +176,7 @@ func (s *Seats) Issue(ctx context.Context, subID, orgName, sendTo, by string) (*
 	}
 
 	// ForSeat, because the recipient is the MSP's END CUSTOMER: they paid us nothing,
-	// never saw an order confirmation and never held a 45-day key. The default mail
+	// never saw an order confirmation and never held a provisional key. The default mail
 	// asserted all three to them.
 	key, mailErr := s.issuer.IssueUntil(
 		licensing.ForLicence(token, orgName, sendTo, interval).ForSeat(), entitledTo, nil, "")

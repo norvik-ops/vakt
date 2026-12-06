@@ -61,7 +61,7 @@ type Request struct {
 	OrgName  string // shown inside the key; also the customer's company name
 	Email    string
 	Interval string // "year" or "month"
-	Trial    bool   // 45-day key issued at invoice time, before payment lands
+	Trial    bool   // provisional key issued at invoice time, before payment lands (Plan.TrialDays)
 
 	// renewalToken lets the customer's instance fetch its next key by itself.
 	//
@@ -109,7 +109,7 @@ func ForLicence(renewalToken, orgName, email, interval string) LicenceRequest {
 	}}
 }
 
-// AsTrial marks the 45-day key that goes out WITH the invoice, before the money
+// AsTrial marks the provisional key that goes out WITH the invoice, before the money
 // lands. The mail then promises the full key on payment instead of claiming one.
 func (l LicenceRequest) AsTrial() LicenceRequest {
 	l.r.Trial = true
@@ -248,7 +248,7 @@ func licenseMail(r Request, key string, expires time.Time) (subject, body string
 
 	subject = "Deine Vakt Pro Lizenz — Zahlung eingegangen"
 	intro := "deine Zahlung ist eingegangen — vielen Dank. Hier ist dein Lizenzschlüssel für " + termOf(r.Interval) + ".\r\n\r\n" +
-		"Er ersetzt den 45-Tage-Schlüssel aus der Auftragsbestätigung: einfach in deiner Instanz eintragen, dann läuft die Lizenz bis zum " + until + "."
+		"Er ersetzt den vorläufigen Schlüssel aus der Mail mit deiner Rechnung: einfach in deiner Instanz eintragen, dann läuft die Lizenz bis zum " + until + "."
 	switch {
 	case r.seat:
 		// Dritter Text, dritter Empfaenger. Dieser hier ist der ENDKUNDE EINES MSP:
@@ -268,7 +268,7 @@ func licenseMail(r Request, key string, expires time.Time) (subject, body string
 		intro = "dein Zugang zu Vakt Pro ist eingerichtet — dein IT-Dienstleister hat ihn für dich bereitgestellt.\r\n\r\n" +
 			"Hier ist dein Lizenzschlüssel: einfach in deiner Instanz eintragen, dann läuft die Lizenz bis zum " + until + "."
 	case r.Trial:
-		subject = "Deine Vakt Pro Lizenz (45 Tage, bis zum Zahlungseingang)"
+		subject = "Deine Vakt Pro Lizenz (vorläufig, bis zum Zahlungseingang)"
 		intro = "vielen Dank für deinen Auftrag. Anbei findest du deine Rechnung.\r\n\r\n" +
 			"Damit du sofort loslegen kannst, liegt schon jetzt ein Lizenzschlüssel bei — er läuft bis zum " + until + ". " +
 			"Sobald deine Zahlung eingegangen ist, bekommst du automatisch den Schlüssel für " + termOf(r.Interval) + ". " +
