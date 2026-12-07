@@ -178,6 +178,13 @@ Immer das Archiv **und** die `.tar.gz.sig` übertragen — ohne Signatur lehnt
 Backup-Wrappers (`scripts/backup-cron.sh`: `nextcloud`, `s3`, `sftp`) laden beide
 Dateien hoch; für einen Restore beide wieder in dasselbe Verzeichnis holen.
 
+Beim Ziel `sftp` lädt der Wrapper nur hoch, wenn der Server den eingetragenen
+Host-Schlüssel vorzeigt (Einstellungen → System → Backup-Ziel →
+Host-Schlüssel, oder `BACKUP_DEST_HOST_KEY`). Ermitteln:
+`ssh-keyscan -t ed25519 <host>` (anderer Port: `-p <port>`), Ausgabe mit der
+Angabe des Anbieters abgleichen. Fehlt der Schlüssel oder passt er nicht,
+meldet der Lauf den Off-Site-Push als fehlgeschlagen und nennt den Grund.
+
 ---
 
 ## Skript-Referenz

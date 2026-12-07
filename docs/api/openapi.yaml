@@ -6751,6 +6751,7 @@ paths:
                   has_secret_key: { type: boolean }
                   host: { type: string }
                   port: { type: integer }
+                  host_key: { type: string, description: "sftp: pinned public host key of the server (\"<type> <base64>\"); empty for other types" }
                   cmd: { type: string }
         '401':
           description: Unauthorized
@@ -6779,10 +6780,13 @@ paths:
                 secret_key: { type: string, description: "empty = keep existing" }
                 host: { type: string }
                 port: { type: integer }
+                host_key: { type: string, description: "Required for type sftp: the server's public host key, either bare (\"ssh-ed25519 AAAA…\") or as an ssh-keyscan/known_hosts line. A SHA256 fingerprint is rejected. Uploads without a pinned key are refused." }
                 cmd: { type: string }
       responses:
         '200':
           description: Updated
+        '400':
+          description: "Invalid input; for sftp a missing or invalid host key (code ADMIN_BACKUP_DEST_HOST_KEY_REQUIRED | ADMIN_BACKUP_DEST_HOST_KEY_FINGERPRINT | ADMIN_BACKUP_DEST_HOST_KEY_INVALID)"
         '401':
           description: Unauthorized
 

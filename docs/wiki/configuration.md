@@ -581,6 +581,8 @@ Fehlschlag.
 | `VAKT_BACKUP_SCHEDULE` | `0 2 * * *` | Cron-Ausdruck des Scheduler-Service (täglich 02:00). |
 | `VAKT_BACKUP_RETENTION_DAYS` | `30` | Archive älter als N Tage werden rotiert (gelöscht). |
 | `VAKT_BACKUP_OFFSITE_CMD` | — | **Opt-in** Off-Site-Push. Läuft mit `$ARCHIVE` + `$SIG`. **Kunden-konfiguriertes Ziel — niemals ein Norvik-Endpoint** (Datenschutz-Grundsatz). Beispiel: `aws s3 cp "$ARCHIVE" s3://my-bucket/ && aws s3 cp "$SIG" s3://my-bucket/`. |
+| `BACKUP_DEST_TYPE`, `BACKUP_DEST_HOST`, `BACKUP_DEST_PORT`, `BACKUP_DEST_USER`, `BACKUP_DEST_REMOTE_PATH` | — | Geführtes Off-Site-Ziel (`nextcloud`, `s3`, `sftp`, `custom`). Normalerweise unter **Einstellungen → System → Backup-Ziel** gepflegt (verschlüsselt in der Datenbank); als Variable nur für Host-Cron ohne API. Eine gesetzte Variable geht der Einstellung vor. |
+| `BACKUP_DEST_HOST_KEY` | — | **Pflicht für `sftp`.** Öffentlicher Host-Schlüssel des SFTP-Servers, nackt (`ssh-ed25519 AAAA…`) oder als ganze `ssh-keyscan`-Zeile. Ohne passenden Schlüssel lädt Vakt nichts hoch. Ein SHA256-Fingerprint reicht nicht. |
 | `VAKT_BACKUP_NOTIFY_WEBHOOK` | — | Eigener Webhook, der bei Fehlschlag `{"text":…}` per POST erhält. |
 | `VAKT_BACKUP_NOTIFY_CMD` | — | Generischer Fehler-Hook; läuft mit `$MESSAGE`. Beispiel: `logger -t vakt-backup "$MESSAGE"`. |
 
@@ -637,6 +639,30 @@ Der opt-in `backup`-Service läuft `backup-cron.sh` auf `VAKT_BACKUP_SCHEDULE`.
 > dafür zuständig: `$ARCHIVE` **und** `$SIG` hochladen. Für einen Restore aus dem
 > Off-Site-Ziel holen Sie **beide** Dateien in dasselbe Verzeichnis, sonst lehnt
 > `restore.sh` ab („Signature file not found“).
+>
+> **SFTP nur mit Host-Schlüssel.** Beim Ziel `sftp` prüft Vakt, dass der Server
+> den eingetragenen Host-Schlüssel vorzeigt. Ohne diese Prüfung könnte sich jemand
+> zwischen Instanz und Backup-Server schalten und das SFTP-Passwort abgreifen.
+> Fehlt der Schlüssel oder passt er nicht, lädt Vakt **nichts** hoch und meldet den
+> Grund über die Fehler-Benachrichtigung. So ermitteln Sie ihn:
+>
+> ```bash
+> ssh-keyscan -t ed25519 backup.example.com          # Port 22
+> ssh-keyscan -t ed25519 -p 2222 backup.example.com  # anderer Port
+> ```
+>
+> Gleichen Sie die Ausgabe mit der Angabe Ihres Anbieters ab (Kundenportal,
+> Doku oder `ssh-keygen -lf` gegen den veröffentlichten Fingerprint). Erst dann die
+> Zeile in **Einstellungen → System → Backup-Ziel → Host-Schlüssel** einfügen.
+> Ein `ssh-keyscan` über ein fremdes Netz beweist allein nichts.
+> Wechselt der Anbieter den Schlüssel, schlägt der Upload fehl, bis der neue
+> eingetragen ist. Für Host-Cron mit eigenem `rclone`: Version ≥ 1.75 wie im
+> Container. Ältere Versionen können einen Server mit mehreren Host-Schlüsseln
+> trotz richtigem Eintrag ablehnen — sicher, aber ohne Upload.
+>
+> Hinweis (2026-12-07): Bis zu diesem Stand prüfte das Ziel `sftp` den
+> Host-Schlüssel nicht. Bestehende `sftp`-Ziele laden erst wieder hoch, wenn der
+> Schlüssel eingetragen ist; der Lauf meldet das mit dem `ssh-keyscan`-Weg.
 >
 > Hinweis (2026-12-06): Bis zu diesem Stand luden die geführten Ziele nur das Archiv
 > hoch, und dem Scheduler-Container fehlte `rclone` (Ziele `s3`/`sftp` scheiterten

@@ -82,9 +82,15 @@ cat >"$FAKEBIN/rclone" <<'STUB'
 #!/usr/bin/env bash
 if [ "$1" = "obscure" ]; then echo obscured; exit 0; fi
 echo "rclone $*" >>"$OFFSITE_LOG"
+# Für sftp: den Inhalt der known_hosts-Datei mitschreiben, die rclone bekäme.
+if [ -n "${RCLONE_SFTP_KNOWN_HOSTS_FILE:-}" ]; then
+	echo "known_hosts: $(cat "$RCLONE_SFTP_KNOWN_HOSTS_FILE")" >>"$OFFSITE_LOG"
+fi
 STUB
 chmod +x "$FAKEBIN/curl" "$FAKEBIN/rclone"
 
+# Ein gültig aussehender ed25519-Schlüssel (nur Format, kein Server dahinter).
+TEST_HOST_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
 for dtype in nextcloud s3 sftp; do
 	OUT="$WORK/out-$dtype"
 	LOG="$WORK/offsite-$dtype.log"
@@ -96,6 +102,7 @@ for dtype in nextcloud s3 sftp; do
 		BACKUP_DEST_TYPE="$dtype" BACKUP_DEST_URL="https://cloud.invalid/remote.php/dav/files/u" \
 		BACKUP_DEST_USER=u BACKUP_DEST_PASS=p BACKUP_DEST_REMOTE_PATH=/vakt \
 		BACKUP_DEST_BUCKET=b BACKUP_DEST_PREFIX=vakt BACKUP_DEST_HOST=sftp.invalid \
+		BACKUP_DEST_HOST_KEY="$TEST_HOST_KEY" \
 		bash "$STUBS/backup-cron.sh" run >"$WORK/cycle-$dtype.out" 2>&1
 	) || fail "$dtype: Zyklus endete mit Fehler: $(cat "$WORK/cycle-$dtype.out")"
 	grep -q "ERROR" "$WORK/cycle-$dtype.out" && fail "$dtype: Zyklus meldete einen Fehler: $(cat "$WORK/cycle-$dtype.out")"
@@ -122,5 +129,52 @@ echo "$APK_LINE" | grep -qE 'rclone[~=][0-9]' \
 grep -E 'for t in ' "$COMPOSE_BACKUP" | grep -qw rclone \
 	|| fail "docker-compose.backup.yml: Start-Check prüft rclone nicht"
 pass "Scheduler-Container installiert rclone (gepinnt) und prüft es beim Start"
+
+# ── 5: SFTP nur mit festgelegtem Host-Schlüssel ─────────────────────────
+# Ohne Host-Schlüssel prüft rclone den SFTP-Server nicht ("No host key
+# validation is being performed") — wer sich dazwischenschaltet, bekommt das
+# Passwort. backup-cron.sh lädt deshalb ohne Schlüssel NICHTS hoch und meldet,
+# wie man ihn ermittelt. Mit Schlüssel bekommt rclone eine known_hosts-Datei,
+# deren Zeile Host, Port und Schlüssel festlegt. Ob rclone einen falschen
+# Schlüssel tatsächlich ablehnt, prüft scripts/backup_sftp_hostkey_test.sh
+# gegen einen echten SFTP-Container.
+run_sftp() { # $1 = Name, weitere Argumente = zusätzliche Umgebung
+	local name="$1"; shift
+	OUT="$WORK/out-sftp-$name"; LOG="$WORK/offsite-sftp-$name.log"; MARK="$WORK/notify-sftp-$name.txt"
+	: >"$LOG"; rm -f "$MARK"
+	(
+		cd "$WORK"
+		env PATH="$FAKEBIN:$PATH" OFFSITE_LOG="$LOG" \
+		VAKT_BACKUP_DIR="$OUT" VAKT_SECRET_KEY="" VAKT_BACKUP_OFFSITE_CMD="" \
+		VAKT_BACKUP_NOTIFY_CMD="echo \"\$MESSAGE\" > '$MARK'" \
+		BACKUP_DEST_TYPE=sftp BACKUP_DEST_HOST=sftp.invalid BACKUP_DEST_USER=u BACKUP_DEST_PASS=p \
+		BACKUP_DEST_REMOTE_PATH=/vakt "$@" \
+		bash "$STUBS/backup-cron.sh" run >"$WORK/cycle-sftp-$name.out" 2>&1
+	) || true
+}
+
+run_sftp ohne-schluessel BACKUP_DEST_HOST_KEY=
+grep -q "^rclone copy" "$LOG" && fail "sftp ohne Host-Schlüssel: Upload lief trotzdem ($(cat "$LOG"))"
+[ -f "$MARK" ] || fail "sftp ohne Host-Schlüssel: keine Fehlermeldung an den Benachrichtigungs-Hook"
+grep -q "Host-Schlüssel" "$MARK" || fail "sftp ohne Host-Schlüssel: Meldung nennt den Grund nicht ($(cat "$MARK"))"
+grep -q "ssh-keyscan" "$MARK" || fail "sftp ohne Host-Schlüssel: Meldung nennt den Weg (ssh-keyscan) nicht ($(cat "$MARK"))"
+pass "sftp ohne Host-Schlüssel: kein Upload, Meldung erklärt ssh-keyscan"
+
+run_sftp unsinn "BACKUP_DEST_HOST_KEY=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+grep -q "^rclone copy" "$LOG" && fail "sftp mit Fingerprint statt Schlüssel: Upload lief trotzdem"
+grep -q "Host-Schlüssel" "$MARK" || fail "sftp mit Fingerprint: Meldung nennt den Grund nicht"
+pass "sftp mit Fingerprint statt Schlüssel: kein Upload"
+
+run_sftp port22 "BACKUP_DEST_HOST_KEY=sftp.invalid $TEST_HOST_KEY"
+grep -q "^rclone copy" "$LOG" || fail "sftp mit Host-Schlüssel: kein Upload ($(cat "$WORK/cycle-sftp-port22.out"))"
+grep -qxF "known_hosts: sftp.invalid $TEST_HOST_KEY" "$LOG" \
+	|| fail "sftp: known_hosts-Zeile falsch ($(grep known_hosts "$LOG" | head -1))"
+[ -f "$MARK" ] && fail "sftp mit Host-Schlüssel meldete einen Fehler: $(cat "$MARK")"
+pass "sftp mit Host-Schlüssel: rclone bekommt known_hosts mit Host und Schlüssel"
+
+run_sftp port2222 BACKUP_DEST_PORT=2222 "BACKUP_DEST_HOST_KEY=$TEST_HOST_KEY"
+grep -qxF "known_hosts: [sftp.invalid]:2222 $TEST_HOST_KEY" "$LOG" \
+	|| fail "sftp Port 2222: known_hosts-Zeile falsch ($(grep known_hosts "$LOG" | head -1))"
+pass "sftp mit anderem Port: known_hosts-Zeile [host]:port"
 
 echo "ALL TESTS PASSED"

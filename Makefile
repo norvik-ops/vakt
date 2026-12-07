@@ -1,4 +1,4 @@
-.PHONY: kernwege dev api-local frontend-local stop stop-local test lint build migrate seed seed-local backup public-mirror rotate-key install-hooks test-restore test-backup test-deploy-gate test-backup-wiring test-offsite-order
+.PHONY: kernwege dev api-local frontend-local stop stop-local test lint build migrate seed seed-local backup public-mirror rotate-key install-hooks test-restore test-backup test-deploy-gate test-backup-wiring test-offsite-order test-backup-sftp
 
 # Lokale Overrides fuer interne Ops-Ziele (z.B. BILLING_HOST). Gitignored und NICHT
 # im oeffentlichen Mirror — Infra-Namen gehoeren nicht ins Kunden-Repo.
@@ -95,6 +95,7 @@ test:
 	bash scripts/backup_cron_test.sh
 	bash scripts/update_artifacts_test.sh
 	bash scripts/backup_restore_wiring_test.sh
+	bash scripts/backup_sftp_hostkey_test.sh
 	@for t in $(INTERNAL_TEST_SUITES); do echo "bash $$t"; bash "$$t" || exit 1; done
 	@echo "interner Sites-Stack: $(words $(INTERNAL_TEST_SUITES))/$(words $(INTERNAL_TEST_SUITES_EXPECTED)) Suiten gelaufen · skipped: $(words $(INTERNAL_TEST_SUITES_MISSING)) $(INTERNAL_TEST_SUITES_MISSING)"
 
@@ -120,6 +121,9 @@ test-deploy-gate: ## R1-29-O01: vakt-deploy.sh SSH command gate (injection + dis
 
 test-backup-wiring: ## ESK-7: Kunden-Backup-/Restore-Weg gegen echtes Postgres (braucht Docker)
 	@bash scripts/backup_restore_wiring_test.sh
+
+test-backup-sftp: ## Off-Site sftp: Upload nur mit passendem Host-Schluessel, gegen echten SFTP-Container (braucht Docker + Netz)
+	@bash scripts/backup_sftp_hostkey_test.sh
 
 test-offsite-order: ## ESK-7: Retention darf nicht vor der Mindestgroessen-Assertion laufen
 	@$(call internal_only,infra/server/scripts/backup-offsite_test.sh)

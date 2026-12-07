@@ -169,6 +169,7 @@ interface OrgBackupDest {
   has_secret_key: boolean
   host: string
   port: number
+  host_key: string // sftp: pinned public host key of the server
   cmd: string
 }
 
@@ -2130,6 +2131,8 @@ function BackupDestSection() {
   // sftp
   const [host, setHost] = useState('')
   const [port, setPort] = useState('22')
+  const [hostKey, setHostKey] = useState('')
+  const [hostKeyMissing, setHostKeyMissing] = useState(false)
   // custom
   const [cmd, setCmd] = useState('')
   const [saved, setSaved] = useState(false)
@@ -2146,10 +2149,18 @@ function BackupDestSection() {
     setAccessKey(data.access_key || '')
     setHost(data.host || '')
     setPort(data.port ? String(data.port) : '22')
+    setHostKey(data.host_key || '')
     setCmd(data.cmd || '')
   }, [data])
 
   function handleSave() {
+    // Ohne Host-Schlüssel prüft rclone den SFTP-Server nicht — ein
+    // Man-in-the-Middle bekäme das Passwort. Der Server lehnt es ebenfalls ab.
+    if (type === 'sftp' && !hostKey.trim()) {
+      setHostKeyMissing(true)
+      return
+    }
+    setHostKeyMissing(false)
     update.mutate(
       {
         type,
@@ -2164,6 +2175,7 @@ function BackupDestSection() {
         secret_key: secretKey || undefined,
         host,
         port: parseInt(port, 10) || 22,
+        host_key: type === 'sftp' ? hostKey : '',
         cmd,
       },
       {
@@ -2277,6 +2289,23 @@ function BackupDestSection() {
               <Label className="text-xs">{t('settingsPage.backupDestRemotePathLabel')}</Label>
               <Input className="h-8 text-sm font-mono text-xs" placeholder="/home/backup-user/vakt-backups/" value={remotePath} onChange={(e) => { setRemotePath(e.target.value) }} />
             </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs" htmlFor="backup-dest-host-key">{t('settingsPage.backupDestHostKeyLabel')}</Label>
+              <textarea
+                id="backup-dest-host-key"
+                data-testid="backup-dest-host-key"
+                className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs resize-none"
+                rows={2}
+                placeholder="backup.example.com ssh-ed25519 AAAAC3Nza…"
+                value={hostKey}
+                aria-invalid={hostKeyMissing}
+                onChange={(e) => { setHostKey(e.target.value); setHostKeyMissing(false) }}
+              />
+              <p className="text-[11px] text-secondary">{t('settingsPage.backupDestHostKeyHint')}</p>
+              {hostKeyMissing && (
+                <p className="text-[11px] text-destructive" role="alert">{t('settingsPage.backupDestHostKeyRequired')}</p>
+              )}
+            </div>
           </>
         )}
 
@@ -2294,8 +2323,14 @@ function BackupDestSection() {
           </div>
         )}
 
+        {update.isError && (
+          <p className="text-xs text-destructive" role="alert">
+            {t('settingsPage.backupDestSaveError', { error: update.error.message })}
+          </p>
+        )}
+
         <div className="flex justify-end">
-          <Button size="sm" onClick={handleSave} disabled={update.isPending}>
+          <Button size="sm" data-testid="backup-dest-save" onClick={handleSave} disabled={update.isPending}>
             {saved ? t('settingsPage.saved') : update.isPending ? t('settingsPage.saving') : t('settingsPage.save')}
           </Button>
         </div>
