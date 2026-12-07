@@ -371,11 +371,17 @@ docker run -d --name "$PG_NAME" --network "$NET_NAME" \
 
 # 90 s statt 60: die Suite startet mehrere Container hintereinander, und unter
 # Last braucht die Initialisierung des offiziellen Images laenger.
+# -h 127.0.0.1: Das offizielle Image faehrt beim ersten Start einen TEMPORAEREN
+# Server nur auf dem Unix-Socket hoch (initdb + Init-Skripte), stoppt ihn und
+# startet dann den echten. Ein pg_isready ueber den Socket trifft den temporaeren,
+# meldet "bereit", und die naechste Abfrage faellt in die Neustart-Luecke (gemessen
+# 2026-12-06: 3 von 3 Laeufen rot, "binnen 90 s nicht bereit" nach 2 s). Ueber TCP
+# antwortet erst der echte Server.
 for _ in $(seq 1 90); do
-	docker exec "$PG_NAME" pg_isready -U vakt >/dev/null 2>&1 && break
+	docker exec "$PG_NAME" pg_isready -h 127.0.0.1 -U vakt >/dev/null 2>&1 && break
 	sleep 1
 done
-docker exec "$PG_NAME" pg_isready -U vakt >/dev/null 2>&1 || {
+docker exec "$PG_NAME" pg_isready -h 127.0.0.1 -U vakt >/dev/null 2>&1 || {
 	# Ueber den regulaeren Zaehler + die Zusammenfassung austreten, nicht per nacktem
 	# `exit 1`: sonst fehlt die ERGEBNIS-Zeile und der Lauf sieht aus wie „abgebrochen"
 	# statt wie „konnte nicht pruefen". Das ist ein UMGEBUNGS-Fehlschlag (Docker unter

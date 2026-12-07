@@ -54,4 +54,73 @@ set -e
 grep -q "backup.sh failed" "$MARKER" || fail "notification message missing"
 pass "failed backup triggers notification hook"
 
+# ── 3: Off-Site-Push lädt Archiv UND Signatur hoch (Kernweg 4) ───────────
+# restore.sh verweigert ein Archiv ohne daneben liegende .sig. Ein geführtes
+# Off-Site-Ziel, das nur das Archiv hochlädt, erzeugt also eine Kopie, die sich
+# nicht wiederherstellen lässt (live belegt 2026-12-06: sftp-Ziel enthielt nur
+# vakt-backup-*.tar.gz, restore.sh brach mit "Signature file not found" ab).
+# Der Test fährt den echten Zyklus aus backup-cron.sh — backup.sh und
+# backup-verify.sh sind Stubs, curl und rclone sind Attrappen, die ihre
+# Argumente protokollieren. Kein Netz, keine Datenbank.
+STUBS="$WORK/stubs"
+FAKEBIN="$WORK/fakebin"
+mkdir -p "$STUBS" "$FAKEBIN"
+cp "$CRON_SH" "$STUBS/backup-cron.sh"
+cat >"$STUBS/backup.sh" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+a="$1/vakt-backup-2026-01-01_00-00-00.tar.gz"
+head -c 4096 /dev/urandom >"$a"
+echo deadbeef >"$a.sig"
+STUB
+printf '#!/usr/bin/env bash\nexit 0\n' >"$STUBS/backup-verify.sh"
+cat >"$FAKEBIN/curl" <<'STUB'
+#!/usr/bin/env bash
+echo "curl $*" >>"$OFFSITE_LOG"
+STUB
+cat >"$FAKEBIN/rclone" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = "obscure" ]; then echo obscured; exit 0; fi
+echo "rclone $*" >>"$OFFSITE_LOG"
+STUB
+chmod +x "$FAKEBIN/curl" "$FAKEBIN/rclone"
+
+for dtype in nextcloud s3 sftp; do
+	OUT="$WORK/out-$dtype"
+	LOG="$WORK/offsite-$dtype.log"
+	: >"$LOG"
+	(
+		cd "$WORK"
+		PATH="$FAKEBIN:$PATH" OFFSITE_LOG="$LOG" \
+		VAKT_BACKUP_DIR="$OUT" VAKT_SECRET_KEY="" VAKT_BACKUP_OFFSITE_CMD="" \
+		BACKUP_DEST_TYPE="$dtype" BACKUP_DEST_URL="https://cloud.invalid/remote.php/dav/files/u" \
+		BACKUP_DEST_USER=u BACKUP_DEST_PASS=p BACKUP_DEST_REMOTE_PATH=/vakt \
+		BACKUP_DEST_BUCKET=b BACKUP_DEST_PREFIX=vakt BACKUP_DEST_HOST=sftp.invalid \
+		bash "$STUBS/backup-cron.sh" run >"$WORK/cycle-$dtype.out" 2>&1
+	) || fail "$dtype: Zyklus endete mit Fehler: $(cat "$WORK/cycle-$dtype.out")"
+	grep -q "ERROR" "$WORK/cycle-$dtype.out" && fail "$dtype: Zyklus meldete einen Fehler: $(cat "$WORK/cycle-$dtype.out")"
+	ARCH="$OUT/vakt-backup-2026-01-01_00-00-00.tar.gz"
+	tr ' ' '\n' <"$LOG" | grep -qxF -- "$ARCH" || fail "$dtype: Archiv wurde nicht hochgeladen ($(cat "$LOG"))"
+	tr ' ' '\n' <"$LOG" | grep -qxF -- "$ARCH.sig" || fail "$dtype: Signatur (.sig) wurde nicht hochgeladen — Off-Site-Kopie wäre nicht wiederherstellbar ($(cat "$LOG"))"
+	pass "$dtype: Off-Site-Push lädt Archiv und .sig hoch"
+done
+
+# ── 4: Scheduler-Container bringt rclone mit (Kernweg 4) ─────────────────
+# Die geführten Ziele s3 und sftp rufen rclone. Das Image postgres:16-alpine hat
+# es nicht; fehlt es im apk-add des Entrypoints, scheitert jeder Push mit
+# "rclone: command not found" (live belegt 2026-12-06). Geprüft wird auch, dass
+# der Start-Check rclone verlangt — sonst fällt das Fehlen erst um 02:00 auf.
+COMPOSE_BACKUP="${SCRIPT_DIR}/../docker-compose.backup.yml"
+# Fortsetzungszeilen (Backslash am Zeilenende) zu einer logischen Zeile verbinden.
+APK_LINE="$(awk '/\\$/ { sub(/\\$/, ""); printf "%s", $0; next } { print }' "$COMPOSE_BACKUP" \
+	| grep -E 'apk add' | grep -vE '^[[:space:]]*#' | head -1)"
+[ -n "$APK_LINE" ] || fail "docker-compose.backup.yml: keine apk-add-Zeile gefunden"
+echo "$APK_LINE" | grep -qE "(^|[[:space:]'\"])rclone([~=<>'\"]|[[:space:]]|;|$)" \
+	|| fail "docker-compose.backup.yml: apk add installiert kein rclone ($APK_LINE)"
+echo "$APK_LINE" | grep -qE 'rclone[~=][0-9]' \
+	|| fail "docker-compose.backup.yml: rclone ohne Versions-Pin ($APK_LINE)"
+grep -E 'for t in ' "$COMPOSE_BACKUP" | grep -qw rclone \
+	|| fail "docker-compose.backup.yml: Start-Check prüft rclone nicht"
+pass "Scheduler-Container installiert rclone (gepinnt) und prüft es beim Start"
+
 echo "ALL TESTS PASSED"

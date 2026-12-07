@@ -71,7 +71,8 @@ off-site → rotieren) statt direkt über `backup.sh`:
 
 Alternativ gibt es einen Opt-in-Container, der den Zeitplan selbst fährt
 (`--profile backup`). **Der braucht einen Internet-Ausgang bei jedem Start** —
-er lädt `gpg`/`openssl` nach, die im Basis-Image fehlen — und läuft in einer
+er lädt `gpg`/`openssl` und `rclone` (für die Off-Site-Ziele `s3`/`sftp`) nach,
+die im Basis-Image fehlen — und läuft in einer
 **Air-Gap-Installation nicht**. Dort ist der Host-Cron oben der richtige Weg.
 Begründung und Details in
 [Konfiguration → Automatische Backups](wiki/configuration.md#automatische-backups-s89-4).
@@ -98,7 +99,10 @@ ist. Die `.tar.gz.sig` muss neben dem Archiv liegen.
 1. Neuen Server provisionieren und Docker + Docker Compose installieren.
 2. `.env`-Datei mit identischen Werten (`VAKT_SECRET_KEY`, `POSTGRES_PASSWORD`,
    usw.) übertragen.
-3. Backup-Datei auf den neuen Server kopieren.
+3. Backup-Datei **und** ihre `.sig` auf den neuen Server kopieren. Kommt das
+   Backup aus dem Off-Site-Ziel, beide Dateien von dort in dasselbe Verzeichnis
+   holen (Nextcloud-Oberfläche, `sftp`, `rclone` …). Ohne `.sig` lehnt
+   `restore.sh` ab.
 4. Stack starten, damit die Datenbank läuft: `docker compose up -d postgres`
 5. Wiederherstellung ausführen (Archiv **und** `.sig` müssen beide vorliegen):
    ```bash

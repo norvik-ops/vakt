@@ -173,6 +173,11 @@ rsync -av /backups/vakt/ backup-server:/mnt/offsite/vakt/
 rclone copy /backups/vakt/ minio:vakt-backups/
 ```
 
+Immer das Archiv **und** die `.tar.gz.sig` übertragen — ohne Signatur lehnt
+`restore.sh` die Wiederherstellung ab. Die geführten Off-Site-Ziele des
+Backup-Wrappers (`scripts/backup-cron.sh`: `nextcloud`, `s3`, `sftp`) laden beide
+Dateien hoch; für einen Restore beide wieder in dasselbe Verzeichnis holen.
+
 ---
 
 ## Skript-Referenz

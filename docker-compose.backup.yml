@@ -79,10 +79,21 @@ services:
         # Versuch, die Liste auf "was fehlt laut command -v" zu kürzen, hat exakt
         # daran den Zyklus NACH dem Schreiben des Archivs zerlegt: die Datei lag da,
         # `find -printf` scheiterte, und der Zyklus meldete "no archive found".
-        if ! apk add --no-cache bash gnupg openssl curl findutils coreutils; then
+        #
+        # rclone: die gefuehrten Off-Site-Ziele s3 und sftp (backup-cron.sh
+        # _run_offsite) rufen rclone. Es fehlte hier — jeder Push scheiterte mit
+        # "rclone: command not found", nur nextcloud (curl) ging (Kernweg 4, live
+        # belegt 2026-12-06). Gepinnt auf 1.75.x aus dem Alpine-Zweig v3.24: das
+        # Basis-Image postgres:16-alpine wandert mit neuen Alpine-Zweigen weiter;
+        # ohne das feste --repository wuerde der Pin nach so einem Sprung nicht mehr
+        # aufloesen und der Container nicht mehr starten. rclone ist ein Go-Binary,
+        # das nur musl braucht — es laeuft auch auf einem neueren Zweig. Pin
+        # anheben = Version und Zweig hier gemeinsam aendern.
+        if ! apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/community \
+            bash gnupg openssl curl findutils coreutils 'rclone~1.75'; then
           echo "[backup] FEHLER: 'apk add' fehlgeschlagen — der Scheduler startet nicht." >&2
           echo "[backup]" >&2
-          echo "[backup] Dieser Container installiert gpg/openssl/curl/findutils BEI JEDEM START" >&2
+          echo "[backup] Dieser Container installiert gpg/openssl/curl/findutils/rclone BEI JEDEM START" >&2
           echo "[backup] von dl-cdn.alpinelinux.org. Zwei Ursachen sind haeufig:" >&2
           echo "[backup]   1. Kein Ausgang ins Netz — das Netzwerk 'egress' fehlt am Service" >&2
           echo "[backup]      (docker-compose.backup.yml); db-net und app-net sind internal:true." >&2
@@ -100,7 +111,7 @@ services:
         # `find` die Option kann, die der Aufrufer benutzt. Ein fehlendes Werkzeug
         # erst um 02:00 im Cron-Log zu entdecken, ist die stille Variante dieses
         # Fehlers, und ein Werkzeug, das da ist aber anders kann, die noch stillere.
-        for t in gpg openssl pg_dump bash find; do
+        for t in gpg openssl pg_dump bash find rclone; do
           command -v "$$t" >/dev/null 2>&1 || { echo "[backup] FEHLER: $$t fehlt nach der Installation" >&2; exit 1; }
         done
         find /backups -maxdepth 0 -printf '' 2>/dev/null || { echo "[backup] FEHLER: find kennt -printf nicht (findutils fehlt) — backup-cron.sh koennte das Archiv nicht finden" >&2; exit 1; }
