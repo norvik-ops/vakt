@@ -6,6 +6,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+---
+## [0.46.14] — 2026-12-07
+
 ### Behoben
 - **Audit-PDFs: nicht anwendbare Kontrollen erscheinen nicht mehr als Lücke.** Eine in der SoA
   ausgeschlossene Kontrolle stand in der Lückenliste der Compliance-Übersicht als „Kein Nachweis“
