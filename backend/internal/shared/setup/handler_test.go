@@ -156,3 +156,15 @@ func TestSetupInput_Validation(t *testing.T) {
 	})
 	assert.Error(t, err)
 }
+
+// In the public demo the first-run setup never applies — without the demo flag
+// a fresh demo instance (no org yet) sent every visitor to /setup.
+func TestGetStatus_DemoModeReportsComplete(t *testing.T) {
+	h := (&Handler{db: nil}).WithDemoMode(true)
+	e := echo.New()
+	rec := httptest.NewRecorder()
+	c := e.NewContext(httptest.NewRequest(http.MethodGet, "/api/v1/setup/status", nil), rec)
+	assert.NoError(t, h.GetStatus(c))
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.JSONEq(t, `{"setup_complete":true}`, rec.Body.String())
+}

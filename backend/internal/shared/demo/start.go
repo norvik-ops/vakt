@@ -21,13 +21,71 @@ type StartHandler struct {
 	db           *pgxpool.Pool
 	masterKeyHex string
 	authSvc      *auth.Service
+	maxOrgs      int
+	lifetime     time.Duration
 }
+
+// DefaultMaxOrgs is the default cap on demo orgs that exist at the same time
+// (VAKT_DEMO_MAX_ORGS).
+const DefaultMaxOrgs = 50
+
+// BusyMessage is what a visitor sees when the cap is reached.
+const BusyMessage = "Die Demo ist gerade ausgelastet. Bitte versuche es in ein paar Minuten erneut."
 
 // NewStartHandler constructs a StartHandler. authSvc may be nil — only the
 // Start endpoint is usable in that case; Login requires the auth service to
-// issue Paseto tokens.
-func NewStartHandler(db *pgxpool.Pool, masterKeyHex string, authSvc *auth.Service) *StartHandler {
-	return &StartHandler{db: db, masterKeyHex: masterKeyHex, authSvc: authSvc}
+// issue Paseto tokens. maxOrgs caps how many ephemeral demo orgs may exist at
+// once; a value <= 0 falls back to DefaultMaxOrgs.
+func NewStartHandler(db *pgxpool.Pool, masterKeyHex string, authSvc *auth.Service, maxOrgs int, lifetime time.Duration) *StartHandler {
+	if maxOrgs <= 0 {
+		maxOrgs = DefaultMaxOrgs
+	}
+	if lifetime <= 0 {
+		lifetime = DefaultSessionLifetime
+	}
+	return &StartHandler{db: db, masterKeyHex: masterKeyHex, authSvc: authSvc, maxOrgs: maxOrgs, lifetime: lifetime}
+}
+
+// atCapacity reports whether the instance already holds maxOrgs ephemeral demo
+// orgs. Every org counts until the cleanup removes it, expired or not, because
+// it still occupies the database and the disk.
+//
+// This is only the cheap early exit that spares a full instance the bcrypt
+// work. The hard cap sits in demoseed.RunEphemeral: a pg_advisory_xact_lock in
+// the seed transaction serialises count and insert, so parallel requests cannot
+// overshoot it (ErrCapacity → the same 503 via capacityResponse).
+func (h *StartHandler) atCapacity(ctx context.Context) (bool, error) {
+	var n int
+	// orgid-lint: global — zaehlt die ephemeren Demo-Orgs der ganzen Instanz
+	if err := h.db.QueryRow(ctx, `SELECT COUNT(*) FROM organizations WHERE slug ~ $1`,
+		ephemeralSlugPattern).Scan(&n); err != nil {
+		return false, err
+	}
+	return n >= h.maxOrgs, nil
+}
+
+// refuseWhenFull answers 503 DEMO_CAPACITY_REACHED when the cap is reached and
+// reports whether it did. A failed count is treated as full: refusing one
+// visitor is cheaper than seeding without a limit.
+func (h *StartHandler) refuseWhenFull(ctx context.Context, c echo.Context) (bool, error) {
+	full, err := h.atCapacity(ctx)
+	if err != nil {
+		log.Error().Err(err).Msg("demo: capacity check failed")
+		full = true
+	}
+	if !full {
+		return false, nil
+	}
+	return true, capacityResponse(c)
+}
+
+// capacityResponse is the 503 a visitor gets when the demo is full.
+func capacityResponse(c echo.Context) error {
+	c.Response().Header().Set("Retry-After", "300")
+	return c.JSON(http.StatusServiceUnavailable, map[string]string{
+		"error": BusyMessage,
+		"code":  "DEMO_CAPACITY_REACHED",
+	})
 }
 
 // Start creates an ephemeral demo org and returns the pre-fill credentials for the login form.
@@ -45,7 +103,14 @@ func (h *StartHandler) Start(c echo.Context) error {
 	ctx, cancel := context.WithTimeout(c.Request().Context(), 60*time.Second)
 	defer cancel()
 
-	sess, err := runEphemeralWithRetry(ctx, h.db, h.masterKeyHex)
+	if refused, err := h.refuseWhenFull(ctx, c); refused {
+		return err
+	}
+
+	sess, err := runEphemeralWithRetry(ctx, h.db, h.masterKeyHex, h.maxOrgs)
+	if errors.Is(err, demoseed.ErrCapacity) {
+		return capacityResponse(c)
+	}
 	if err != nil {
 		log.Error().Err(err).Msg("demo: RunEphemeral failed")
 		return c.JSON(http.StatusInternalServerError, map[string]string{
@@ -77,7 +142,7 @@ func (h *StartHandler) Start(c echo.Context) error {
 		"admin_password":   sess.AdminPassword,
 		"analyst_email":    analystEmail,
 		"analyst_password": sess.AnalystPassword,
-		"expires_in":       4 * 60 * 60, // 4h in seconds; cleanup job purges thereafter
+		"expires_in":       int(h.lifetime.Seconds()), // cleanup removes the org thereafter
 	})
 }
 
@@ -101,7 +166,14 @@ func (h *StartHandler) Login(c echo.Context) error {
 	ctx, cancel := context.WithTimeout(c.Request().Context(), 60*time.Second)
 	defer cancel()
 
-	sess, err := runEphemeralWithRetry(ctx, h.db, h.masterKeyHex)
+	if refused, err := h.refuseWhenFull(ctx, c); refused {
+		return err
+	}
+
+	sess, err := runEphemeralWithRetry(ctx, h.db, h.masterKeyHex, h.maxOrgs)
+	if errors.Is(err, demoseed.ErrCapacity) {
+		return capacityResponse(c)
+	}
 	if err != nil {
 		log.Error().Err(err).Msg("demo: RunEphemeral failed")
 		return c.JSON(http.StatusInternalServerError, map[string]string{
@@ -188,8 +260,8 @@ func isTransientSeedError(err error) bool {
 // runEphemeralWithRetry calls demoseed.RunEphemeral, retrying once on transient
 // DB errors (pool exhaustion, deadlock, timeout). The 60-second context from
 // the HTTP handler wraps both attempts combined.
-func runEphemeralWithRetry(ctx context.Context, db *pgxpool.Pool, masterKeyHex string) (*demoseed.EphemeralSession, error) {
-	sess, err := demoseed.RunEphemeral(ctx, db, masterKeyHex)
+func runEphemeralWithRetry(ctx context.Context, db *pgxpool.Pool, masterKeyHex string, maxOrgs int) (*demoseed.EphemeralSession, error) {
+	sess, err := demoseed.RunEphemeral(ctx, db, masterKeyHex, maxOrgs)
 	if err == nil {
 		return sess, nil
 	}
@@ -202,7 +274,7 @@ func runEphemeralWithRetry(ctx context.Context, db *pgxpool.Pool, masterKeyHex s
 		return nil, ctx.Err()
 	case <-time.After(time.Second):
 	}
-	return demoseed.RunEphemeral(ctx, db, masterKeyHex)
+	return demoseed.RunEphemeral(ctx, db, masterKeyHex, maxOrgs)
 }
 
 // RegisterStart registers the demo/start endpoint.

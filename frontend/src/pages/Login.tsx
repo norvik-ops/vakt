@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { Spinner } from '../components/Spinner'
 import { Building2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { apiFetch, setSessionId, setCsrfToken } from '../api/client'
+import { apiFetch, ApiError, setSessionId, setCsrfToken } from '../api/client'
 import { useAuthStore } from '../shared/stores/auth'
 import { useDemoMode } from '../shared/hooks/useDemoMode'
 import { toast } from '../shared/hooks/useToast'
@@ -33,6 +33,17 @@ type DemoRole = { label: string; role: 'admin' | 'analyst' }
  * retype these from paper; everything else about the string is the secret.
  */
 const BACKUP_CODE_RE = /^[0-9A-F]{4}-?[0-9A-F]{4}$/
+
+type DemoErrorKey = 'auth.demoBusy' | 'auth.demoUnavailable'
+
+/**
+ * Which message a failed demo start shows. 503 means the instance holds as
+ * many demo sessions as it allows (VAKT_DEMO_MAX_ORGS) — that is "come back in
+ * a few minutes", not "the demo is broken".
+ */
+export function demoErrorKey(err: unknown): DemoErrorKey {
+  return err instanceof ApiError && err.status === 503 ? 'auth.demoBusy' : 'auth.demoUnavailable'
+}
 
 /**
  * R1-14cA-03 — build the /auth/2fa/login-verify body for whatever the user
@@ -81,7 +92,7 @@ export default function Login() {
   const [email, setEmail] = useState('')
   const [ssoEnabled, setSsoEnabled] = useState(false)
   const [demoStarting, setDemoStarting] = useState<DemoRole['role'] | null>(null)
-  const [demoError, setDemoError] = useState(false)
+  const [demoError, setDemoError] = useState<DemoErrorKey | null>(null)
 
   // Demo roles are static — no need to fetch /demo/start on mount any more.
   // The actual session is created server-side when the user clicks the role
@@ -104,7 +115,7 @@ export default function Login() {
 
   async function handleDemoLogin(role: DemoRole['role']) {
     setDemoStarting(role)
-    setDemoError(false)
+    setDemoError(null)
     try {
       const data = await apiFetch<LoginResponse>('/demo/login', {
         method: 'POST',
@@ -116,9 +127,10 @@ export default function Login() {
       }
       setCsrfToken(data.csrf_token)
       navigate('/')
-    } catch {
-      setDemoError(true)
-      toast(t('auth.demoUnavailable'), { variant: 'error', duration: 10000 })
+    } catch (err) {
+      const key = demoErrorKey(err)
+      setDemoError(key)
+      toast(t(key), { variant: 'error', duration: 10000 })
     } finally {
       setDemoStarting(null)
     }
@@ -358,7 +370,7 @@ export default function Login() {
                 ))}
                 {demoError && (
                   <div className="space-y-1.5">
-                    <p className="text-xs text-red-500">{t('auth.demoUnavailable')}</p>
+                    <p className="text-xs text-red-500">{t(demoError)}</p>
                     <a
                       href="https://github.com/norvik-ops/vakt/blob/main/docs/guides/getting-started.md"
                       target="_blank"

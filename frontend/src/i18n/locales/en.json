@@ -2158,9 +2158,10 @@
     "orSeparator": "or",
     "demoCredentials": "Demo Credentials",
     "demoHint": "Click on an account to log in instantly.",
-    "demoDisclaimer": "This is a public demo instance. All data is reset after 4 hours. Please do not enter real or sensitive data. Vakt accepts no liability for data entered.",
+    "demoDisclaimer": "This is a public demo instance. All data is deleted after 4 hours. Please do not enter real or sensitive data. Vakt accepts no liability for data entered.",
     "demoPreparing": "Preparing demo…",
     "demoUnavailable": "Demo currently unavailable — please try again shortly or install Vakt locally.",
+    "demoBusy": "The demo is busy right now. Please try again in a few minutes.",
     "demoUnavailableInstall": "Install Vakt locally →",
     "forgotPasswordTitle": "Reset Password",
     "forgotPasswordDesc": "Enter your email address. We will send you a link to reset your password.",
@@ -2629,8 +2630,8 @@
   },
   "demo": {
     "banner": "Demo Environment",
-    "description": "Your own session with sample data — 4 h lifetime.",
-    "fullBanner": "Demo Environment — Your own session with sample data, 4 h lifetime. Login credentials are generated and shown on the sign-in page.",
+    "description": "Public demo – do not enter real data, deleted after 4 hours.",
+    "fullBanner": "Public demo – do not enter real data, deleted after 4 hours. Every visit gets its own environment with sample data.",
     "close": "Close"
   },
   "backup": {

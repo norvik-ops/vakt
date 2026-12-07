@@ -135,7 +135,9 @@ VAKT_FORCE_SECURE_COOKIES=true            # Produktion hinter HTTPS-Proxy
 | `APP_VERSION` | — | `0.1.0` | Versionsnummer. Wird im `/health`-Endpunkt zurückgegeben. |
 | `VAKT_MODULES_ENABLED` | — | `vaktcomply` | Aus Kompatibilitätsgründen weiter gelesen. Vakt Comply ist das einzige Modul und immer aktiv; die früheren Module `vaktscan`, `vaktvault`, `vaktaware`, `vaktprivacy`, `vakthr` sind archiviert und lösen beim Start eine Warnung aus. Siehe [Archivierte Module](#archivierte-module). |
 | `AUTO_MIGRATE` | — | `false` | Wenn `true`, führt der API-Container beim Start automatisch ausstehende Datenbankmigrationen aus. |
-| `VAKT_DEMO` | — | `false` | Wenn `true`: Beispieldaten + öffentlich erreichbarer `/api/v1/demo/start`-Endpoint. **Nur für Test-/Demo-Umgebungen — niemals mit echten Compliance-Daten.** |
+| `VAKT_DEMO` | — | `false` | Wenn `true`: Beispieldaten + öffentlich erreichbarer `/api/v1/demo/start`-Endpoint. **Nur für Test-/Demo-Umgebungen — niemals mit echten Compliance-Daten.** Schreibzugriffe sind dann auf eine Allowlist beschränkt (siehe [Demo-Modus](demo-mode.md)). |
+| `VAKT_DEMO_MAX_ORGS` | — | `50` | Nur bei `VAKT_DEMO=true`: Höchstzahl gleichzeitig bestehender Demo-Orgs. Darüber antwortet `/demo/login` mit 503 „Demo gerade ausgelastet". |
+| `VAKT_DEMO_SESSION_HOURS` | — | `4` | Nur bei `VAKT_DEMO=true`: Lebensdauer einer Demo-Org in Stunden, danach werden Org, Konten und Uploads gelöscht. Höchstens 4 — die Login-Seite verspricht „nach 4 Stunden gelöscht"; größere Werte werden auf 4 gekappt. |
 | `VAKT_FRONTEND_URL` | — | `http://localhost:5173` | Öffentlich erreichbare URL des Frontends. Wird für E-Mail-Links in Benachrichtigungen und Policy-Akzeptanz-E-Mails verwendet. In Produktion auf die echte Domain setzen. |
 | `VAKT_UPLOAD_DIR` | — | `/data/uploads` | Verzeichnis für hochgeladene Dateien (Evidence-Anhänge). Im Docker-Compose-Stack als Volume `uploads_data` gemountet — nicht als Host-Pfad ändern. |
 | `VAKT_WORKER_CONCURRENCY` | — | `8` | Anzahl paralleler Asynq-Hintergrund-Jobs im Worker-Container. Bei vielen gleichzeitigen Reports ggf. erhöhen, auf kleinen VMs senken. |

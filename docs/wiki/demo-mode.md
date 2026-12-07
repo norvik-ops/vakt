@@ -77,18 +77,21 @@ Im Demo-Modus (`VAKT_DEMO=true`) wird **bei jedem Aufruf der Login-Seite automat
    - Analyst-User: `analyst@demo-a3f2b1c9.demo`, **Random 16-hex-char Passwort**
 3. Response: `{admin_email, admin_password, analyst_email, analyst_password, expires_in: 14400}`. Klartext-Passwörter kommen genau einmal über die Leitung — in der DB existieren nur Bcrypt-Hashes (Cost 12).
 4. Frontend befüllt die Login-Form damit, Visitor klickt sich rein.
-5. Cleanup-Job löscht die Org **nach 4 Stunden** (`internal/shared/demo/cleanup.go`).
+5. Das Aufräumen löscht die Org **nach 4 Stunden** (`internal/shared/demo/cleanup.go`) — samt Benutzerkonten und hochgeladenen Dateien.
 
-**Was Demo-Credentials NICHT sind:**
-- `admin@vakt.local / admin1234` — das war ein alter statischer Seed (9 Zeichen, < Mindestlänge 10)
-- Irgendein anderer hardcoded Default
+**Was Demo-Credentials NICHT sind:** irgendein fester, im Code oder in der Doku stehender Login.
+Ältere Releases legten zusätzlich eine geteilte Org `demo` mit festem Login an. Das passiert seit
+2026-12 nicht mehr; ist sie aus einer alten Datenbank noch da, sperrt der Start im Demo-Modus
+ihren Login. Alle Konten dieser Org verlieren das bekannte Passwort (zufälliger Hash, pw_version erhöht, Refresh-Sitzungen gelöscht); Konten ohne weitere Mitgliedschaft werden zusätzlich deaktiviert. Erkannt wird die Org an Slug `demo` UND dem Namen aus dem alten Seed; danach wird sie umbenannt, damit das nur einmal passiert.
 
 Die Credentials erscheinen **immer dynamisch** in der UI / im API-Response von `/demo/start`. Wer in Doku oder Tutorials feste Demo-Credentials nennt, dokumentiert einen Bug. Hintergrund + Design-Entscheidung: ADR-0015 (Entwicklungs-Repo).
 
 **Schutzmechanismen:**
 - `POST /api/v1/demo/start` ist rate-limited auf 10 Requests pro 5-Minuten-Fenster pro IP (Fixed-Window), um DB-Flooding zu verhindern.
-- Cleanup-Job läuft alle 15 Min, löscht Demo-Orgs deren `created_at < NOW() - INTERVAL '4 hours'`. Effektive Lebensdauer einer Demo-Session: zwischen 4 h und 4 h 15 min.
-- Demo-Modus deaktiviert keine Produktiv-Features im Code — die Trennung passiert ausschließlich über `cfg.DemoSeed`. Niemals `VAKT_DEMO=true` auf Produktiv-Instanzen mit echten Compliance-Daten.
+- Das Aufräumen läuft im API-Prozess alle 10 Minuten (nur dort ist das Upload-Volume eingehängt). Es löscht Demo-Orgs (Slug genau `demo-` + 8 Hex-Zeichen), die älter als `VAKT_DEMO_SESSION_HOURS` sind (Standard 4, höchstens 4 — die UI verspricht 4 h), dazu ihre Benutzerkonten und ihre Upload-Ordner (`<VAKT_UPLOAD_DIR>/evidence/<org-id>`). Effektive Lebensdauer: 4 h bis 4 h 10 min.
+- **Obergrenze:** Höchstens `VAKT_DEMO_MAX_ORGS` Demo-Orgs gleichzeitig (Standard 50). Darüber antwortet `/demo/login` mit 503 `DEMO_CAPACITY_REACHED`, die Login-Seite zeigt „Die Demo ist gerade ausgelastet". Die Grenze ist hart: Zählen und Anlegen laufen unter einer Advisory-Sperre in derselben Transaktion.
+- **Allowlist für Schreibzugriffe:** Im Demo-Modus sind nur die Schreib-Routen in `demo.AllowedWrites` (`internal/shared/demo/middleware.go`) erlaubt — im Kern die ISMS-Arbeit in der eigenen Org. Alles andere antwortet 403 `DEMO_RESTRICTED`, darunter KI-/SMTP-/Backup-Einstellungen, Integrationen, Webhooks, API-Keys, SCIM, SSO, Lizenz, Einladungen, Setup und alles, was ausgehende Verbindungen zu einer vom Besucher gewählten Adresse auslöst. Neue Schreib-Routen sind in der Demo automatisch gesperrt, bis sie bewusst aufgenommen werden.
+- Ohne `VAKT_DEMO=true` greift nichts davon — die Trennung passiert ausschließlich über `cfg.DemoSeed`. Niemals `VAKT_DEMO=true` auf Produktiv-Instanzen mit echten Compliance-Daten.
 
 ---
 

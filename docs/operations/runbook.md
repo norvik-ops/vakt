@@ -298,7 +298,7 @@ docker compose logs vakt-api | grep -E "migration|error|fatal"
 - `VAKT_DEMO=true` nicht gesetzt → `.env` prüfen
 - PostgreSQL-Connection-Problem → siehe "DB Connection refused"
 
-> Demo-Login-Credentials sind **niemals statisch** — sie werden pro Session ephemer generiert und laufen nach 4 Stunden ab. `admin@vakt.local / admin1234` o.ä. sind keine gültigen Credentials.
+> Demo-Login-Credentials sind **niemals statisch** — sie werden pro Session ephemer generiert und laufen nach 4 Stunden ab. `<fester Demo-Login> / <festes Passwort>` o.ä. sind keine gültigen Credentials.
 
 ---
 
