@@ -2158,9 +2158,10 @@
     "orSeparator": "of",
     "demoCredentials": "Demo-inloggegevens",
     "demoHint": "Klik op een account om direct in te loggen.",
-    "demoDisclaimer": "Dit is een openbare demo-instantie. Alle gegevens worden na 4 uur teruggezet. Voer geen echte of gevoelige gegevens in. Vakt aanvaardt geen aansprakelijkheid voor ingevoerde gegevens.",
+    "demoDisclaimer": "Dit is een openbare demo-instantie. Alle gegevens worden na 4 uur verwijderd. Voer geen echte of gevoelige gegevens in.",
     "demoPreparing": "Demo wordt voorbereid…",
     "demoUnavailable": "Demo momenteel niet beschikbaar — probeer het binnenkort opnieuw of installeer Vakt lokaal.",
+    "demoBusy": "De demo is momenteel vol. Probeer het over een paar minuten opnieuw.",
     "demoUnavailableInstall": "Vakt lokaal installeren →",
     "forgotPasswordTitle": "Wachtwoord opnieuw instellen",
     "forgotPasswordDesc": "Voer uw e-mailadres in. We sturen u een link om uw wachtwoord opnieuw in te stellen.",
@@ -2629,8 +2630,8 @@
   },
   "demo": {
     "banner": "Demo-omgeving",
-    "description": "Eigen sessie met voorbeeldgegevens — 4 u levensduur.",
-    "fullBanner": "Demo-omgeving — Eigen sessie met voorbeeldgegevens, 4 u levensduur. Inloggegevens worden gegenereerd en op de inlogpagina getoond.",
+    "description": "Openbare demo – voer geen echte gegevens in, wordt na 4 uur verwijderd.",
+    "fullBanner": "Openbare demo – voer geen echte gegevens in, wordt na 4 uur verwijderd. Elk bezoek krijgt een eigen omgeving met voorbeeldgegevens.",
     "close": "Sluiten"
   },
   "backup": {

@@ -19,6 +19,17 @@ import (
 type Handler struct {
 	db       *pgxpool.Pool
 	validate *validator.Validate
+	demoMode bool
+}
+
+// WithDemoMode marks the instance as the public demo (VAKT_DEMO=true). There
+// the first-run setup never applies: visitors get ephemeral orgs, and POST
+// /setup is refused by the demo guard. Without this the login page of a fresh
+// demo instance would redirect every visitor to a setup form that cannot be
+// submitted.
+func (h *Handler) WithDemoMode(on bool) *Handler {
+	h.demoMode = on
+	return h
 }
 
 // NewHandler constructs a setup Handler.
@@ -54,6 +65,9 @@ type StatusResponse struct {
 // It returns whether initial setup has been completed, allowing the frontend
 // to decide whether to redirect the user to /setup.
 func (h *Handler) GetStatus(c echo.Context) error {
+	if h.demoMode {
+		return c.JSON(http.StatusOK, StatusResponse{Complete: true})
+	}
 	complete, err := IsSetupComplete(c.Request().Context(), h.db)
 	if err != nil {
 		log.Error().Err(err).Msg("setup status check failed")

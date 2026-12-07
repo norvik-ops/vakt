@@ -207,7 +207,7 @@ func registerRoutes(lifecycleCtx context.Context, e *echo.Echo, internal *echo.E
 	// the instance is never locked out, while the write stays tightly bounded.
 	setupPostLimiter := sharedmw.IPRateLimitRedis(rdb, "setup", 5, 5*time.Minute, true)
 	setupStatusLimiter := sharedmw.IPRateLimitRedis(rdb, "setup_status", 60, time.Minute, false)
-	setupHandler := setup.NewHandler(pool)
+	setupHandler := setup.NewHandler(pool).WithDemoMode(cfg.DemoSeed)
 	setup.Register(api.Group("/setup", setupStatusLimiter), setupHandler, setupPostLimiter)
 	log.Info().Msg("setup routes registered")
 
@@ -784,9 +784,15 @@ func registerRoutes(lifecycleCtx context.Context, e *echo.Echo, internal *echo.E
 		// would let a client bypass the limit by hitting different pods (SCALE-007).
 		// Fails open when Redis is unavailable to keep the demo accessible.
 		demoStartRateLimiter := sharedmw.DemoStartRateLimiter(rdb)
-		demoStartHandler := demo.NewStartHandler(pool, cfg.SecretKey, authSvc)
+		demoLifetime := demo.SessionLifetimeFromHours(cfg.DemoSessionHours)
+		demoStartHandler := demo.NewStartHandler(pool, cfg.SecretKey, authSvc, cfg.DemoMaxOrgs, demoLifetime)
 		demo.RegisterStart(api.Group("/demo", demoStartRateLimiter), demoStartHandler)
-		log.Info().Msg("demo start route registered")
+		log.Info().Int("max_orgs", cfg.DemoMaxOrgs).Dur("session_lifetime", demoLifetime).Msg("demo start route registered")
+
+		// Expired demo sessions are removed here, in the API process, because only
+		// `api` mounts the upload volume — the worker could delete the rows but
+		// not the files (docker-compose.yml, uploads_data).
+		go demo.RunCleanupLoop(lifecycleCtx, pool, cfg.UploadDir, demoLifetime)
 	}
 
 	// Billing lives in its own process now (cmd/billing).

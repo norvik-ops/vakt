@@ -1,7 +1,8 @@
-// Package demoseed populates a fresh database with realistic demo data so the
-// platform can be explored immediately after `docker compose up`.
+// Package demoseed fills one ephemeral demo org with realistic sample data.
 //
-// Activate with: VAKT_DEMO=true
+// Used only by the public demo (VAKT_DEMO=true): every visitor gets a fresh org
+// with random sign-in details via RunEphemeral. There is deliberately no shared
+// org with fixed sign-in details any more (removed 2026-12, see ADR-0015).
 package demoseed
 
 import (
@@ -9,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -16,6 +18,18 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/crypto/bcrypt"
 )
+
+// EphemeralSlugPattern matches exactly the slugs RunEphemeral creates
+// ("demo-" + 8 hex characters).
+const EphemeralSlugPattern = `^demo-[0-9a-f]{8}$`
+
+// ErrCapacity is returned when the instance already holds the maximum number
+// of ephemeral demo orgs.
+var ErrCapacity = errors.New("demoseed: demo capacity reached")
+
+// capacityLockKey is the pg_advisory_xact_lock key that serialises demo org
+// creation (an arbitrary constant, unique in this codebase).
+const capacityLockKey int64 = 0x76616b7464656d6f // "vaktdemo"
 
 // EphemeralSession holds the credentials of a freshly seeded ephemeral demo org.
 //
@@ -56,35 +70,16 @@ func randomPassword(n int) string {
 	return s
 }
 
-// Run seeds the shared "demo" org (idempotent — skips if slug "demo" exists).
-//
-// Hinweis: Diese statische Variante wird primär für lokale Entwicklung und
-// Tests genutzt. Bei lokalem Demo-Betrieb (VAKT_DEMO=true) werden pro Visitor ephemere
-// Sessions per `RunEphemeral` erzeugt (Random-Passwörter, 4h-Lifetime).
-// Passwörter müssen ≥ 10 Zeichen sein (auth-Validierung in service.go).
-func Run(ctx context.Context, db *pgxpool.Pool, masterKeyHex string) error {
-	var exists bool
-	if err := db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM organizations WHERE slug = 'demo')`).Scan(&exists); err != nil {
-		return fmt.Errorf("demoseed: check: %w", err)
-	}
-	if exists {
-		log.Info().Msg("demoseed: demo org already exists, skipping")
-		return nil
-	}
-	_, _, err := runSeed(ctx, db, masterKeyHex, "Musterfirma GmbH", "demo", "admin@vakt.local", "analyst@vakt.local", "admin1234demo", "analyst1234demo")
-	return err
-}
-
 // RunEphemeral creates a new isolated demo org with a unique slug and returns
 // the org/user IDs needed to issue an auth token. Passwords are randomly
 // generated (16 hex chars) so that ephemeral sessions are not guessable.
-func RunEphemeral(ctx context.Context, db *pgxpool.Pool, masterKeyHex string) (*EphemeralSession, error) {
+func RunEphemeral(ctx context.Context, db *pgxpool.Pool, masterKeyHex string, maxOrgs int) (*EphemeralSession, error) {
 	slug := "demo-" + randomHex(4) // 8 hex chars, e.g. "demo-a3f2b1c9"
 	adminEmail := "admin@" + slug + ".demo"
 	analystEmail := "analyst@" + slug + ".demo"
 	adminPwd := randomPassword(16)
 	analystPwd := randomPassword(16)
-	orgID, adminID, err := runSeed(ctx, db, masterKeyHex, "Demo-Umgebung", slug, adminEmail, analystEmail, adminPwd, analystPwd)
+	orgID, adminID, err := runSeed(ctx, db, masterKeyHex, "Demo-Umgebung", slug, adminEmail, analystEmail, adminPwd, analystPwd, maxOrgs)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +94,7 @@ func RunEphemeral(ctx context.Context, db *pgxpool.Pool, masterKeyHex string) (*
 
 // runSeed creates an org and seeds all demo data inside a single transaction.
 // Returns the created orgID and adminID.
-func runSeed(ctx context.Context, db *pgxpool.Pool, masterKeyHex, orgName, orgSlug, adminEmail, analystEmail, adminPwd, analystPwd string) (orgID, adminID string, err error) {
+func runSeed(ctx context.Context, db *pgxpool.Pool, masterKeyHex, orgName, orgSlug, adminEmail, analystEmail, adminPwd, analystPwd string, maxOrgs int) (orgID, adminID string, err error) {
 	log.Info().Str("slug", orgSlug).Msg("demoseed: seeding demo data...")
 
 	tx, err := db.Begin(ctx)
@@ -107,6 +102,25 @@ func runSeed(ctx context.Context, db *pgxpool.Pool, masterKeyHex, orgName, orgSl
 		return "", "", fmt.Errorf("demoseed: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
+
+	// Hard cap on demo orgs that exist at once. The transaction-scoped advisory
+	// lock serialises count + insert across all API replicas, so two requests
+	// cannot both see "one slot left". It is released at commit or rollback,
+	// which also keeps it correct behind pgbouncer in transaction mode.
+	if maxOrgs > 0 {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, capacityLockKey); err != nil { //idempotent: takes a lock, writes no row
+			return "", "", fmt.Errorf("demoseed: capacity lock: %w", err)
+		}
+		var n int
+		// orgid-lint: global — zaehlt die ephemeren Demo-Orgs der ganzen Instanz
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM organizations WHERE slug ~ $1`,
+			EphemeralSlugPattern).Scan(&n); err != nil {
+			return "", "", fmt.Errorf("demoseed: capacity count: %w", err)
+		}
+		if n >= maxOrgs {
+			return "", "", ErrCapacity
+		}
+	}
 
 	// ── Organisation ──────────────────────────────────────────────────────────
 	if err := tx.QueryRow(ctx, `

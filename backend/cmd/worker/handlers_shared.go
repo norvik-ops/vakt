@@ -22,7 +22,6 @@ import (
 	"github.com/matharnica/vakt/internal/services/ai"
 	"github.com/matharnica/vakt/internal/services/siem"
 	"github.com/matharnica/vakt/internal/shared/audit"
-	"github.com/matharnica/vakt/internal/shared/demo"
 	"github.com/matharnica/vakt/internal/shared/emaildigest"
 	"github.com/matharnica/vakt/internal/shared/errorbudget"
 	"github.com/matharnica/vakt/internal/shared/nis2wizard"
@@ -32,12 +31,6 @@ import (
 	"github.com/matharnica/vakt/internal/shared/retention"
 	"github.com/matharnica/vakt/internal/shared/scheduledreports"
 )
-
-func handleDemoCleanup(pool *pgxpool.Pool) asynq.HandlerFunc {
-	return func(ctx context.Context, _ *asynq.Task) error {
-		return demo.HandleCleanup(ctx, pool)
-	}
-}
 
 func handleRetentionRun(pool *pgxpool.Pool) asynq.HandlerFunc {
 	return func(ctx context.Context, _ *asynq.Task) error {

@@ -21,7 +21,6 @@ import (
 	"github.com/matharnica/vakt/internal/config"
 	"github.com/matharnica/vakt/internal/shared/audit"
 	shareddb "github.com/matharnica/vakt/internal/shared/db"
-	"github.com/matharnica/vakt/internal/shared/demoseed"
 	"github.com/matharnica/vakt/internal/shared/logging"
 	"github.com/matharnica/vakt/internal/shared/telemetry"
 )
@@ -103,15 +102,16 @@ func main() {
 	}
 
 	if cfg.DemoSeed && cfg.DBUrl != "" {
-		seedCtx, seedCancel := context.WithTimeout(context.Background(), 30*time.Second)
-		seedPool, seedErr := shareddb.Connect(seedCtx, cfg.DBUrl)
-		if seedErr == nil {
-			if err := demoseed.Run(seedCtx, seedPool, cfg.SecretKey); err != nil {
-				log.Warn().Err(err).Msg("demoseed failed — continuing without demo data")
-			}
-			seedPool.Close()
+		prepCtx, prepCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		prepPool, prepErr := shareddb.Connect(prepCtx, cfg.DBUrl)
+		if prepErr != nil {
+			log.Fatal().Err(prepErr).Msg("demo mode: database unreachable — cannot lock the shared demo org from older releases")
 		}
-		seedCancel()
+		if err := prepareDemoMode(prepCtx, prepPool); err != nil {
+			log.Fatal().Err(err).Msg("demo mode: could not lock the shared demo org from older releases — refusing to start")
+		}
+		prepPool.Close()
+		prepCancel()
 	}
 
 	serverCtx, serverCancel := context.WithCancel(context.Background())

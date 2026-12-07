@@ -2158,9 +2158,10 @@
     "orSeparator": "oder",
     "demoCredentials": "Demo-Zugangsdaten",
     "demoHint": "Einfach auf einen Account klicken — du wirst sofort eingeloggt.",
-    "demoDisclaimer": "Dies ist eine öffentliche Demo-Instanz. Alle Daten werden nach 4 Stunden zurückgesetzt. Bitte keine echten oder sensiblen Daten eingeben. Vakt übernimmt keine Haftung für eingegebene Daten.",
+    "demoDisclaimer": "Dies ist eine öffentliche Demo-Instanz. Alle Daten werden nach 4 Stunden gelöscht. Bitte keine echten oder sensiblen Daten eingeben. Vakt übernimmt keine Haftung für eingegebene Daten.",
     "demoPreparing": "Demo wird vorbereitet…",
     "demoUnavailable": "Demo momentan nicht verfügbar — bitte versuche es in Kürze erneut oder installiere Vakt lokal.",
+    "demoBusy": "Die Demo ist gerade ausgelastet. Bitte versuche es in ein paar Minuten erneut.",
     "demoUnavailableInstall": "Vakt lokal installieren →",
     "forgotPasswordTitle": "Passwort zurücksetzen",
     "forgotPasswordDesc": "Geben Sie Ihre E-Mail-Adresse ein. Wir senden Ihnen einen Link zum Zurücksetzen Ihres Passworts.",
@@ -2629,8 +2630,8 @@
   },
   "demo": {
     "banner": "Demo-Umgebung",
-    "description": "Eigene Session mit Beispieldaten — 4 h Lebensdauer.",
-    "fullBanner": "Demo-Umgebung — Eigene Session mit Beispieldaten, 4 h Lebensdauer. Login-Daten werden auf der Anmeldeseite generiert und angezeigt.",
+    "description": "Öffentliche Demo – keine echten Daten eingeben, wird nach 4 Stunden gelöscht.",
+    "fullBanner": "Öffentliche Demo – keine echten Daten eingeben, wird nach 4 Stunden gelöscht. Jeder Besuch bekommt eine eigene Umgebung mit Beispieldaten.",
     "close": "Schließen"
   },
   "backup": {

@@ -9,7 +9,6 @@ import (
 
 	"github.com/matharnica/vakt/internal/auth"
 	"github.com/matharnica/vakt/internal/modules/vaktcomply"
-	"github.com/matharnica/vakt/internal/shared/demo"
 	"github.com/matharnica/vakt/internal/shared/emaildigest"
 	"github.com/matharnica/vakt/internal/shared/notifications"
 	cloudintegration "github.com/matharnica/vakt/internal/shared/platform/integrations/cloud"
@@ -61,9 +60,6 @@ func TestWorkerConcurrency_NegativeEnv(t *testing.T) {
 // lookup API), but it compiles a reference to every task constant so that renaming or
 // removing a constant will cause a compilation failure here.
 func TestWorkerTaskConstantsRegistered(t *testing.T) {
-	// Demo cleanup.
-	assert.NotNil(t, demo.NewCleanupTask())
-
 	// Retention.
 	assert.NotEmpty(t, retention.TaskRetentionRun)
 

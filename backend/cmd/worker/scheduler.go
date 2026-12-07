@@ -16,7 +16,6 @@ import (
 	"github.com/matharnica/vakt/internal/modules/vaktcomply"
 	"github.com/matharnica/vakt/internal/services/siem"
 	"github.com/matharnica/vakt/internal/shared/audit"
-	"github.com/matharnica/vakt/internal/shared/demo"
 	"github.com/matharnica/vakt/internal/shared/emaildigest"
 	"github.com/matharnica/vakt/internal/shared/nis2wizard"
 	"github.com/matharnica/vakt/internal/shared/notifications"
@@ -336,16 +335,6 @@ func registerCrons(scheduler cronRegistrar, cfg *config.Config) {
 		asynq.Unique(65*time.Minute),
 	); err != nil {
 		log.Error().Err(err).Msg("failed to register digest cron")
-	}
-
-	// Hourly: delete ephemeral demo orgs older than 4 hours (demo instances only).
-	if cfg != nil && cfg.DemoSeed {
-		if _, err := scheduler.Register("2 * * * *",
-			demo.NewCleanupTask(),
-			asynq.Unique(65*time.Minute),
-		); err != nil {
-			log.Error().Err(err).Msg("failed to register demo cleanup cron")
-		}
 	}
 }
 

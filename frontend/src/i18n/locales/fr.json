@@ -2158,9 +2158,10 @@
     "orSeparator": "ou",
     "demoCredentials": "Identifiants de démo",
     "demoHint": "Cliquez sur un compte pour vous connecter instantanément.",
-    "demoDisclaimer": "Il s'agit d'une instance de démonstration publique. Toutes les données sont réinitialisées après 4 heures. Veuillez ne pas saisir de données réelles ou sensibles. Vakt décline toute responsabilité pour les données saisies.",
+    "demoDisclaimer": "Ceci est une instance de démo publique. Toutes les données sont supprimées après 4 heures. Veuillez ne pas saisir de données réelles ou sensibles.",
     "demoPreparing": "Préparation de la démo…",
     "demoUnavailable": "Démo temporairement indisponible — réessayez dans un moment ou installez Vakt localement.",
+    "demoBusy": "La démo est actuellement saturée. Veuillez réessayer dans quelques minutes.",
     "demoUnavailableInstall": "Installer Vakt localement →",
     "forgotPasswordTitle": "Réinitialiser le mot de passe",
     "forgotPasswordDesc": "Saisissez votre adresse e-mail. Nous vous enverrons un lien pour réinitialiser votre mot de passe.",
@@ -2629,8 +2630,8 @@
   },
   "demo": {
     "banner": "Environnement de démo",
-    "description": "Votre propre session avec données d'exemple — 4 h de durée de vie.",
-    "fullBanner": "Environnement de démo — Votre propre session avec données d'exemple, 4 h de durée de vie. Les identifiants sont générés et affichés sur la page de connexion.",
+    "description": "Démo publique – ne saisissez pas de données réelles, supprimée après 4 heures.",
+    "fullBanner": "Démo publique – ne saisissez pas de données réelles, supprimée après 4 heures. Chaque visite obtient son propre environnement avec des données d'exemple.",
     "close": "Fermer"
   },
   "backup": {

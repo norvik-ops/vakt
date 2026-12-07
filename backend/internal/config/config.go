@@ -20,12 +20,18 @@ type Config struct {
 	ModulesEnabled string
 	AutoMigrate    bool
 	DemoSeed       bool
-	Version        string
-	SMTPHost       string
-	SMTPPort       string
-	SMTPUser       string
-	SMTPPass       string
-	SMTPFrom       string
+	// DemoMaxOrgs caps how many ephemeral demo orgs exist at once
+	// (VAKT_DEMO_MAX_ORGS, default 50). Only read when DemoSeed is true.
+	DemoMaxOrgs int
+	// DemoSessionHours is how long an ephemeral demo org lives
+	// (VAKT_DEMO_SESSION_HOURS, default 4, capped at 4 — the UI promises 4 h). Only read in demo mode.
+	DemoSessionHours int
+	Version          string
+	SMTPHost         string
+	SMTPPort         string
+	SMTPUser         string
+	SMTPPass         string
+	SMTPFrom         string
 	// AI reports — OpenAI-compatible provider (default: local Ollama).
 	// Provider "openai" works with any OpenAI-compatible endpoint (Ollama, Mistral, etc.).
 	// Set VAKT_AI_PROVIDER=disabled to disable. Default: "ollama" (local Ollama via OpenAI-compatible API).
@@ -402,6 +408,8 @@ func Load() (*Config, error) {
 		ModulesEnabled:         getEnv("VAKT_MODULES_ENABLED", CoreModule),
 		AutoMigrate:            getEnv("AUTO_MIGRATE", "false") == "true",
 		DemoSeed:               getEnv("VAKT_DEMO", "false") == "true",
+		DemoMaxOrgs:            getEnvInt("VAKT_DEMO_MAX_ORGS", 50),
+		DemoSessionHours:       getEnvInt("VAKT_DEMO_SESSION_HOURS", 4),
 		Version:                getEnv("APP_VERSION", "0.1.0"),
 		SMTPHost:               getEnv("VAKT_SMTP_HOST", "localhost"),
 		SMTPPort:               getEnv("VAKT_SMTP_PORT", "1025"),

@@ -24,7 +24,6 @@ import (
 	"github.com/matharnica/vakt/internal/modules/vaktcomply"
 	"github.com/matharnica/vakt/internal/services/siem"
 	"github.com/matharnica/vakt/internal/shared/audit"
-	"github.com/matharnica/vakt/internal/shared/demo"
 	"github.com/matharnica/vakt/internal/shared/emaildigest"
 	"github.com/matharnica/vakt/internal/shared/logging"
 	"github.com/matharnica/vakt/internal/shared/metrics"
@@ -124,8 +123,8 @@ func buildServer(pool *pgxpool.Pool) (*asynq.Server, *asynq.ServeMux) {
 	// ── GitHub CI evidence sync (daily) ──────────────────────────────────────
 	mux.HandleFunc(taskGitHubCISync, handleGitHubCISync(cfg, pool))
 
-	// Demo cleanup — hourly pruning of ephemeral demo orgs older than 4 hours
-	mux.HandleFunc(demo.TaskCleanupEphemeralOrgs, handleDemoCleanup(pool))
+	// Demo cleanup is not a worker task: it runs in the API process, which is
+	// the only one with the upload volume (internal/shared/demo/cleanup.go).
 
 	// Data retention — daily pruning of expired records
 	mux.HandleFunc(retention.TaskRetentionRun, handleRetentionRun(pool))
