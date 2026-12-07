@@ -74,6 +74,11 @@ Alternativ gibt es einen Opt-in-Container, der den Zeitplan selbst fährt
 er lädt `gpg`/`openssl` und `rclone` (für die Off-Site-Ziele `s3`/`sftp`) nach,
 die im Basis-Image fehlen — und läuft in einer
 **Air-Gap-Installation nicht**. Dort ist der Host-Cron oben der richtige Weg.
+
+Off-Site-Ziel `sftp`: Der Host-Schlüssel des Servers ist Pflicht
+(Einstellungen → System → Backup-Ziel bzw. `BACKUP_DEST_HOST_KEY`). Ohne
+passenden Schlüssel lädt Vakt nichts hoch. Ermitteln mit
+`ssh-keyscan -t ed25519 <host>` und mit der Angabe des Anbieters abgleichen.
 Begründung und Details in
 [Konfiguration → Automatische Backups](wiki/configuration.md#automatische-backups-s89-4).
 

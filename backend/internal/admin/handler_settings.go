@@ -210,6 +210,7 @@ type InternalBackupConfigResponse struct {
 	BackupDestSecretKey  string `json:"backup_dest_secret_key"`
 	BackupDestHost       string `json:"backup_dest_host"`
 	BackupDestPort       int    `json:"backup_dest_port"`
+	BackupDestHostKey    string `json:"backup_dest_host_key"`
 	BackupDestCmd        string `json:"backup_dest_cmd"`
 }
 
@@ -306,6 +307,7 @@ func (h *Handler) GetInternalBackupConfig(c echo.Context) error {
 				resp.BackupDestSecretKey = destCfg.SecretKey
 				resp.BackupDestHost = destCfg.Host
 				resp.BackupDestPort = destCfg.Port
+				resp.BackupDestHostKey = destCfg.HostKey
 				resp.BackupDestCmd = destCfg.Cmd
 			}
 		}
@@ -521,6 +523,7 @@ func (h *Handler) GetOrgBackupDest(c echo.Context) error {
 				dest.HasSecretKey = cfg.SecretKey != ""
 				dest.Host = cfg.Host
 				dest.Port = cfg.Port
+				dest.HostKey = cfg.HostKey
 				dest.Cmd = cfg.Cmd
 			}
 		}
@@ -543,6 +546,7 @@ type UpdateOrgBackupDestInput struct {
 	SecretKey  string `json:"secret_key"` // empty = keep existing
 	Host       string `json:"host"`
 	Port       int    `json:"port"`
+	HostKey    string `json:"host_key"` // sftp: required, see backup_dest.go
 	Cmd        string `json:"cmd"`
 }
 
@@ -555,6 +559,20 @@ func (h *Handler) UpdateOrgBackupDest(c echo.Context) error {
 			"error": "invalid input",
 			"code":  "ADMIN_BAD_REQUEST",
 		})
+	}
+
+	// SFTP without a pinned host key would upload unchecked — a MITM gets the
+	// password. Refuse to save it (validated before any DB access).
+	hostKey := ""
+	if in.Type == "sftp" {
+		normalized, err := normalizeSFTPHostKey(in.HostKey)
+		if err != nil {
+			return c.JSON(http.StatusBadRequest, map[string]string{
+				"error": err.Error(),
+				"code":  sftpHostKeyErrorCode(err),
+			})
+		}
+		hostKey = normalized
 	}
 
 	// Load existing config to preserve secrets when empty fields are submitted.
@@ -578,6 +596,7 @@ func (h *Handler) UpdateOrgBackupDest(c echo.Context) error {
 		SecretKey:  existing.SecretKey, // keep existing by default
 		Host:       in.Host,
 		Port:       in.Port,
+		HostKey:    hostKey,
 		Cmd:        in.Cmd,
 	}
 	if in.Pass != "" {

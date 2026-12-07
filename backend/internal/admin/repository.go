@@ -688,6 +688,9 @@ type BackupDestConfig struct {
 	// sftp
 	Host string `json:"host,omitempty"`
 	Port int    `json:"port,omitempty"`
+	// HostKey is the pinned public host key of the SFTP server ("<type> <base64>",
+	// see backup_dest.go). Mandatory for sftp; not a secret.
+	HostKey string `json:"host_key,omitempty"`
 	// custom (raw command, backward compat with offsite_cmd)
 	Cmd string `json:"cmd,omitempty"`
 }
@@ -706,7 +709,8 @@ type OrgBackupDest struct {
 	HasSecretKey bool   `json:"has_secret_key"`
 	Host         string `json:"host"`
 	Port         int    `json:"port"`
-	Cmd          string `json:"cmd"` // only for custom type
+	HostKey      string `json:"host_key"` // sftp: pinned public host key
+	Cmd          string `json:"cmd"`      // only for custom type
 }
 
 // GetOrgBackupDest returns the backup destination config and raw encrypted blob.

@@ -32,6 +32,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   „rclone: command not found“. Der Container installiert `rclone` 1.75.x jetzt beim Start mit und
   prüft es, bevor der Zeitplan startet.
 
+### Sicherheit
+- **Off-Site-Ziel SFTP prüft den Host-Schlüssel des Servers.** Bisher verband sich der Upload mit
+  jedem Server, der unter dem Hostnamen antwortete. Wer sich dazwischenschaltete, bekam das
+  SFTP-Passwort. Das Backup-Ziel hat jetzt das Pflichtfeld **Host-Schlüssel**
+  (Einstellungen → System → Backup-Ziel, API-Feld `host_key`, Variable `BACKUP_DEST_HOST_KEY`).
+  Ohne passenden Schlüssel lädt Vakt nichts hoch und meldet den Grund samt
+  `ssh-keyscan`-Weg. **Bestehende SFTP-Ziele:** Schlüssel nachtragen, sonst schlägt der
+  Off-Site-Push fehl (das lokale Backup bleibt unberührt).
+
 ---
 ## [0.46.13] — 2026-12-06
 

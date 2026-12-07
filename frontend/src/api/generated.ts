@@ -32784,6 +32784,8 @@ export interface operations {
                         has_secret_key?: boolean;
                         host?: string;
                         port?: number;
+                        /** @description sftp: pinned public host key of the server ("<type> <base64>"); empty for other types */
+                        host_key?: string;
                         cmd?: string;
                     };
                 };
@@ -32822,6 +32824,8 @@ export interface operations {
                     secret_key?: string;
                     host?: string;
                     port?: number;
+                    /** @description Required for type sftp: the server's public host key, either bare ("ssh-ed25519 AAAA…") or as an ssh-keyscan/known_hosts line. A SHA256 fingerprint is rejected. Uploads without a pinned key are refused. */
+                    host_key?: string;
                     cmd?: string;
                 };
             };
@@ -32829,6 +32833,13 @@ export interface operations {
         responses: {
             /** @description Updated */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid input; for sftp a missing or invalid host key (code ADMIN_BACKUP_DEST_HOST_KEY_REQUIRED | ADMIN_BACKUP_DEST_HOST_KEY_FINGERPRINT | ADMIN_BACKUP_DEST_HOST_KEY_INVALID) */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
