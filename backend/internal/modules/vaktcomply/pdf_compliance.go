@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/matharnica/vakt/internal/shared/controlref"
+	"github.com/matharnica/vakt/internal/shared/frameworkname"
 	"github.com/matharnica/vakt/internal/shared/pdfutil"
 	"github.com/matharnica/vakt/internal/shared/percent"
 )
@@ -62,7 +64,10 @@ func gapReasonTone(reason string) pdfutil.Tone {
 // frameworkVersion is shown in the title block only ("—" when empty).
 func GenerateFrameworkPDF(report *ReadinessReport, gaps *GapAnalysis, orgName, frameworkVersion string) ([]byte, error) {
 	now := time.Now()
-	title := report.FrameworkName
+	// Titel, Feld „Framework“, Kopf- und Fußzeile nennen den Anzeigenamen
+	// („ISO/IEC 27001:2022“), nicht den internen Schlüssel („ISO27001“).
+	name := frameworkname.Display(report.FrameworkName)
+	title := name
 	if report.FrameworkName == "DORA" {
 		title = "DORA-Framework"
 	}
@@ -71,13 +76,13 @@ func GenerateFrameworkPDF(report *ReadinessReport, gaps *GapAnalysis, orgName, f
 		Kicker:      "Compliance-Übersicht",
 		Title:       title,
 		Org:         orgName,
-		Subject:     report.FrameworkName,
+		Subject:     name,
 		GeneratedAt: now,
 	})
 	r.AddPage()
 	r.TitleBlock([]pdfutil.MetaField{
 		{Label: "Organisation", Value: orgOrDash(orgName)},
-		{Label: "Framework", Value: report.FrameworkName},
+		{Label: "Framework", Value: name},
 		{Label: "Version", Value: versionLabel(frameworkVersion)},
 		{Label: "Stand", Value: pdfutil.GermanDateTime(now)},
 	})
@@ -184,7 +189,10 @@ func drawGapTable(r *pdfutil.Report, gaps *GapAnalysis) {
 		{Header: "Grund", Width: 44, Align: "L"},
 	})
 	t.Header()
-	for _, gap := range gaps.Gaps {
+	// Natürliche Reihenfolge (A.5.2 vor A.5.10), wie in SoA und Audit-Bericht.
+	list := slices.Clone(gaps.Gaps)
+	slices.SortStableFunc(list, func(a, b ControlGap) int { return controlref.Compare(a.Control.ControlID, b.Control.ControlID) })
+	for _, gap := range list {
 		reason := gapReasonLabels[gap.Reason]
 		if reason == "" {
 			reason = gap.Reason
@@ -219,6 +227,9 @@ func soaStatusTone(label string) pdfutil.Tone {
 // R1-36a-D02 / ADR-0091. When true, a visible banner keeps this document from being
 // mistaken for the canonical, versioned Statement of Applicability.
 func GenerateSoAPDF(rows []SoARow, frameworkName, orgName string, generatedAt time.Time, draft bool) ([]byte, error) {
+	frameworkName = frameworkname.Display(frameworkName)
+	rows = slices.Clone(rows)
+	slices.SortStableFunc(rows, func(a, b SoARow) int { return controlref.Compare(a.ControlID, b.ControlID) })
 	r := pdfutil.NewReport("L", pdfutil.ReportMeta{
 		Kicker:      "Statement of Applicability",
 		Title:       frameworkName,

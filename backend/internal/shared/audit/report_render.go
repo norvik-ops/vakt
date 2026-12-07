@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-pdf/fpdf"
 
+	"github.com/matharnica/vakt/internal/shared/frameworkname"
 	"github.com/matharnica/vakt/internal/shared/pdfutil"
 	"github.com/matharnica/vakt/internal/shared/percent"
 	"github.com/matharnica/vakt/internal/shared/risklevel"
@@ -138,7 +139,7 @@ func Render(d *ReportData) ([]byte, error) {
 		}
 		pdf.SetTextColor(darkR, darkG, darkB)
 		pdf.SetFont("Helvetica", "", 8)
-		pdf.CellFormat(75, 6, truncate(fw.Name, 42), "0", 0, "L", true, 0, "")
+		pdf.CellFormat(75, 6, truncate(frameworkname.Display(fw.Name), 42), "0", 0, "L", true, 0, "")
 		pdf.CellFormat(28, 6, fmt.Sprintf("%d", fw.TotalControls), "0", 0, "C", true, 0, "")
 		pdf.CellFormat(28, 6, fmt.Sprintf("%d", fw.Implemented), "0", 0, "C", true, 0, "")
 		pdf.CellFormat(28, 6, fmt.Sprintf("%d", fw.InProgress), "0", 0, "C", true, 0, "")
@@ -198,7 +199,7 @@ func Render(d *ReportData) ([]byte, error) {
 		pdf.AddPage()
 		addPageHeader(pdf, d.OrgName)
 
-		sectionTitle(pdf, fmt.Sprintf("Framework: %s", fw.Name))
+		sectionTitle(pdf, fmt.Sprintf("Framework: %s", frameworkname.Display(fw.Name)))
 		pdf.Ln(1)
 
 		// Progress bar text
@@ -212,16 +213,25 @@ func Render(d *ReportData) ([]byte, error) {
 
 		pdf.SetFont("Helvetica", "", 8)
 		pdf.SetTextColor(subtleR, subtleG, subtleB)
-		pdf.CellFormat(contentW, 5,
-			fmt.Sprintf("%d Controls — %d umgesetzt, %d in Bearbeitung, %d nicht begonnen",
-				fw.TotalControls, fw.Implemented, fw.InProgress, fw.NotStarted),
-			"", 1, "L", false, 0, "")
+		// TotalControls counts the applicable controls; the domain lists below
+		// hold exactly these, the excluded ones follow in their own section.
+		summary := fmt.Sprintf("%d Controls — %d umgesetzt, %d in Bearbeitung, %d nicht begonnen",
+			fw.TotalControls, fw.Implemented, fw.InProgress, fw.NotStarted)
+		if n := len(fw.NotApplicable); n > 0 {
+			summary += fmt.Sprintf(" · %d nicht anwendbar (eigener Abschnitt)", n)
+		}
+		pdf.MultiCell(contentW, 5, summary, "", "L", false)
 		pdf.Ln(3)
 
+		ctrlHeader := func() { tableHeader(pdf, controlCols, controlWidths) }
+		if len(fw.Domains) > 0 {
+			ctrlHeader()
+		}
 		for _, domain := range fw.Domains {
 			if pdf.GetY() > 255 {
 				pdf.AddPage()
 				addPageHeader(pdf, d.OrgName)
+				ctrlHeader()
 			}
 
 			// Domain heading
@@ -232,31 +242,45 @@ func Render(d *ReportData) ([]byte, error) {
 			pdf.Ln(1)
 
 			for _, ctrl := range domain.Controls {
-				if pdf.GetY() > 268 {
-					pdf.AddPage()
-					addPageHeader(pdf, d.OrgName)
-				}
-				icon := statusIcon(ctrl.Status)
-				iconColor := statusColor(ctrl.Status)
-
-				pdf.SetTextColor(iconColor[0], iconColor[1], iconColor[2])
-				pdf.SetFont("Helvetica", "B", 7.5)
-				pdf.CellFormat(6, 5, icon, "0", 0, "C", false, 0, "")
-
-				pdf.SetTextColor(darkR, darkG, darkB)
-				pdf.SetFont("Helvetica", "", 7.5)
-				ctrlLabel := fmt.Sprintf("%s  %s", ctrl.ControlID, truncate(ctrl.Title, 55))
-				pdf.CellFormat(155, 5, ctrlLabel, "0", 0, "L", false, 0, "")
-
-				pdf.SetTextColor(subtleR, subtleG, subtleB)
-				pdf.SetFont("Helvetica", "I", 7)
-				evText := ""
+				evText := "–"
 				if ctrl.EvidenceCount > 0 {
-					evText = fmt.Sprintf("(%d Nachw.)", ctrl.EvidenceCount)
+					evText = fmt.Sprintf("%d", ctrl.EvidenceCount)
 				}
-				pdf.CellFormat(19, 5, evText, "0", 1, "R", false, 0, "")
+				wrappedRow(pdf, d.OrgName, ctrlHeader, []rowCell{
+					{text: ctrl.ControlID, width: controlWidths[0], bold: true, color: [3]int{darkR, darkG, darkB}},
+					{text: ctrl.Title, width: controlWidths[1], color: [3]int{darkR, darkG, darkB}},
+					{text: controlStatusLabel(ctrl.Status), width: controlWidths[2], bold: true, color: controlStatusColor(ctrl.Status)},
+					{text: evText, width: controlWidths[3], align: "R", color: [3]int{subtleR, subtleG, subtleB}},
+				})
 			}
 			pdf.Ln(2)
+		}
+
+		if len(fw.NotApplicable) > 0 {
+			if pdf.GetY() > 245 {
+				pdf.AddPage()
+				addPageHeader(pdf, d.OrgName)
+			}
+			pdf.Ln(2)
+			sectionTitle(pdf, fmt.Sprintf("Nicht anwendbar (mit Begründung) — %d", len(fw.NotApplicable)))
+			pdf.SetFont("Helvetica", "", 8)
+			pdf.SetTextColor(subtleR, subtleG, subtleB)
+			pdf.MultiCell(contentW, 4.5, "Diese Kontrollen sind in der Erklärung zur Anwendbarkeit ausgeschlossen. "+
+				"Sie zählen weder zu den Controls oben noch zum Umsetzungsgrad.", "", "L", false)
+			pdf.Ln(1)
+			naHeader := func() { tableHeader(pdf, naCols, naWidths) }
+			naHeader()
+			for _, ctrl := range fw.NotApplicable {
+				reason := ctrl.NotApplicableReason
+				if strings.TrimSpace(reason) == "" {
+					reason = "Keine Begründung hinterlegt"
+				}
+				wrappedRow(pdf, d.OrgName, naHeader, []rowCell{
+					{text: ctrl.ControlID, width: naWidths[0], bold: true, color: [3]int{darkR, darkG, darkB}},
+					{text: ctrl.Title, width: naWidths[1], color: [3]int{darkR, darkG, darkB}},
+					{text: reason, width: naWidths[2], color: [3]int{darkR, darkG, darkB}},
+				})
+			}
 		}
 	}
 
@@ -504,17 +528,6 @@ func severityColor(sev string) [3]int {
 	}
 }
 
-func statusColor(status string) [3]int {
-	switch status {
-	case "implemented":
-		return [3]int{22, 163, 74}
-	case "in_progress":
-		return [3]int{234, 179, 8}
-	default:
-		return [3]int{156, 163, 175}
-	}
-}
-
 func policyStatusColor(status string) [3]int {
 	switch status {
 	case "active":
@@ -526,14 +539,101 @@ func policyStatusColor(status string) [3]int {
 	}
 }
 
-func statusIcon(status string) string {
+// Columns of the per-framework control list and of the not-applicable list.
+var (
+	controlCols   = []string{"Kontrolle", "Titel", "Status", "Nachweise"}
+	controlWidths = []float64{24, 108, 28, 20}
+	naCols        = []string{"Kontrolle", "Titel", "Begründung des Ausschlusses"}
+	naWidths      = []float64{24, 72, 84}
+)
+
+// controlStatusLabel writes the status as text — the former "+"/"-" markers
+// had no legend, and "In Bearbeitung" could not be told from "Nicht begonnen".
+func controlStatusLabel(status string) string {
 	switch status {
 	case "implemented":
-		return "+"
+		return "Umgesetzt"
 	case "in_progress":
-		return "~"
+		return "In Bearbeitung"
 	default:
-		return "-"
+		return "Offen"
+	}
+}
+
+// controlStatusColor: darker shades than the score colours, legible as text on white.
+func controlStatusColor(status string) [3]int {
+	switch status {
+	case "implemented":
+		return [3]int{21, 128, 61}
+	case "in_progress":
+		return [3]int{161, 98, 7}
+	default:
+		return [3]int{185, 28, 28}
+	}
+}
+
+// rowCell is one cell of a wrappedRow.
+type rowCell struct {
+	text  string
+	width float64
+	bold  bool
+	align string
+	color [3]int
+}
+
+const (
+	rowLineH  = 4.0
+	rowPadY   = 0.8
+	rowBottom = pageH - marginB - 10 // keep clear of the footer
+)
+
+// wrappedRow draws one table row whose cells wrap instead of being cut off
+// (titles used to end in "..." although the line had room). If the row does
+// not fit on the page, a new page starts and onBreak repeats the table header.
+func wrappedRow(pdf *fpdf.Fpdf, orgName string, onBreak func(), cells []rowCell) {
+	lines := make([][]string, len(cells))
+	maxLines := 1
+	for i, c := range cells {
+		setRowFont(pdf, c.bold)
+		lines[i] = pdf.SplitText(c.text, c.width-2)
+		if len(lines[i]) > maxLines {
+			maxLines = len(lines[i])
+		}
+	}
+	h := float64(maxLines)*rowLineH + 2*rowPadY
+	if pdf.GetY()+h > rowBottom {
+		pdf.AddPage()
+		addPageHeader(pdf, orgName)
+		if onBreak != nil {
+			onBreak()
+		}
+	}
+	y := pdf.GetY()
+	x := marginL
+	for i, c := range cells {
+		setRowFont(pdf, c.bold)
+		pdf.SetTextColor(c.color[0], c.color[1], c.color[2])
+		align := c.align
+		if align == "" {
+			align = "L"
+		}
+		for j, line := range lines[i] {
+			pdf.SetXY(x+1, y+rowPadY+float64(j)*rowLineH)
+			pdf.CellFormat(c.width-2, rowLineH, line, "", 0, align, false, 0, "")
+		}
+		x += c.width
+	}
+	pdf.SetDrawColor(225, 228, 235)
+	pdf.SetLineWidth(0.15)
+	pdf.Line(marginL, y+h, marginL+contentW, y+h)
+	pdf.SetXY(marginL, y+h)
+}
+
+func setRowFont(pdf *fpdf.Fpdf, bold bool) {
+	if bold {
+		pdf.SetFont("Helvetica", "B", 7.5)
+	} else {
+		pdf.SetFont("Helvetica", "", 7.5)
 	}
 }
 

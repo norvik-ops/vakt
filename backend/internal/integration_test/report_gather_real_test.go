@@ -111,6 +111,73 @@ func TestReportGather_FrameworkDomainGrouping(t *testing.T) {
 	require.Equal(t, "Ops", b.Domains[0].Name)
 }
 
+// TestReportGather_NichtAnwendbarGetrennt: Eine ausgeschlossene Kontrolle
+// (not_applicable) steht nicht in der Kontrollliste je Domäne, sondern
+// getrennt mit Begründung; die Zahl der gelisteten Kontrollen entspricht
+// TotalControls (Audit-Bericht „N Controls“, Kernweg 9).
+func TestReportGather_NichtAnwendbarGetrennt(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration: -short mode")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+
+	pgC, err := postgres.Run(ctx,
+		imagePostgres,
+		postgres.WithDatabase("vakt_test"),
+		postgres.WithUsername("vakt"),
+		postgres.WithPassword("vakt"),
+		postgres.WithSQLDriver("pgx"),
+		postgres.BasicWaitStrategies(),
+	)
+	if err != nil {
+		if strings.Contains(err.Error(), "permission denied") ||
+			strings.Contains(err.Error(), "Cannot connect to the Docker daemon") {
+			t.Skipf("integration: Docker unavailable (%v)", err)
+		}
+		t.Fatalf("postgres container: %v", err)
+	}
+	defer func() { _ = pgC.Terminate(ctx) }()
+
+	dsn, err := pgC.ConnectionString(ctx, "sslmode=disable")
+	require.NoError(t, err)
+	require.NoError(t, shareddb.RunMigrations(dsn, migrationsDir(t)))
+
+	pool, err := pgxpool.New(ctx, dsn)
+	require.NoError(t, err)
+	defer pool.Close()
+
+	var orgID string
+	require.NoError(t, pool.QueryRow(ctx, `
+		INSERT INTO organizations (name, slug) VALUES ('NaOrg', 'naorg')
+		RETURNING id::text`).Scan(&orgID))
+
+	fw := seedFramework(ctx, t, pool, orgID, "ISO27001")
+	seedControl(ctx, t, pool, orgID, fw, "A.7.1", "Physische Sicherheit", "")
+	na := seedControl(ctx, t, pool, orgID, fw, "A.7.4", "Physische Sicherheit", "")
+	seedControl(ctx, t, pool, orgID, fw, "A.7.10", "Physische Sicherheit", "")
+	_, err = pool.Exec(ctx, `UPDATE ck_controls SET not_applicable = true,
+		not_applicable_reason = 'Kein eigenes Rechenzentrum' WHERE id = $1::uuid AND org_id = $2::uuid`, na, orgID)
+	require.NoError(t, err)
+
+	data, err := audit.Collect(ctx, pool, orgID, vaktcomply.NewDashboardReadiness(pool))
+	require.NoError(t, err)
+	require.Len(t, data.Frameworks, 1)
+	f := data.Frameworks[0]
+
+	var listed []string
+	for _, d := range f.Domains {
+		for _, c := range d.Controls {
+			listed = append(listed, c.ControlID)
+		}
+	}
+	require.Equal(t, []string{"A.7.1", "A.7.10"}, listed, "nur anwendbare Kontrollen in der Liste")
+	require.Equal(t, len(listed), f.TotalControls, "„N Controls“ = gelistete Kontrollen")
+	require.Len(t, f.NotApplicable, 1)
+	require.Equal(t, "A.7.4", f.NotApplicable[0].ControlID)
+	require.Equal(t, "Kein eigenes Rechenzentrum", f.NotApplicable[0].NotApplicableReason)
+}
+
 func seedFramework(ctx context.Context, t *testing.T, pool *pgxpool.Pool, orgID, name string) string {
 	t.Helper()
 	var id string

@@ -6,6 +6,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Behoben
+- **Audit-PDFs: nicht anwendbare Kontrollen erscheinen nicht mehr als Lücke.** Eine in der SoA
+  ausgeschlossene Kontrolle stand in der Lückenliste der Compliance-Übersicht als „Kein Nachweis“
+  und im Audit-Bericht in der Kontrollliste wie eine offene Kontrolle — obwohl beide Dokumente sie
+  im Kopf richtig als nicht anwendbar zählten. Die Lückenanalyse (auch `GET
+  /vaktcomply/frameworks/{id}/gaps`) überspringt sie jetzt. Der Audit-Bericht listet je Framework
+  genau die „N Controls“ aus dem Kopf und führt die Ausschlüsse in einem eigenen Abschnitt
+  „Nicht anwendbar (mit Begründung)“.
+- **Audit-PDFs nennen Frameworks mit Namen** („ISO/IEC 27001:2022“, „EU AI Act“) statt mit internen
+  Schlüsseln („ISO27001“, „EUAIACT“) — in Compliance-Übersicht, Entwurfs-SoA und Audit-Bericht.
+- **Kontrollen in natürlicher Reihenfolge** (A.5.2 vor A.5.10, NIS2-E.2 vor NIS2-E.10) in
+  Compliance-Übersicht, SoA-PDF und Audit-Bericht.
+- **Audit-Bericht lesbarer:** Kontrolltitel werden umbrochen statt mit „…“ gekürzt; der Status
+  steht als Text („Umgesetzt“, „In Bearbeitung“, „Offen“) statt als „+“/„-“ ohne Legende und folgt
+  derselben Regel wie die Zählung im Kopf (eine Kontrolle mit einem Nachweis ist „In Bearbeitung“).
+
 ---
 ## [0.46.13] — 2026-12-06
 

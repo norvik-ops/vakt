@@ -21897,7 +21897,7 @@ paths:
           format: uuid
       responses:
         '200':
-          description: Controls that are missing or have at-risk evidence
+          description: Applicable controls that are missing or have at-risk evidence (controls marked not applicable are never listed)
           content:
             application/json:
               schema:

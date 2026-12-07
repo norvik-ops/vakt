@@ -24728,7 +24728,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Controls that are missing or have at-risk evidence */
+                /** @description Applicable controls that are missing or have at-risk evidence (controls marked not applicable are never listed) */
                 200: {
                     headers: {
                         [name: string]: unknown;
