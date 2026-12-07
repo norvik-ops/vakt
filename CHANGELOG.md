@@ -21,6 +21,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Audit-Bericht lesbarer:** Kontrolltitel werden umbrochen statt mit „…“ gekürzt; der Status
   steht als Text („Umgesetzt“, „In Bearbeitung“, „Offen“) statt als „+“/„-“ ohne Legende und folgt
   derselben Regel wie die Zählung im Kopf (eine Kontrolle mit einem Nachweis ist „In Bearbeitung“).
+- **Off-Site-Backup ist wieder wiederherstellbar.** Die geführten Off-Site-Ziele (`nextcloud`, `s3`,
+  `sftp`) luden nur das Archiv hoch, nicht die Signatur `.tar.gz.sig`. `restore.sh` lehnt ein
+  Archiv ohne Signatur ab. Eine Off-Site-Kopie ließ sich deshalb nicht zurückspielen, wenn die
+  lokale Kopie fehlte. Jetzt gehen beide Dateien hoch; scheitert eine, meldet der Lauf den Push
+  als fehlgeschlagen. Ältere Off-Site-Kopien haben keine `.sig` — sie liegt im lokalen
+  Backup-Verzeichnis, solange die Aufbewahrungsfrist läuft.
+- **Backup-Container kann nach S3 und SFTP sichern.** Dem Opt-in-Scheduler
+  (`docker compose --profile backup`) fehlte `rclone`; die Ziele `s3` und `sftp` scheiterten mit
+  „rclone: command not found“. Der Container installiert `rclone` 1.75.x jetzt beim Start mit und
+  prüft es, bevor der Zeitplan startet.
 
 ---
 ## [0.46.13] — 2026-12-06

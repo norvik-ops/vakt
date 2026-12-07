@@ -65,40 +65,54 @@ _load_api_config() {
 }
 _load_api_config
 
-# _run_offsite: push $1 (archive path) to the configured destination.
+# _run_offsite: push $1 (archive path) AND its signature ${1}.sig to the
+# configured destination. restore.sh refuses an archive without the .sig next
+# to it, so an off-site copy without the signature cannot be restored — the
+# guided types used to upload only the archive (Kernweg 4, live belegt
+# 2026-12-06). Each file must arrive; the first failure fails the push.
 # Guided types (nextcloud/s3/sftp) call curl/rclone directly — no eval.
-# "custom" and legacy VAKT_BACKUP_OFFSITE_CMD use bash -c (admin choice).
+# "custom" and legacy VAKT_BACKUP_OFFSITE_CMD use bash -c (admin choice) and
+# get both paths as $ARCHIVE and $SIG.
 _run_offsite() {
 	local archive="$1"
 	local dtype="${BACKUP_DEST_TYPE:-none}"
+	local f
 
 	case "$dtype" in
 	nextcloud)
-		local base="${BACKUP_DEST_URL%/}"
-		local rpath
-		rpath="${BACKUP_DEST_REMOTE_PATH%/}/$(basename "$archive")"
-		curl -fsS -m 300 --upload-file "$archive" \
-			-u "${BACKUP_DEST_USER}:${BACKUP_DEST_PASS}" \
-			"${base}${rpath}"
+		local base="${BACKUP_DEST_URL:-}"
+		base="${base%/}"
+		local rdir="${BACKUP_DEST_REMOTE_PATH:-}"
+		rdir="${rdir%/}"
+		local BACKUP_DEST_USER="${BACKUP_DEST_USER:-}" BACKUP_DEST_PASS="${BACKUP_DEST_PASS:-}"
+		for f in "$archive" "${archive}.sig"; do
+			curl -fsS -m 300 --upload-file "$f" \
+				-u "${BACKUP_DEST_USER}:${BACKUP_DEST_PASS}" \
+				"${base}${rdir}/$(basename "$f")" || return 1
+		done
 		;;
 	s3)
-		RCLONE_S3_PROVIDER="${RCLONE_S3_PROVIDER:-Other}" \
-		RCLONE_S3_ACCESS_KEY_ID="$BACKUP_DEST_ACCESS_KEY" \
-		RCLONE_S3_SECRET_ACCESS_KEY="$BACKUP_DEST_SECRET_KEY" \
-		RCLONE_S3_ENDPOINT="$BACKUP_DEST_ENDPOINT" \
-		rclone copy "$archive" ":s3:${BACKUP_DEST_BUCKET}/${BACKUP_DEST_PREFIX}"
+		for f in "$archive" "${archive}.sig"; do
+			RCLONE_S3_PROVIDER="${RCLONE_S3_PROVIDER:-Other}" \
+			RCLONE_S3_ACCESS_KEY_ID="${BACKUP_DEST_ACCESS_KEY:-}" \
+			RCLONE_S3_SECRET_ACCESS_KEY="${BACKUP_DEST_SECRET_KEY:-}" \
+			RCLONE_S3_ENDPOINT="${BACKUP_DEST_ENDPOINT:-}" \
+			rclone copy "$f" ":s3:${BACKUP_DEST_BUCKET:-}/${BACKUP_DEST_PREFIX:-}" || return 1
+		done
 		;;
 	sftp)
 		local obscured
-		obscured=$(rclone obscure "${BACKUP_DEST_PASS}")
-		RCLONE_SFTP_HOST="$BACKUP_DEST_HOST" \
-		RCLONE_SFTP_PORT="${BACKUP_DEST_PORT:-22}" \
-		RCLONE_SFTP_USER="$BACKUP_DEST_USER" \
-		RCLONE_SFTP_PASS="$obscured" \
-		rclone copy "$archive" ":sftp:${BACKUP_DEST_REMOTE_PATH}"
+		obscured=$(rclone obscure "${BACKUP_DEST_PASS:-}") || return 1
+		for f in "$archive" "${archive}.sig"; do
+			RCLONE_SFTP_HOST="${BACKUP_DEST_HOST:-}" \
+			RCLONE_SFTP_PORT="${BACKUP_DEST_PORT:-22}" \
+			RCLONE_SFTP_USER="${BACKUP_DEST_USER:-}" \
+			RCLONE_SFTP_PASS="$obscured" \
+			rclone copy "$f" ":sftp:${BACKUP_DEST_REMOTE_PATH:-}" || return 1
+		done
 		;;
 	custom)
-		ARCHIVE="$archive" SIG="${archive}.sig" bash -c "${BACKUP_DEST_CMD}"
+		ARCHIVE="$archive" SIG="${archive}.sig" bash -c "${BACKUP_DEST_CMD:-}"
 		;;
 	none|*)
 		# Legacy fallback

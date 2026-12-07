@@ -594,8 +594,9 @@ Der opt-in `backup`-Service läuft `backup-cron.sh` auf `VAKT_BACKUP_SCHEDULE`.
 
 > **Dieser Service braucht einen Internet-Ausgang — und zwar bei jedem Start.**
 > Das verwendete `postgres:16-alpine`-Image enthält kein `gpg` und kein `openssl`;
-> beide sind für ein verschlüsseltes, signiertes Backup zwingend. Der Service holt
-> sie beim Start per `apk add` von `dl-cdn.alpinelinux.org` nach und hängt dafür am
+> beide sind für ein verschlüsseltes, signiertes Backup zwingend. Dazu kommt
+> `rclone` (gepinnt auf 1.75.x) für die Off-Site-Ziele `s3` und `sftp`. Der Service
+> holt alles beim Start per `apk add` von `dl-cdn.alpinelinux.org` nach und hängt dafür am
 > Netzwerk `egress`. Es werden dabei **keine** Daten Ihrer Instanz nach außen
 > gegeben — nur Pakete geladen. (Die Datenspeicher `postgres`, `pgbouncer` und
 > `redis` bleiben ohne Ausgang.)
@@ -628,6 +629,20 @@ Der opt-in `backup`-Service läuft `backup-cron.sh` auf `VAKT_BACKUP_SCHEDULE`.
 > ein **vom Kunden konfiguriertes** Ziel (S3-kompatibel, rsync, SFTP …). Vakt
 > sendet niemals Backups an Norvik. Off-Site-Ziel wie das Backup selbst behandeln
 > (verschlüsselt, Zugriff begrenzt).
+>
+> **Archiv und Signatur gehören zusammen.** Die geführten Ziele (`nextcloud`, `s3`,
+> `sftp`) laden je Lauf zwei Dateien hoch: `vakt-backup-….tar.gz` und
+> `vakt-backup-….tar.gz.sig`. Scheitert eine davon, meldet der Lauf den Off-Site-Push
+> als fehlgeschlagen. Bei `custom` und `VAKT_BACKUP_OFFSITE_CMD` ist Ihr Befehl selbst
+> dafür zuständig: `$ARCHIVE` **und** `$SIG` hochladen. Für einen Restore aus dem
+> Off-Site-Ziel holen Sie **beide** Dateien in dasselbe Verzeichnis, sonst lehnt
+> `restore.sh` ab („Signature file not found“).
+>
+> Hinweis (2026-12-06): Bis zu diesem Stand luden die geführten Ziele nur das Archiv
+> hoch, und dem Scheduler-Container fehlte `rclone` (Ziele `s3`/`sftp` scheiterten
+> mit „rclone: command not found“). Ältere Off-Site-Kopien haben deshalb keine `.sig`
+> daneben. Die `.sig` liegt aber im lokalen Backup-Verzeichnis
+> (`VAKT_BACKUP_DIR`), solange die Aufbewahrungsfrist nicht abgelaufen ist.
 
 > **Restore testen:** Ein automatisiertes Backup ist nur so viel wert wie sein
 > getesteter Restore — siehe [Disaster-Recovery-Runbook](../runbooks/disaster-recovery.md).
