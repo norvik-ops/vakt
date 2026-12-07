@@ -2,12 +2,15 @@ package audit
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/matharnica/vakt/internal/shared/controlref"
 	"github.com/matharnica/vakt/internal/shared/dashboard"
 )
 
@@ -37,6 +40,12 @@ type ControlStats struct {
 }
 
 // FrameworkSection describes one compliance framework.
+//
+// Domains hold only the applicable controls, so the number of listed controls
+// equals TotalControls ("N Controls" in the report). Controls excluded as not
+// applicable (ck_controls.not_applicable — set by the control and, since
+// ADR-0094, by the SoA) are listed separately with their reason: an auditor
+// expects the exclusions, but not as open controls.
 type FrameworkSection struct {
 	ID            string
 	Name          string
@@ -46,6 +55,7 @@ type FrameworkSection struct {
 	NotStarted    int
 	ScorePct      float64
 	Domains       []DomainSection
+	NotApplicable []ControlRow
 }
 
 // DomainSection groups controls by domain within a framework.
@@ -55,11 +65,46 @@ type DomainSection struct {
 }
 
 // ControlRow is a single control entry in the report.
+//
+// Status is the effective status ("implemented" | "in_progress" | "missing"),
+// resolved by EffectiveStatus with the same precedence the readiness count
+// uses — so the per-control status matches "x umgesetzt, y in Bearbeitung".
 type ControlRow struct {
-	ControlID     string
-	Title         string
-	Status        string
-	EvidenceCount int
+	ControlID           string
+	Title               string
+	Domain              string
+	Status              string
+	EvidenceCount       int
+	NotApplicable       bool
+	NotApplicableReason string
+}
+
+// EffectiveStatus mirrors policy.ResolveStatus (manual_status before evidence
+// count) for the audit report; shared must not import the compliance module.
+// Not-applicable controls are handled by the caller (separate list).
+//
+//	manual implemented / covered       -> implemented
+//	manual in_progress / partial       -> in_progress
+//	other manual value                 -> missing
+//	no manual status: evidence >= 2    -> implemented, 1 -> in_progress, 0 -> missing
+func EffectiveStatus(manualStatus string, evidenceCount int) string {
+	switch manualStatus {
+	case "implemented", "covered":
+		return "implemented"
+	case "in_progress", "partial":
+		return "in_progress"
+	case "":
+		switch {
+		case evidenceCount >= 2:
+			return "implemented"
+		case evidenceCount == 1:
+			return "in_progress"
+		default:
+			return "missing"
+		}
+	default:
+		return "missing"
+	}
 }
 
 // RiskRow is a risk register entry.
@@ -122,9 +167,9 @@ func Collect(ctx context.Context, db *pgxpool.Pool, orgID string, readiness dash
 	g.Go(func() error {
 		fwRows, err := db.Query(gctx, `
 			SELECT f.id::text, f.name,
-			       COUNT(c.id)::int                                                                  AS total,
-			       COUNT(c.id) FILTER (WHERE c.manual_status = 'implemented')::int                  AS implemented,
-			       COUNT(c.id) FILTER (WHERE c.manual_status = 'in_progress')::int                  AS in_progress
+			       COUNT(c.id) FILTER (WHERE NOT c.not_applicable)::int                             AS total,
+			       COUNT(c.id) FILTER (WHERE c.manual_status = 'implemented' AND NOT c.not_applicable)::int AS implemented,
+			       COUNT(c.id) FILTER (WHERE c.manual_status = 'in_progress' AND NOT c.not_applicable)::int AS in_progress
 			FROM ck_frameworks f
 			LEFT JOIN ck_controls c ON c.framework_id = f.id AND c.org_id = f.org_id
 			WHERE f.org_id = $1::uuid
@@ -156,40 +201,32 @@ func Collect(ctx context.Context, db *pgxpool.Pool, orgID string, readiness dash
 
 		// S98-9: load domains + controls for ALL frameworks in ONE query
 		// (was N+1: one controls query per framework), then group in-memory.
-		type fwDomains struct {
-			domainMap   map[string]*DomainSection
-			domainOrder []string
-		}
-		byFw := make(map[string]*fwDomains)
+		byFw := make(map[string][]ControlRow)
 		ctrlRows, cerr := db.Query(gctx, `
 			SELECT c.framework_id::text, c.control_id, c.title, c.domain,
 			       COALESCE(c.manual_status, '') AS manual_status,
+			       c.not_applicable,
+			       COALESCE(c.not_applicable_reason, '') AS not_applicable_reason,
 			       COUNT(e.id)::int               AS evidence_count
 			FROM ck_controls c
 			LEFT JOIN ck_evidence e ON e.control_id = c.id
 			WHERE c.org_id = $1::uuid
-			GROUP BY c.id, c.framework_id, c.control_id, c.title, c.domain, c.manual_status
+			GROUP BY c.id, c.framework_id, c.control_id, c.title, c.domain, c.manual_status,
+			         c.not_applicable, c.not_applicable_reason
 			ORDER BY c.framework_id, c.domain, c.control_id`, orgID)
 		if cerr != nil {
 			log.Error().Err(cerr).Msg("auditreport: controls query")
 		} else {
 			for ctrlRows.Next() {
-				var fwID, domain string
+				var fwID, manual string
 				var cr ControlRow
-				if err := ctrlRows.Scan(&fwID, &cr.ControlID, &cr.Title, &domain, &cr.Status, &cr.EvidenceCount); err != nil {
+				if err := ctrlRows.Scan(&fwID, &cr.ControlID, &cr.Title, &cr.Domain, &manual,
+					&cr.NotApplicable, &cr.NotApplicableReason, &cr.EvidenceCount); err != nil {
 					log.Error().Err(err).Msg("auditreport: scan control")
 					continue
 				}
-				fd := byFw[fwID]
-				if fd == nil {
-					fd = &fwDomains{domainMap: make(map[string]*DomainSection)}
-					byFw[fwID] = fd
-				}
-				if _, ok := fd.domainMap[domain]; !ok {
-					fd.domainMap[domain] = &DomainSection{Name: domain}
-					fd.domainOrder = append(fd.domainOrder, domain)
-				}
-				fd.domainMap[domain].Controls = append(fd.domainMap[domain].Controls, cr)
+				cr.Status = EffectiveStatus(manual, cr.EvidenceCount)
+				byFw[fwID] = append(byFw[fwID], cr)
 			}
 			ctrlRows.Close()
 			_ = ctrlRows.Err()
@@ -205,12 +242,7 @@ func Collect(ctx context.Context, db *pgxpool.Pool, orgID string, readiness dash
 				scorePct = float64(fm.implemented) / float64(fm.total) * 100
 			}
 
-			var domains []DomainSection
-			if fd := byFw[fm.id]; fd != nil {
-				for _, dn := range fd.domainOrder {
-					domains = append(domains, *fd.domainMap[dn])
-				}
-			}
+			domains, notApplicable := GroupControls(byFw[fm.id])
 
 			d.Frameworks = append(d.Frameworks, FrameworkSection{
 				ID:            fm.id,
@@ -221,6 +253,7 @@ func Collect(ctx context.Context, db *pgxpool.Pool, orgID string, readiness dash
 				NotStarted:    notStarted,
 				ScorePct:      scorePct,
 				Domains:       domains,
+				NotApplicable: notApplicable,
 			})
 		}
 		return nil
@@ -347,7 +380,7 @@ func Collect(ctx context.Context, db *pgxpool.Pool, orgID string, readiness dash
 				COUNT(*)::bigint,
 				COUNT(*) FILTER (WHERE manual_status = 'implemented')::bigint,
 				COUNT(*) FILTER (WHERE manual_status = 'in_progress')::bigint
-			FROM ck_controls WHERE org_id=$1::uuid`, orgID,
+			FROM ck_controls WHERE org_id=$1::uuid AND NOT not_applicable`, orgID,
 		).Scan(&total, &implemented, &inProgress); err != nil {
 			log.Error().Err(err).Msg("auditreport: control stats")
 		}
@@ -376,6 +409,33 @@ func Collect(ctx context.Context, db *pgxpool.Pool, orgID string, readiness dash
 	}
 	applyReadiness(d, summary)
 	return d, nil
+}
+
+// GroupControls splits a framework's controls into the applicable ones,
+// grouped by domain (domains alphabetical, controls in natural order:
+// A.5.2 before A.5.10), and the not-applicable ones in natural order.
+func GroupControls(controls []ControlRow) ([]DomainSection, []ControlRow) {
+	sorted := slices.Clone(controls)
+	slices.SortStableFunc(sorted, func(a, b ControlRow) int {
+		if c := strings.Compare(a.Domain, b.Domain); c != 0 {
+			return c
+		}
+		return controlref.Compare(a.ControlID, b.ControlID)
+	})
+	var domains []DomainSection
+	var notApplicable []ControlRow
+	for _, c := range sorted {
+		if c.NotApplicable {
+			notApplicable = append(notApplicable, c)
+			continue
+		}
+		if n := len(domains); n == 0 || domains[n-1].Name != c.Domain {
+			domains = append(domains, DomainSection{Name: c.Domain})
+		}
+		domains[len(domains)-1].Controls = append(domains[len(domains)-1].Controls, c)
+	}
+	slices.SortStableFunc(notApplicable, func(a, b ControlRow) int { return controlref.Compare(a.ControlID, b.ControlID) })
+	return domains, notApplicable
 }
 
 // applyReadiness replaces the per-framework counts, the control stats and the

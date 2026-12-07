@@ -655,9 +655,22 @@ func (s *Service) GetGapAnalysis(ctx context.Context, orgID, frameworkID string)
 		expiryMap[expiring[i].ControlID] = expiring[i].ExpiresAt
 	}
 
+	return BuildGapAnalysis(frameworkID, controls, evidenceCounts, expiryMap), nil
+}
+
+// BuildGapAnalysis lists the controls without evidence or with evidence that
+// expires soon. A control excluded as not applicable (ck_controls.not_applicable,
+// written by the control and by the SoA since ADR-0094) is never a gap: the
+// readiness report does not count it, so the list must not show it either —
+// otherwise the compliance PDF says "Nicht anwendbar: 1" and lists the same
+// control as "Kein Nachweis".
+func BuildGapAnalysis(frameworkID string, controls []Control, evidenceCounts map[string]int, expiryMap map[string]*time.Time) *GapAnalysis {
 	analysis := &GapAnalysis{FrameworkID: frameworkID}
 	for i := range controls {
 		c := controls[i]
+		if c.NotApplicable {
+			continue
+		}
 		count := evidenceCounts[c.ID]
 		if count == 0 {
 			analysis.Gaps = append(analysis.Gaps, ControlGap{
@@ -672,8 +685,7 @@ func (s *Service) GetGapAnalysis(ctx context.Context, orgID, frameworkID string)
 			})
 		}
 	}
-
-	return analysis, nil
+	return analysis
 }
 
 // --- Controls ---

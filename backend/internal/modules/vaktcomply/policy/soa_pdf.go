@@ -7,11 +7,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/matharnica/vakt/internal/shared/controlref"
 	"github.com/matharnica/vakt/internal/shared/pdfutil"
 	"github.com/matharnica/vakt/internal/shared/percent"
 )
@@ -136,6 +138,11 @@ func drawSoATable(r *pdfutil.Report, entries []SoADedicatedEntry) {
 	if len(entries) == 0 {
 		return
 	}
+	// Natürliche Reihenfolge (A.5.2 vor A.5.10): Die Datenbank sortiert die
+	// Nummer als Text. Die Kapitelgruppen bleiben dabei zusammenhängend.
+	entries = slices.Clone(entries)
+	slices.SortStableFunc(entries, func(a, b SoADedicatedEntry) int { return controlref.Compare(a.ControlRef, b.ControlRef) })
+
 	r.Section("Maßnahmen nach Anhang A", "", 24)
 	w := r.ContentWidth()
 	t := r.NewTable([]pdfutil.Column{
