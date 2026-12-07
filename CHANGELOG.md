@@ -6,6 +6,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+---
+## [0.46.15] — 2026-12-07
+
 ### Sicherheit
 - **Öffentliche Demo gehärtet (nur `VAKT_DEMO=true`).** Ohne Demo-Modus ändert sich nichts.
   - Der Start im Demo-Modus legt keine geteilte Org mit festem Login mehr an. Eine solche Org aus
