@@ -6,6 +6,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+---
+## [0.46.16] — 2026-12-08
+
 ### Billing-Panel (intern, kein Kernweg)
 - **Kundenverwaltung, Slice 1** (Story `docs/stories/billing-crm-und-panel-design.md`):
   - Migration 274: Tabellen `billing_customers` und `billing_customer_notes`, Spalte
