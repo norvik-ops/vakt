@@ -6,6 +6,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Betrieb (intern, kein Kundeneinfluss)
+- Lizenz- und Verkaufsdienst (`api`, `lizenz`, `billing.norvikops.de`) läuft auf eigenem Host mit
+  eigener Datenbank (ADR-0098). Releases rollen ihn über ein eigenes, auf die Versionsnummer
+  beschränktes Deploy-Gate aus; die Datenbank wird täglich verschlüsselt off-site gesichert.
+  Der NorvikOps-Server trägt keinen Billing-Dienst mehr.
+
 ---
 ## [0.46.15] — 2026-12-07
 
