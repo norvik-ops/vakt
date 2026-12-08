@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestEveryPageRenders exists because nothing else in this repo would notice a broken
@@ -24,43 +25,11 @@ func TestEveryPageRenders(t *testing.T) {
 		t.Fatalf("templates do not parse: %v", err)
 	}
 
-	sub := subRow{
-		ID: "11111111-1111-1111-1111-111111111111", Company: "Müller Maschinenbau GmbH",
-		Email: "buchhaltung@mueller.de", Plan: "pro/year", Quantity: 3, SeatsUsed: 1,
-		Status: "bezahlt", NextInvoice: "01.08.2026", Discount: 20,
-		MRRCents: 19933, Notes: "Rechnung per Post.",
-	}
-	detail := subDetail{
-		Sub: sub, SeatsLeft: 2, NextNet: "2.392,00 €", NextList: "2.990,00 €", NextGross: "2.846,48 €",
-		Invoices: []invoiceRow{{
-			LexwareID: "abc", Period: "01.08.2026 – 01.08.2027", Amount: "2.392,00 €",
-			Paid: true, PaidOn: "03.08.2026",
-		}},
-		Licences: []licenceRow{{
-			OrgName: "Müller", Kind: "full", Status: "aktiv", Expires: "01.09.2027",
-			ID: "22222222-2222-2222-2222-222222222222", KeyShort: maskKey("vakt_x"),
-		}},
-	}
-
-	pages := map[string]any{
-		"dashboard.html":     dashboardData{MRR: "199,33 €", Active: []subRow{sub}, Pending: []subRow{sub}},
-		"subscriptions.html": listData{Subs: []subRow{sub}},
-		"invoices.html":      invoicesData{Open: []invoiceRow{{LexwareID: "abc", Company: "Müller", Amount: "2.392,00 €"}}, OpenSum: "2.392,00 €", PaidSum: "0,00 €"},
-		"licences.html":      licencesData{Licences: []licenceRow{{OrgName: "Müller", Status: "aktiv"}}},
-		"subscription.html":  detail,
-		"new.html":           newSubData{},
-		"tax.html": taxData{
-			Quarters: []taxQuarter{{
-				Label:   "2026 Q3",
-				Buckets: []taxBucket{{TaxType: "net", Label: "Inland, steuerpflichtig", Count: 1, Net: "2.990,00 €", Tax: "568,10 €", Gross: "3.558,10 €"}},
-				Rows: []taxRow{{
-					Company: "Müller GmbH", Country: "DE", Invoice: "abc",
-					Period: "01.08.2026 – 01.08.2027", TaxType: "net", Rate: "19 %",
-					Net: "2.990,00 €", Tax: "568,10 €", Gross: "3.558,10 €",
-				}},
-				Net: "2.990,00 €", Tax: "568,10 €", Gross: "3.558,10 €",
-			}},
-		},
+	pages := samplePages()
+	for name := range r.pages {
+		if _, ok := pages[name]; !ok {
+			t.Errorf("%s ist registriert, aber nicht in samplePages — sie wird nie gerendert", name)
+		}
 	}
 
 	for name, data := range pages {
@@ -268,5 +237,60 @@ func TestTaxAnomalyCatchesTheExpensiveCases(t *testing.T) {
 				t.Errorf("Severe = %v, erwartet %v (Warnung: %q)", severe, tc.wantSevere, warn)
 			}
 		})
+	}
+}
+
+// samplePages ist jede registrierte Seite mit einem befüllten Modell. Wer eine Seite
+// ergänzt, ergänzt sie hier — TestEveryPageRenders prüft, dass keine fehlt.
+func samplePages() map[string]any {
+	sub := subRow{
+		ID: "11111111-1111-1111-1111-111111111111", Company: "Müller Maschinenbau GmbH",
+		Email: "buchhaltung@mueller.de", Plan: "pro/year", Quantity: 3, SeatsUsed: 1,
+		Status: "bezahlt", NextInvoice: "01.08.2026", Discount: 20,
+		MRRCents: 19933, Notes: "Rechnung per Post.",
+	}
+	detail := subDetail{
+		Sub: sub, SeatsLeft: 2, NextNet: "2.392,00 €", NextList: "2.990,00 €", NextGross: "2.846,48 €",
+		Invoices: []invoiceRow{{
+			LexwareID: "abc", Period: "01.08.2026 – 01.08.2027", Amount: "2.392,00 €",
+			Paid: true, PaidOn: "03.08.2026",
+		}},
+		Licences: []licenceRow{{
+			OrgName: "Müller", Kind: "full", Status: "aktiv", Expires: "01.09.2027",
+			ID: "22222222-2222-2222-2222-222222222222", KeyShort: maskKey("vakt_x"),
+		}},
+	}
+
+	return map[string]any{
+		"dashboard.html": dashboardData{MRR: "199,33 €", Active: []subRow{sub}, Pending: []subRow{sub},
+			Periods: periodKeys, Period: "monat",
+			Tiles:   buildTiles(tileCounts{MRRCents: 104650, PendingRequests: 2}, periodFor("", time.Now())),
+			Cards:   buildActionCards(tileCounts{PendingRequests: 2}),
+			Revenue: buildRevenue(map[string]int64{time.Now().In(berlin).Format("2006-01"): 29900}, time.Now())},
+		"subscriptions.html": listData{Subs: []subRow{sub}},
+		"invoices.html":      invoicesData{Open: []invoiceRow{{LexwareID: "abc", Company: "Müller", Amount: "2.392,00 €"}}, OpenSum: "2.392,00 €", PaidSum: "0,00 €"},
+		"licences.html":      licencesData{Licences: []licenceRow{{OrgName: "Müller", Status: "aktiv"}}},
+		"subscription.html":  detail,
+		"new.html":           newSubData{},
+		"lexware.html":       lexwareData{},
+		"tax.html": taxData{
+			Quarters: []taxQuarter{{
+				Label:   "2026 Q3",
+				Buckets: []taxBucket{{TaxType: "net", Label: "Inland, steuerpflichtig", Count: 1, Net: "2.990,00 €", Tax: "568,10 €", Gross: "3.558,10 €"}},
+				Rows: []taxRow{{
+					Company: "Müller GmbH", Country: "DE", Invoice: "abc",
+					Period: "01.08.2026 – 01.08.2027", TaxType: "net", Rate: "19 %",
+					Net: "2.990,00 €", Tax: "568,10 €", Gross: "3.558,10 €",
+				}},
+				Net: "2.990,00 €", Tax: "568,10 €", Gross: "3.558,10 €",
+			}},
+		},
+		"customers.html": customersData{page: page{CSRF: "tok"}, Stages: customerStages, Customers: []customerRow{sampleCustomer()}, Total: 1},
+		"customer.html": customerDetail{
+			page: page{CSRF: "tok"}, Customer: sampleCustomer(), MaxNote: maxNoteLen,
+			Notes:    []noteRow{{Body: "Rückruf vereinbart.\nZweite Zeile.", Created: "08.12.2026, 10:00", By: "admin@example.test"}},
+			Invoices: []invoiceRow{{LexwareID: "RE-1", Period: "01.12.2026 – 01.12.2027", Amount: "2.990,00 €", Paid: true, PaidOn: "03.12.2026"}},
+			Licences: []licenceRow{{ID: "77777777-7777-7777-7777-777777777777", OrgName: "Müller", Status: "aktiv", Expires: "01.12.2027", KeyShort: maskKey(fakeKey)}},
+		},
 	}
 }

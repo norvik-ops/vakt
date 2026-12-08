@@ -1,30 +1,77 @@
 {{define "content"}}
-<h1>Übersicht</h1>
-<p class="lede">Alles, was gerade Geld bringt — oder es gerade nicht tut.</p>
+<div class="hello">
+  <div>
+    <div class="date">{{.Date}}</div>
+    <h1>{{.Hello}}</h1>
+    <p class="lede" style="margin:0">Alles, was gerade Geld bringt — oder es gerade nicht tut.</p>
+  </div>
+  <nav class="chips" aria-label="Zeitraum">
+    {{range .Periods}}<a class="chip{{if eq .Key $.Period}} on{{end}}" href="/?zeitraum={{.Key}}"{{if eq .Key $.Period}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}
+  </nav>
+</div>
 
-{{range .Warnings}}<div class="notice warn"><b>⚠</b><span>{{.}}</span></div>{{end}}
+{{range .Warnings}}<div class="notice warn" role="status"><b>⚠</b><span>{{.}}</span></div>{{end}}
 
-<div class="grid" style="margin-top:18px">
-  <div class="card pad">
-    <div class="lbl">MRR</div>
-    <div class="stat">{{.MRR}}</div>
-    <div class="sub">Jahrespläne auf den Monat umgerechnet</div>
+<div class="overview">
+<div class="tiles">
+  {{range .Tiles}}
+  <a href="{{.Href}}" class="card tile{{if .Hero}} hero{{end}}" aria-label="{{.Label}}: {{.Value}} — {{.Trend.Text}} {{.Compare}}. Zur Liste">
+    <span class="head">{{icon .Icon}} {{.Label}}</span>
+    <span class="go" aria-hidden="true">{{icon "arrow-up-right"}}</span>
+    <span class="stat num">{{.Value}}</span>
+    <span class="sub">{{.Detail}}</span>
+    <span class="vs">
+      <span class="trend {{.Trend.Tone}}">{{if eq .Trend.Dir "up"}}{{icon "arrow-up"}}{{else if eq .Trend.Dir "down"}}{{icon "arrow-down"}}{{else}}{{icon "minus"}}{{end}}{{.Trend.Text}}</span>
+      {{.Compare}}
+    </span>
+  </a>
+  {{end}}
+</div>
+
+{{/* Umsatz je Monat: SVG vom Server, keine Chart-Bibliothek, kein JS. Tooltip über
+     <title>; per Tastatur ist jeder Balken fokussierbar und zeigt dann seinen Wert. */}}
+<section class="card chart" aria-labelledby="rev-h">
+  <div class="chart-head">
+    <div>
+      <div class="lbl" id="rev-h">Umsatz je Monat</div>
+      <div class="stat sm num">{{.Revenue.Total}}</div>
+      <div class="sub">bezahlte Rechnungen, netto, letzte 12 Monate · ohne Stornos</div>
+    </div>
+    <a href="/invoices" class="go-link" aria-label="Zu den Rechnungen">{{icon "arrow-up-right"}}</a>
   </div>
-  <div class="card pad">
-    <div class="lbl">Aktive Abos</div>
-    <div class="stat">{{len .Active}}</div>
-    <div class="sub">bezahlt, nicht gekündigt, nicht gesperrt</div>
-  </div>
-  <div class="card pad">
-    <div class="lbl">Offene Rechnungen</div>
-    <div class="stat">{{.N.OpenInvoices}}</div>
-    <div class="sub">gestellt, Geld fehlt</div>
-  </div>
-  <div class="card pad">
-    <div class="lbl">Anfragen</div>
-    <div class="stat">{{len .Pending}}</div>
-    <div class="sub">warten auf deine Freigabe</div>
-  </div>
+  {{if .Revenue.Empty}}
+  <div class="empty">Noch keine bezahlten Rechnungen.<br><span style="font-size:13px">Der erste Balken erscheint mit dem ersten Zahlungseingang.</span></div>
+  {{else}}
+  <svg class="bars" viewBox="0 0 {{.Revenue.W}} {{.Revenue.H}}" role="list" aria-label="Umsatz je Monat">
+    <defs>
+      <linearGradient id="bar-grad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#a5b4fc"/>
+        <stop offset="1" stop-color="#4f46e5"/>
+      </linearGradient>
+    </defs>
+    <line x1="0" x2="{{.Revenue.W}}" y1="{{.Revenue.Base}}" y2="{{.Revenue.Base}}" class="axis"/>
+    {{range .Revenue.Bars}}
+    <g class="bar{{if .Current}} current{{end}}" tabindex="0" role="listitem" aria-label="{{.Title}}">
+      <title>{{.Title}}</title>
+      <rect x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" rx="6" fill="url(#bar-grad)"/>
+      <text class="val" x="{{.LabelX}}" y="{{.Y}}" dy="-8" text-anchor="middle">{{.Value}}</text>
+      <text class="mon" x="{{.LabelX}}" y="{{$.Revenue.H}}" dy="-6" text-anchor="middle">{{.Label}}</text>
+    </g>
+    {{end}}
+  </svg>
+  {{end}}
+</section>
+</div>
+
+<div class="cards">
+  {{range .Cards}}
+  <a href="{{.Href}}" class="card action{{if .Count}} waiting{{end}}">
+    <span class="ic">{{icon .Icon}}</span>
+    <span class="txt">{{if .Count}}<b class="wait">{{.Count}} {{.Noun}}</b> {{.Rest}}{{else}}<b class="none">Nichts offen</b> — keine {{.Noun}} {{.Rest}}{{end}}</span>
+    <span class="go" aria-hidden="true">{{icon "arrow-up-right"}}</span>
+    <span class="sr-only">{{.Linked}}</span>
+  </a>
+  {{end}}
 </div>
 
 <div style="display:flex;justify-content:space-between;align-items:center;margin:34px 0 12px">
@@ -34,7 +81,7 @@
 <div class="card">
   {{if .Pending}}
   <table>
-    <thead><tr><th>Firma</th><th>Tarif</th><th>Menge</th><th></th></tr></thead>
+    <thead><tr><th scope="col">Firma</th><th scope="col">Tarif</th><th scope="col">Menge</th><th scope="col"></th></tr></thead>
     <tbody>
     {{range .Pending}}
       <tr>
@@ -60,7 +107,7 @@
 <div class="card">
   {{if .Active}}
   <table>
-    <thead><tr><th>Firma</th><th>Tarif</th><th>Plätze</th><th>Nächste Rechnung</th><th>Status</th><th><span class="sr-only">Aktionen</span></th></tr></thead>
+    <thead><tr><th scope="col">Firma</th><th scope="col">Tarif</th><th scope="col">Plätze</th><th scope="col">Nächste Rechnung</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>
     {{range .Active}}
       <tr>

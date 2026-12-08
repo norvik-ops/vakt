@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestInlineJavaScriptParses kompiliert jedes onsubmit/onclick und jedes <script>
@@ -67,6 +68,10 @@ func TestInlineJavaScriptParses(t *testing.T) {
 		{"subscription.html", subDetail{page: pg, Sub: paid, Invoices: inv, Licences: []licenceRow{lic}, PrimaryLicence: lic.ID, NextGross: "1,00 €"}},
 		{"subscription.html", subDetail{page: pg, Sub: asked, NextGross: "1,00 €"}},
 		{"subscription.html", subDetail{page: pg, Sub: free}},
+		{"customers.html", customersData{page: pg, Stages: customerStages, Customers: []customerRow{{ID: "c", Company: company, Subs: []subRow{paid}}}}},
+		{"customer.html", customerDetail{page: pg, Customer: customerRow{ID: "c", Company: company, Subs: []subRow{paid, asked}},
+			Licences: []licenceRow{lic}, Invoices: inv, Notes: []noteRow{{Body: company}}}},
+		{"dashboard.html", dashboardData{page: pg, Periods: periodKeys, Period: "monat", Tiles: buildTiles(tileCounts{}, periodFor("", time.Now()))}},
 	}
 
 	attr := regexp.MustCompile(`\son(?:submit|click)="([^"]*)"`)

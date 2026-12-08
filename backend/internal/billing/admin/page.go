@@ -109,4 +109,12 @@ func dayp(t *time.Time) string {
 	return day(*t)
 }
 
+// dayOrEmpty: leer für den Nullwert („nie"), sonst das Datum.
+func dayOrEmpty(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return day(t)
+}
+
 func urlq(s string) string { return url.QueryEscape(s) }

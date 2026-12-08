@@ -1,0 +1,41 @@
+{{define "content"}}
+<h1>Kunden</h1>
+<p class="lede">Jeder Kunde und jeder Lead — mit allen Abos auf einen Blick.</p>
+
+<div class="toolbar">
+  <form method="get" action="/customers" role="search">
+    <label class="sr-only" for="cq">Kunden suchen</label>
+    <input id="cq" type="search" name="q" value="{{.Q}}" placeholder="Firma, Ansprechpartner oder E-Mail …">
+    {{if .Stage}}<input type="hidden" name="stage" value="{{.Stage}}">{{end}}
+  </form>
+  <nav class="chips" aria-label="Nach Stufe filtern">
+    <a class="chip{{if not .Stage}} on{{end}}" href="/customers{{if .Q}}?q={{.Q}}{{end}}"{{if not .Stage}} aria-current="true"{{end}}>Alle</a>
+    {{range .Stages}}<a class="chip{{if eq . $.Stage}} on{{end}}" href="/customers?stage={{.}}{{if $.Q}}&amp;q={{$.Q}}{{end}}"{{if eq . $.Stage}} aria-current="true"{{end}}>{{stageLabel .}}</a>{{end}}
+  </nav>
+</div>
+
+<div class="card">
+  {{if .Customers}}
+  <table>
+    <caption class="sr-only">{{.Total}} Kunden</caption>
+    <thead><tr><th scope="col">Firma</th><th scope="col">Stufe</th><th scope="col">Abos</th><th scope="col">Abgleich mit Lexware</th></tr></thead>
+    <tbody>
+    {{range .Customers}}
+      <tr>
+        <td data-l="Firma"><a href="/customers/{{.ID}}" class="name">{{.Company}}</a>
+            <div class="sublabel">{{if .ContactName}}{{.ContactName}} · {{end}}{{.Email}}</div></td>
+        <td data-l="Stufe"><span class="pill {{.StageTone}}">{{stageLabel .Stage}}</span></td>
+        <td data-l="Abos">
+          {{if .Subs}}<div class="pills">{{range .Subs}}<span class="pill {{.Tone}}" title="{{.Plan}}">{{.State}}</span>{{end}}</div>
+          {{else}}<span class="muted">—</span>{{end}}
+        </td>
+        <td data-l="Abgleich"><span class="pill {{.SyncTone}}">{{.SyncLabel}}</span></td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<div class="empty">{{if or .Q .Stage}}Kein Kunde passt zu dieser Suche.{{else}}Noch kein Kunde. Der erste entsteht mit der ersten Anfrage.{{end}}</div>{{end}}
+</div>
+<p class="muted" style="font-size:13px;margin-top:14px">Der Abgleich-Zustand ist der zuletzt gespeicherte Stand — die Liste fragt Lexware nie ab.
+  Geprüft wird ab dem nächsten Ausbau beim Öffnen der Kundenseite.</p>
+{{end}}

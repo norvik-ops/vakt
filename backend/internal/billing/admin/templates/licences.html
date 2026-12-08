@@ -10,7 +10,7 @@
 <div class="card">
   {{if .Licences}}
   <table>
-    <thead><tr><th>Organisation</th><th>Status</th><th>Gültig bis</th><th>Zuletzt gesehen</th><th>Schlüssel</th></tr></thead>
+    <thead><tr><th scope="col">Organisation</th><th scope="col">Status</th><th scope="col">Gültigkeit</th><th scope="col">Zuletzt gesehen</th><th scope="col">Schlüssel</th></tr></thead>
     <tbody>
     {{range .Licences}}
       <tr>
@@ -19,13 +19,10 @@
           <div class="sublabel">gekauft von <a href="/subscriptions/{{.SubID}}">{{.Company}}</a> · {{.Kind}}</div>
         </td>
         <td data-l="Status">
-          {{if .Revoked}}<span class="pill bad">gesperrt</span>
-          {{else if eq .Status "bezahlt"}}<span class="pill ok">bezahlt</span>
-          {{else if eq .Status "läuft aus"}}<span class="pill warn">läuft aus</span>
-          {{else}}<span class="pill bad">{{.Status}}</span>{{end}}
+          {{template "licstatus" .}}
         </td>
-        <td data-l="Gültig bis" class="num">
-          {{if .Expired}}<span class="pill bad">{{.Expires}}</span>{{else}}{{.Expires}}{{end}}
+        <td data-l="Gültigkeit" class="num">
+          {{template "licvalid" .}}
         </td>
         <td data-l="Zuletzt gesehen" class="num muted">{{.LastSeen}}</td>
         <td data-l="Schlüssel">{{template "keycell" .}}</td>
