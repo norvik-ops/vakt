@@ -45,6 +45,12 @@ type Licence struct {
 	// "läuft aus" the moment an invoice goes out unpaid, and back again by itself the
 	// moment it is settled. Nothing to reset by hand, nothing that can drift.
 	Status Status
+
+	// PaidThrough ist das Datum, das Status bestimmt: Ende der letzten bezahlten
+	// Periode plus Karenz. Null = nie etwas bezahlt. Der Schlüssel selbst kann länger
+	// gelten (ExpiresAt) — ohne dieses Datum daneben las sich „abgelaufen" neben einem
+	// Ablaufdatum in der Zukunft wie ein Widerspruch.
+	PaidThrough time.Time
 }
 
 // SeatState is what both the panel and the portal show.
@@ -99,8 +105,8 @@ func (s *Seats) State(ctx context.Context, subID string) (*SeatState, error) {
 			return nil, err
 		}
 		l.Revoked = revoked != nil
-		if status, _, err := LicenceStatus(ctx, s.db, l.RenewalToken); err == nil {
-			l.Status = status
+		if status, through, err := LicenceStatus(ctx, s.db, l.RenewalToken); err == nil {
+			l.Status, l.PaidThrough = status, through
 		}
 		st.Licences = append(st.Licences, l)
 		orgs[l.OrgName] = true

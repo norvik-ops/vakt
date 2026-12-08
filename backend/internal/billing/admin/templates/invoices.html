@@ -23,7 +23,7 @@
 <div class="card">
   {{if .Open}}
   <table>
-    <thead><tr><th>Firma</th><th>Zeitraum</th><th>Betrag</th><th>Status</th><th>Erinnert</th><th></th></tr></thead>
+    <thead><tr><th scope="col">Firma</th><th scope="col">Zeitraum</th><th scope="col">Betrag</th><th scope="col">Status</th><th scope="col">Erinnert</th><th scope="col"></th></tr></thead>
     <tbody>
     {{range .Open}}
       <tr>
@@ -55,7 +55,7 @@
 <div class="card">
   {{if .Paid}}
   <table>
-    <thead><tr><th>Firma</th><th>Zeitraum</th><th>Betrag</th><th>Lexware</th><th>Bezahlt am</th></tr></thead>
+    <thead><tr><th scope="col">Firma</th><th scope="col">Zeitraum</th><th scope="col">Betrag</th><th scope="col">Lexware</th><th scope="col">Bezahlt am</th></tr></thead>
     <tbody>
     {{range .Paid}}
       <tr>
@@ -75,7 +75,7 @@
 <h2>Storniert</h2>
 <div class="card">
   <table>
-    <thead><tr><th>Firma</th><th>Zeitraum</th><th>Betrag</th><th>Lexware</th><th>Status</th></tr></thead>
+    <thead><tr><th scope="col">Firma</th><th scope="col">Zeitraum</th><th scope="col">Betrag</th><th scope="col">Lexware</th><th scope="col">Status</th></tr></thead>
     <tbody>
     {{range .Voided}}
       <tr>

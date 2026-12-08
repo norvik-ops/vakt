@@ -1,7 +1,7 @@
 {{define "content"}}
-<a href="/subscriptions" class="back">← Alle Abos</a>
+<a href="/subscriptions" class="back">← Alle Abos</a>{{if .Sub.CustomerID}} <a href="/customers/{{.Sub.CustomerID}}" class="back" style="margin-left:14px">Zum Kunden →</a>{{end}}
 
-{{if .Flash}}<div class="notice info"><b>›</b><span>{{.Flash}}</span></div>{{end}}
+{{if .Flash}}<div class="notice info" role="status" aria-live="polite"><b>›</b><span>{{.Flash}}</span></div>{{end}}
 
 <h1>{{.Sub.Company}}</h1>
 <p class="lede">
@@ -311,7 +311,7 @@
 <div class="card">
   {{if .Invoices}}
   <table>
-    <thead><tr><th>Zeitraum</th><th>Betrag</th><th>Lexware</th><th>Status</th><th>Bezahlt am</th><th></th></tr></thead>
+    <thead><tr><th scope="col">Zeitraum</th><th scope="col">Betrag</th><th scope="col">Lexware</th><th scope="col">Status</th><th scope="col">Bezahlt am</th><th scope="col"></th></tr></thead>
     <tbody>
     {{range .Invoices}}
       <tr>
@@ -346,20 +346,17 @@
 <div class="card">
   {{if .Licences}}
   <table>
-    <thead><tr><th>Organisation</th><th>Status</th><th>Gültig bis</th><th>Zuletzt gesehen</th><th>Schlüssel</th><th></th></tr></thead>
+    <thead><tr><th scope="col">Organisation</th><th scope="col">Status</th><th scope="col">Gültigkeit</th><th scope="col">Zuletzt gesehen</th><th scope="col">Schlüssel</th><th scope="col"></th></tr></thead>
     <tbody>
     {{range .Licences}}
       <tr>
         <td data-l="Organisation"><span class="name">{{.OrgName}}</span>
           {{if .Note}}<div class="sublabel">{{.Note}}</div>{{end}}</td>
         <td data-l="Status">
-          {{if .Revoked}}<span class="pill bad">gesperrt</span>
-          {{else if eq .Status "bezahlt"}}<span class="pill ok">bezahlt</span>
-          {{else if eq .Status "läuft aus"}}<span class="pill warn">läuft aus</span>
-          {{else}}<span class="pill bad">{{.Status}}</span>{{end}}
+          {{template "licstatus" .}}
         </td>
-        <td data-l="Gültig bis" class="num">
-          {{if .Expired}}<span class="pill bad">{{.Expires}}</span>{{else}}{{.Expires}}{{end}}
+        <td data-l="Gültigkeit" class="num">
+          {{template "licvalid" .}}
         </td>
         <td data-l="Zuletzt gesehen" class="num muted">{{.LastSeen}}</td>
         <td data-l="Schlüssel">{{template "keycell" .}}</td>

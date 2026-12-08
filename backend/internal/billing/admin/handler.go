@@ -56,10 +56,13 @@ func Register(e *echo.Echo, h *Handler, cfg Config) {
 	g.GET("/new", h.NewSubscriptionForm)
 	g.GET("/invoices/:id/pdf", h.InvoicePDF)
 	g.GET("/contacts/search", h.SearchContacts)
+	g.GET("/customers", h.Customers)
+	g.GET("/customers/:id", h.Customer)
 
 	g.POST("/new", h.CreateSubscription)
 	g.POST("/subscriptions/:id/approve", h.ApproveSubscription)
 	g.POST("/subscriptions/:id/notes", h.SaveNotes)
+	g.POST("/customers/:id/notes", h.AddCustomerNote)
 	g.POST("/subscriptions/:id/discount", h.SetDiscount)
 	g.POST("/subscriptions/:id/convert", h.ConvertToPaid)
 	g.POST("/subscriptions/:id/resend", h.ResendKey)
@@ -105,6 +108,7 @@ func setCSRF(next echo.HandlerFunc) echo.HandlerFunc {
 
 type subRow struct {
 	ID           string
+	CustomerID   string // billing_customers.id — leer, solange das Abo noch keinem Kunden zugeordnet ist
 	Company      string
 	Email        string
 	Plan         string
@@ -157,6 +161,11 @@ type licenceRow struct {
 	Revoked  bool
 	KeyShort string // maskKey: Anfang … Ende, zum Abgleichen am Telefon
 	Note     string
+
+	// PaidThrough: bis wann der Anspruch bezahlt ist (Periode + Karenz) — das Datum,
+	// aus dem Status folgt. Leer = nie etwas bezahlt. Steht neben Expires, damit
+	// „abgelaufen" neben einem Schlüsseldatum in der Zukunft erklärt ist.
+	PaidThrough string
 }
 
 // loadSubs is the one query behind the overview and the subscription list. One
@@ -164,7 +173,7 @@ type licenceRow struct {
 // stop matching the list you get when you click through to it.
 func (h *Handler) loadSubs(c echo.Context) ([]subRow, error) {
 	rows, err := h.db.Query(c.Request().Context(), `
-		SELECT s.id, s.company_name, s.email, s.product, s.interval, s.quantity, s.status,
+		SELECT s.id, COALESCE(s.customer_id::text, ''), s.company_name, s.email, s.product, s.interval, s.quantity, s.status,
 		       s.discount_percent, s.is_free, s.next_invoice_at, s.cancelled_at, s.notes,
 		       (SELECT count(*) FROM billing_invoices bi
 		         WHERE bi.subscription_id = s.id AND bi.status = 'open'),
@@ -199,7 +208,7 @@ func (h *Handler) loadSubs(c echo.Context) ([]subRow, error) {
 		var next, cancelled, runsUntil *time.Time
 		var keys, overdue int
 		var latestVoided bool
-		if err := rows.Scan(&r.ID, &r.Company, &r.Email, &product, &interval, &r.Quantity,
+		if err := rows.Scan(&r.ID, &r.CustomerID, &r.Company, &r.Email, &product, &interval, &r.Quantity,
 			&r.Status, &r.Discount, &r.IsFree, &next, &cancelled, &r.Notes,
 			&r.OpenInvoices, &r.SeatsUsed,
 			&keys, &r.LiveKeys, &runsUntil, &overdue, &latestVoided); err != nil {
@@ -261,6 +270,13 @@ func (h *Handler) loadSubs(c echo.Context) ([]subRow, error) {
 
 type dashboardData struct {
 	page
+	Hello    string
+	Date     string
+	Period   string
+	Periods  []struct{ Key, Label string }
+	Tiles    []tile
+	Revenue  revenueChart
+	Cards    []actionCard
 	MRR      string
 	Active   []subRow
 	Pending  []subRow
@@ -311,6 +327,23 @@ func (h *Handler) Dashboard(c echo.Context) error {
 	}
 
 	d.MRR = eur(mrr)
+
+	now := time.Now()
+	p := periodFor(c.QueryParam("zeitraum"), now)
+	d.Period, d.Periods = p.Key, periodKeys
+	d.Hello, d.Date = greeting(greetingName(requestEmail(c)), now)
+	n, err := loadTileCounts(c.Request().Context(), h.db, p, now)
+	if err != nil {
+		return err
+	}
+	n.MRRCents = mrr
+	d.Tiles = buildTiles(n, p)
+	d.Cards = buildActionCards(n)
+	sums, err := loadRevenue(c.Request().Context(), h.db, now)
+	if err != nil {
+		return err
+	}
+	d.Revenue = buildRevenue(sums, now)
 	return c.Render(http.StatusOK, "dashboard.html", d)
 }
 
@@ -457,8 +490,8 @@ func (h *Handler) Licences(c echo.Context) error {
 		} else {
 			r.LastSeen = "—"
 		}
-		if st, _, err := lexware.LicenceStatus(c.Request().Context(), h.db, token); err == nil {
-			r.Status = string(st)
+		if st, through, err := lexware.LicenceStatus(c.Request().Context(), h.db, token); err == nil {
+			r.Status, r.PaidThrough = string(st), dayOrEmpty(through)
 		}
 		if d.Q == "" || matches(d.Q, r.Company, r.OrgName) || keyPrefixMatches(d.Q, key) {
 			d.Licences = append(d.Licences, r)
@@ -622,7 +655,7 @@ func (h *Handler) renderSubscription(c echo.Context, flash string) error {
 				ID: ids[l.RenewalToken], OrgName: l.OrgName, Kind: l.Kind, Note: l.Note,
 				KeyShort: maskKey(l.Key), Revoked: l.Revoked, Status: string(l.Status),
 				Expires: day(l.ExpiresAt), Expired: l.ExpiresAt.Before(time.Now()),
-				LastSeen: dayp(l.LastSeen),
+				LastSeen: dayp(l.LastSeen), PaidThrough: dayOrEmpty(l.PaidThrough),
 			}
 			d.Licences = append(d.Licences, r)
 			if !l.Revoked {

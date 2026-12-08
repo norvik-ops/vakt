@@ -37,7 +37,7 @@
 
 <div class="card" style="margin-bottom:14px">
   <table>
-    <thead><tr><th>Steuerart</th><th>Belege</th><th>Netto</th><th>Umsatzsteuer</th><th>Brutto</th></tr></thead>
+    <thead><tr><th scope="col">Steuerart</th><th scope="col">Belege</th><th scope="col">Netto</th><th scope="col">Umsatzsteuer</th><th scope="col">Brutto</th></tr></thead>
     <tbody>
     {{range .Buckets}}
       <tr>
@@ -64,7 +64,7 @@
 
 <div class="card" style="margin-bottom:32px">
   <table>
-    <thead><tr><th>Firma</th><th>Land</th><th>USt-IdNr.</th><th>Steuerart</th><th>Satz</th><th>Netto</th><th>Brutto</th></tr></thead>
+    <thead><tr><th scope="col">Firma</th><th scope="col">Land</th><th scope="col">USt-IdNr.</th><th scope="col">Steuerart</th><th scope="col">Satz</th><th scope="col">Netto</th><th scope="col">Brutto</th></tr></thead>
     <tbody>
     {{range .Rows}}
       <tr>

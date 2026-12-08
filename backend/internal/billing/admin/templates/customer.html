@@ -1,0 +1,102 @@
+{{define "content"}}
+<a href="/customers" class="back">{{icon "chevron-left"}} Alle Kunden</a>
+
+{{if .Flash}}<div class="notice info" role="status" aria-live="polite"><b>›</b><span>{{.Flash}}</span></div>{{end}}
+
+<h1>{{.Customer.Company}}</h1>
+<p class="lede">
+  <span class="pill {{.Customer.StageTone}}">{{stageLabel .Customer.Stage}}</span>
+  · <span class="pill {{.Customer.SyncTone}}">Lexware: {{.Customer.SyncLabel}}</span>
+  · <span class="muted">angelegt {{.Customer.Created}}</span>
+</p>
+
+<h2>Kontakt</h2>
+<div class="card pad">
+  <div class="facts">
+    <div><div class="lbl">Ansprechpartner</div><div class="v{{if not .Customer.ContactName}} empty-v{{end}}">{{or .Customer.ContactName "—"}}</div></div>
+    <div><div class="lbl">E-Mail</div><div class="v{{if not .Customer.Email}} empty-v{{end}}">{{if .Customer.Email}}<a href="mailto:{{.Customer.Email}}">{{.Customer.Email}}</a>{{else}}—{{end}}</div></div>
+    <div><div class="lbl">Telefon</div><div class="v{{if not .Customer.Phone}} empty-v{{end}}">{{or .Customer.Phone "—"}}</div></div>
+    <div><div class="lbl">Adresse</div><div class="v{{if not .Customer.Street}} empty-v{{end}}">{{if .Customer.Street}}{{.Customer.Street}}, {{.Customer.Zip}} {{.Customer.City}}, {{.Customer.CountryCode}}{{else}}—{{end}}</div></div>
+    <div><div class="lbl">USt-IdNr.</div><div class="v{{if not .Customer.VATID}} empty-v{{end}}">{{or .Customer.VATID "—"}}</div></div>
+    <div><div class="lbl">Lexware-Kontakt</div><div class="v{{if not .Customer.LexwareID}} empty-v{{end}}">{{if .Customer.LexwareID}}<code>{{.Customer.LexwareID}}</code>{{else}}nicht verknüpft{{end}}</div></div>
+  </div>
+</div>
+
+<h2>Abos</h2>
+<div class="card">
+  {{if .Customer.Subs}}
+  <table>
+    <thead><tr><th scope="col">Tarif</th><th scope="col">Plätze</th><th scope="col">Status</th><th scope="col">Nächste Rechnung</th></tr></thead>
+    <tbody>
+    {{range .Customer.Subs}}
+      <tr>
+        <td data-l="Tarif"><a href="/subscriptions/{{.ID}}" class="name">{{.Plan}}</a>{{if .IsFree}}<div class="sublabel">Freilizenz</div>{{end}}</td>
+        <td data-l="Plätze" class="num">{{.SeatsUsed}} / {{.Quantity}}</td>
+        <td data-l="Status"><span class="pill {{.Tone}}">{{.State}}</span></td>
+        <td data-l="Nächste Rechnung" class="num">{{.NextInvoice}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<div class="empty">Kein Abo.</div>{{end}}
+</div>
+
+<h2>Lizenzen</h2>
+<div class="card">
+  {{if .Licences}}
+  <table>
+    <thead><tr><th scope="col">Organisation</th><th scope="col">Status</th><th scope="col">Gültigkeit</th><th scope="col">Zuletzt gesehen</th><th scope="col">Schlüssel</th></tr></thead>
+    <tbody>
+    {{range .Licences}}
+      <tr>
+        <td data-l="Organisation"><span class="name">{{.OrgName}}</span>{{if .Note}}<div class="sublabel">{{.Note}}</div>{{end}}</td>
+        <td data-l="Status">{{template "licstatus" .}}</td>
+        <td data-l="Gültigkeit" class="num">{{template "licvalid" .}}</td>
+        <td data-l="Zuletzt gesehen" class="num">{{.LastSeen}}</td>
+        <td data-l="Schlüssel">{{template "keycell" .}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<div class="empty">Noch kein Schlüssel ausgestellt.</div>{{end}}
+</div>
+
+<h2>Rechnungen</h2>
+<div class="card">
+  {{if .Invoices}}
+  <table>
+    <thead><tr><th scope="col">Zeitraum</th><th scope="col">Betrag</th><th scope="col">Lexware</th><th scope="col">Status</th><th scope="col">Bezahlt am</th></tr></thead>
+    <tbody>
+    {{range .Invoices}}
+      <tr>
+        <td data-l="Zeitraum" class="num">{{.Period}}</td>
+        <td data-l="Betrag" class="num">{{.Amount}}</td>
+        <td data-l="Lexware"><a href="/invoices/{{.LexwareID}}/pdf"><code>{{.LexwareID}}</code></a></td>
+        <td data-l="Status">{{if .Voided}}<span class="pill bad">storniert</span>{{else if .Paid}}<span class="pill ok">bezahlt</span>{{else if .Overdue}}<span class="pill bad">überfällig</span>{{else}}<span class="pill warn">offen</span>{{end}}</td>
+        <td data-l="Bezahlt am" class="num">{{.PaidOn}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<div class="empty">Noch keine Rechnung.</div>{{end}}
+</div>
+
+<h2 id="notizen">Notizen</h2>
+<div class="card">
+  <form method="post" action="/customers/{{.Customer.ID}}/notes" class="pad" style="border-bottom:1px solid var(--line-soft)">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label class="lbl" for="note-body">Neue Notiz</label>
+    <textarea id="note-body" name="body" maxlength="{{.MaxNote}}" required
+              aria-describedby="note-hint" placeholder="Was wurde besprochen, was ist zu tun?"></textarea>
+    <p id="note-hint" class="muted" style="font-size:12px;margin:6px 0 10px">Höchstens {{.MaxNote}} Zeichen. Nur Geschäftliches —
+      keine Gesundheitsdaten, nichts Privates. Notizen erscheinen in keinem Log.</p>
+    <button type="submit" class="sm">{{icon "sticky-note"}} Notiz speichern</button>
+  </form>
+  {{range .Notes}}
+  <div class="note">
+    <div class="meta">{{.Created}}{{if .By}} · {{.By}}{{end}}</div>
+    <div class="body">{{.Body}}</div>
+  </div>
+  {{else}}<div class="empty">Noch keine Notiz.</div>{{end}}
+</div>
+{{end}}

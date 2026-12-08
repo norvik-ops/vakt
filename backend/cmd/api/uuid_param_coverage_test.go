@@ -294,6 +294,9 @@ var knownBillingParamRoutes = map[string]string{
 	// Beide prüfen `:id` selbst mit admin.isUUID, bevor sie die DB fragen — kaputte ID = 404.
 	"POST /subscriptions/:id/revoke-all": billingAdminPanel + "; Handler prüft die UUID-Form selbst",
 	"POST /licences/:id/key":             billingAdminPanel + "; Handler prüft die UUID-Form selbst (voller Schlüssel nur auf Klick)",
+	// Kundenverwaltung (Migration 274): customerStore.get/addNote prüfen `:id` mit isUUID — kaputte ID = 404.
+	"GET /customers/:id":        billingAdminPanel + "; Handler prüft die UUID-Form selbst",
+	"POST /customers/:id/notes": billingAdminPanel + "; Handler prüft die UUID-Form selbst",
 }
 
 // TestBillingBinaryParamRoutesAreAnAcknowledgedGap haelt fest, was das

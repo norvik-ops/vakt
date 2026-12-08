@@ -6,6 +6,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Billing-Panel (intern, kein Kernweg)
+- **Kundenverwaltung, Slice 1** (Story `docs/stories/billing-crm-und-panel-design.md`):
+  - Migration 274: Tabellen `billing_customers` und `billing_customer_notes`, Spalte
+    `billing_quote_requests.customer_id`. Bestehende Abos werden einem Kunden zugeordnet (je
+    Lexware-Kontakt einer, sonst je E-Mail). Additiv; die Kontaktdaten am Abo bleiben stehen.
+  - Neue Seiten `/customers` (Suche nach Firma und Mail, Filter Lead/Kunde/ehemalig) und
+    `/customers/:id` (Kontakt, Abos mit Status, Lizenzen gekürzt, Rechnungen, Notizen).
+    Notiztexte erscheinen in keinem Log. Kein Lexware-Aufruf.
+  - Übersicht mit Begrüßung, Zeitraum-Auswahl und vier Kennzahl-Kacheln (MRR mit geschätztem
+    Vormonatswert, offene Rechnungen, auslaufende Lizenzen, neue Anfragen) aus der eigenen DB.
+  - Neues Layout in dunkler Glasoptik mit schmaler Icon-Leiste (Lucide, eingebettet; auf dem
+    Handy unten). Textkontrast überall ≥ 4,5:1 (`--muted` von 3,74:1 angehoben), geprüft per Test.
+  - Umsatz-Balken (12 Monate, bezahlte Rechnungen netto, ohne Stornos, Inline-SVG) neben den
+    Kacheln, darunter Handlungskarten (wartende Anfragen, überfällige Rechnungen).
+  - Lizenzen zeigen neben dem Status das Datum, aus dem er folgt („Anspruch bis“ = bezahlte
+    Periode plus Karenz) und darunter das Ablaufdatum des Schlüssels — vorher stand
+    „abgelaufen“ neben einem Datum in der Zukunft.
+
 ### Betrieb (intern, kein Kundeneinfluss)
 - Lizenz- und Verkaufsdienst (`api`, `lizenz`, `billing.norvikops.de`) läuft auf eigenem Host mit
   eigener Datenbank (ADR-0098). Releases rollen ihn über ein eigenes, auf die Versionsnummer

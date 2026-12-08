@@ -4,89 +4,140 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="dark">
 <meta name="csrf" content="{{.CSRF}}">
 <title>{{.Title}} — Vakt Billing</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%236366F1'/%3E%3Cpath d='M9,7 L20,33 L31,7' stroke='white' stroke-width='3.5' fill='none'/%3E%3C/svg%3E">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-title" content="Vakt Billing">
 <style>
-  /* Vakt-Markenfarben: Indigo-500 (#6366F1) auf dunklem Slate — ADR-0070. */
+  /* Vakt-Markenfarben: Indigo-500 (#6366F1) auf dunklem Slate — ADR-0070.
+     Dunkle Glasoptik (Story billing-crm-und-panel-design, Abschnitt 4).
+     KONTRAST: Jede Textfarbe hier erreicht ≥ 4,5:1 auf der hellsten Fläche
+     (--surface-max). TestColorContrast rechnet das nach — wer eine Farbe ändert,
+     sieht dort, ob sie noch trägt. Die Glasflächen sind halbtransparent; ihre
+     deckende Entsprechung (Fallback und Prüfwert) steht in --panel/--panel-2. */
   :root {
-    --bg:#0b0b12; --bg-2:#0f0f1a; --panel:#14141f; --panel-2:#191926;
-    --line:#26263a; --line-soft:#1e1e2e;
-    --text:#e8e8f0; --text-2:#a8a8bd; --muted:#6f6f88;
-    --brand:#6366f1; --brand-soft:#818cf8;
+    --bg:#0b0b12; --bg-2:#0e0e18;
+    --panel:#15151f; --panel-2:#1a1a26; --surface-max:#20202e;
+    --glass:rgba(255,255,255,.055); --glass-2:rgba(255,255,255,.08);
+    --glass-line:rgba(255,255,255,.12); --line:#2a2a3d; --line-soft:#1f1f2e;
+    --text:#ececf4; --text-2:#b4b4c8; --muted:#a6a6be;
+    --brand:#6366f1; --brand-soft:#818cf8; --brand-text:#a5b4fc; --brand-deep:#4f46e5;
     --ok:#22c55e; --warn:#f59e0b; --bad:#ef4444;
-    --sidebar: 232px;
+    --ok-text:#4ade80; --warn-text:#fbbf24; --bad-text:#fc9c9c;
+    --radius:20px; --rail:76px;
   }
   *{box-sizing:border-box}
-  html,body{height:100%}
+  html,body{min-height:100%}
   body{
-    margin:0;background:var(--bg);color:var(--text);
+    margin:0;color:var(--text);background:var(--bg);
+    /* Zwei weiche Lichtflecken, damit das Glas überhaupt etwas zum Durchscheinen hat.
+       Bewusst schwach: Fließtext liegt nie auf Glas, aber Überschriften auf diesem Grund. */
+    /* Lichtflecken — TestColorContrast rechnet Glas über dem hellsten davon
+       (Indigo mit .24 Deckkraft) nach. Wer hier heller dreht, sieht es dort. */
+    background-image:
+      radial-gradient(900px 600px at 18% -10%, rgba(99,102,241,.24), transparent 62%),
+      radial-gradient(760px 560px at 100% 8%, rgba(168,85,247,.14), transparent 60%),
+      radial-gradient(800px 620px at 55% 110%, rgba(56,189,248,.08), transparent 60%);
+    background-attachment:fixed;
     font:15px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Inter,sans-serif;
     -webkit-font-smoothing:antialiased;
   }
-  a{color:var(--brand-soft);text-decoration:none}
-  a:hover{color:#a5b4fc}
+  a{color:var(--brand-text);text-decoration:none}
+  a:hover{color:#c7d2fe}
+  .i{width:20px;height:20px;flex:0 0 auto}
 
-  /* ── Shell ─────────────────────────────────────────────────────── */
-  .shell{display:flex;min-height:100%}
-
-  aside{
-    width:var(--sidebar);flex:0 0 var(--sidebar);
-    background:var(--bg-2);border-right:1px solid var(--line-soft);
-    padding:20px 14px;display:flex;flex-direction:column;gap:24px;
-    position:sticky;top:0;height:100vh;
+  /* ── Shell: schmale Icon-Leiste links ─────────────────────────── */
+  /* Die Leiste selbst klebt oben (sticky, 100vh); ihre Fläche und ihr Rand kommen
+     aus dem Hintergrund der Shell und laufen deshalb über die volle Seitenhöhe. */
+  .shell{display:flex;min-height:100vh;
+    background:linear-gradient(90deg, rgba(14,14,24,.78) 0, rgba(14,14,24,.78) calc(var(--rail) - 1px),
+               rgba(255,255,255,.12) calc(var(--rail) - 1px), rgba(255,255,255,.12) var(--rail), transparent var(--rail))}
+  aside.rail{
+    width:var(--rail);flex:0 0 var(--rail);
+    background:transparent;align-self:flex-start;
+    padding:16px 0;display:flex;flex-direction:column;align-items:center;gap:18px;
+    position:sticky;top:0;height:100vh;z-index:5;
   }
-  .brand{display:flex;align-items:center;gap:10px;padding:0 8px}
-  .brand svg{width:30px;height:30px;border-radius:8px;flex:0 0 30px}
-  .brand b{font-size:15px;letter-spacing:.01em}
-  .brand span{display:block;font-size:11px;color:var(--muted);font-weight:500;letter-spacing:.06em;text-transform:uppercase}
-
-  nav{display:flex;flex-direction:column;gap:2px}
-  nav a{
-    display:flex;align-items:center;justify-content:space-between;gap:8px;
-    padding:9px 10px;border-radius:8px;color:var(--text-2);font-size:14px;font-weight:500;
+  .brand{display:flex;align-items:center;justify-content:center}
+  .brand svg{width:36px;height:36px;border-radius:10px}
+  nav.icons{display:flex;flex-direction:column;gap:6px;align-items:center}
+  nav.icons a{
+    position:relative;display:flex;align-items:center;justify-content:center;
+    width:46px;height:46px;border-radius:14px;color:var(--text-2);
     transition:background .12s,color .12s;
   }
-  nav a:hover{background:#ffffff0a;color:var(--text)}
-  nav a.on{background:color-mix(in srgb,var(--brand) 16%,transparent);color:#c7d2fe}
-  nav a.on::before{content:"";position:absolute;left:0;width:3px;height:20px;border-radius:0 3px 3px 0;background:var(--brand)}
-  nav a{position:relative}
-  nav .count{
-    font-size:11px;font-weight:700;min-width:20px;text-align:center;
-    padding:1px 6px;border-radius:999px;background:#ffffff12;color:var(--text-2);
+  nav.icons a:hover{background:var(--glass-2);color:var(--text)}
+  nav.icons a.on{color:#fff;background:linear-gradient(135deg,var(--brand-deep),var(--brand));
+    box-shadow:0 6px 18px rgba(99,102,241,.35)}
+  /* Beschriftung beim Überfahren UND bei Tastaturfokus — nur Icons wären nicht verständlich. */
+  nav.icons .tip{
+    position:absolute;left:calc(100% + 12px);top:50%;transform:translateY(-50%);
+    white-space:nowrap;background:var(--surface-max);color:var(--text);border:1px solid var(--line);
+    padding:5px 10px;border-radius:8px;font-size:13px;font-weight:600;
+    opacity:0;pointer-events:none;transition:opacity .12s;
   }
-  nav a.on .count{background:var(--brand);color:#fff}
-  nav .count.warn{background:color-mix(in srgb,var(--warn) 25%,transparent);color:#fcd34d}
-  nav a.logout{margin-top:8px;color:var(--muted)}
+  nav.icons a:hover .tip,nav.icons a:focus-visible .tip{opacity:1}
+  /* Zähler als Badge am Icon — nur, wenn etwas zu tun ist. */
+  nav.icons .count{
+    position:absolute;top:2px;right:0;min-width:18px;height:18px;padding:0 5px;
+    border-radius:999px;font-size:11px;font-weight:700;line-height:18px;text-align:center;
+    background:var(--surface-max);color:var(--text);border:1px solid var(--line);
+  }
+  nav.icons .count.warn{background:#3a2a0b;color:var(--warn-text);border-color:#6b4a0c}
+  .rail .spacer{flex:1}
+  /* Angemeldet: ein Kreis mit Anfangsbuchstaben, die volle Mail als Tooltip. */
+  .rail .avatar{position:relative;width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+    font-weight:700;font-size:15px;color:#fff;background:linear-gradient(135deg,var(--brand-deep),#7c3aed);
+    border:1px solid rgba(255,255,255,.18);cursor:default}
+  .rail .avatar .tip{position:absolute;left:calc(100% + 12px);bottom:4px;white-space:nowrap;background:var(--surface-max);
+    color:var(--text);border:1px solid var(--line);padding:5px 10px;border-radius:8px;font-size:13px;font-weight:600;
+    opacity:0;pointer-events:none;transition:opacity .12s}
+  .rail .avatar:hover .tip,.rail .avatar:focus-visible .tip{opacity:1}
 
-  .who{margin-top:auto;padding:10px;border-top:1px solid var(--line-soft);font-size:12px;color:var(--muted);word-break:break-all}
-  .who b{display:block;color:var(--text-2);font-weight:600;margin-bottom:2px}
+  .main{flex:1;min-width:0;display:flex;flex-direction:column}
+  header.top{
+    display:flex;align-items:center;gap:12px;padding:18px 32px 0;max-width:1240px;width:100%;
+  }
+  header.top form{flex:1;max-width:440px;margin:0;position:relative}
+  header.top form .i{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted);width:17px;height:17px}
+  header.top input[type=search]{padding-left:38px;background:var(--glass);border-color:var(--glass-line);border-radius:12px}
+  header.top .grow{flex:1}
+  main{padding:22px 32px 72px;max-width:1240px;width:100%}
 
-  main{flex:1;min-width:0;padding:28px 32px 72px;max-width:1180px}
   @media (max-width:820px){
-    .shell{flex-direction:column}
-    aside{width:auto;flex:none;height:auto;position:static;flex-direction:row;align-items:center;
-          gap:12px;padding:12px 14px;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line-soft)}
-    nav{flex-direction:row;gap:4px}
-    nav a{padding:7px 10px;white-space:nowrap}
-    nav a.on::before{display:none}
-    .who{display:none}
-    nav a.logout{margin-top:0}
-    main{padding:20px 16px 64px}
+    /* Auf dem Handy wird die Leiste zur Leiste unten. */
+    aside.rail{position:fixed;top:auto;bottom:0;left:0;right:0;width:auto;height:auto;flex-direction:row;
+      padding:6px 8px calc(6px + env(safe-area-inset-bottom));border-right:0;border-top:1px solid var(--glass-line);
+      background:rgba(14,14,24,.94);justify-content:space-around}
+    .shell{background:none}
+    .brand,.rail .avatar,.rail .spacer{display:none}
+    nav.icons{flex-direction:row;gap:2px;width:100%;justify-content:space-around}
+    nav.icons a{width:42px;height:42px}
+    nav.icons .tip{display:none}
+    header.top{padding:14px 16px 0}
+    header.top .grow{display:none}
+    main{padding:16px 16px 96px}
   }
 
   /* ── Typo ──────────────────────────────────────────────────────── */
-  h1{font-size:24px;font-weight:700;letter-spacing:-.01em;margin:0 0 4px}
-  .lede{color:var(--text-2);margin:0 0 26px;font-size:15px}
+  h1{font-size:26px;font-weight:700;letter-spacing:-.015em;margin:0 0 4px}
+  .lede{color:var(--text-2);margin:0 0 24px;font-size:15px}
   h2{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);
      margin:34px 0 12px;font-weight:700}
   .muted{color:var(--muted)}
   .dim{color:var(--text-2)}
 
-  /* ── Cards / Stats ─────────────────────────────────────────────── */
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+  /* ── Karten in Glasoptik ───────────────────────────────────────── */
+  .card{background:var(--panel);border:1px solid var(--glass-line);border-radius:var(--radius);overflow:hidden;
+        box-shadow:0 18px 40px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.07)}
+  @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+    .card{background:var(--glass);-webkit-backdrop-filter:blur(18px) saturate(140%);backdrop-filter:blur(18px) saturate(140%)}
+  }
+  @media (prefers-reduced-transparency:reduce){
+    .card{background:var(--panel);-webkit-backdrop-filter:none;backdrop-filter:none}
+  }
   .pad{padding:18px 20px}
   .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}
   .stat{font-size:30px;font-weight:700;letter-spacing:-.025em;line-height:1.15}
@@ -94,33 +145,33 @@
   .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:700;margin-bottom:6px}
   .sub{font-size:12px;color:var(--muted);margin-top:5px}
 
-  /* ── Tables ────────────────────────────────────────────────────── */
+  /* ── Tabellen ──────────────────────────────────────────────────── */
   table{width:100%;border-collapse:collapse}
   th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.07em;
      color:var(--muted);padding:12px 16px;border-bottom:1px solid var(--line);font-weight:700;
-     background:var(--panel-2)}
+     background:var(--glass)}
   td{padding:13px 16px;border-bottom:1px solid var(--line-soft);vertical-align:top}
   tbody tr:last-child td{border-bottom:none}
-  tbody tr:hover{background:#ffffff05}
+  tbody tr:hover{background:rgba(255,255,255,.025)}
   td .name{font-weight:600}
   td .sublabel{font-size:12px;color:var(--muted);margin-top:2px}
   .num{font-variant-numeric:tabular-nums}
 
-  /* ── Pills ─────────────────────────────────────────────────────── */
+  /* ── Pillen — Status nie nur über Farbe, der Text steht immer drin ─ */
   .pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;
         font-size:12px;font-weight:600;border:1px solid var(--line);white-space:nowrap}
   .pill::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
-  .pill.ok{color:#4ade80;border-color:color-mix(in srgb,var(--ok) 35%,transparent);
+  .pill.ok{color:var(--ok-text);border-color:color-mix(in srgb,var(--ok) 35%,transparent);
            background:color-mix(in srgb,var(--ok) 10%,transparent)}
-  .pill.warn{color:#fbbf24;border-color:color-mix(in srgb,var(--warn) 35%,transparent);
+  .pill.warn{color:var(--warn-text);border-color:color-mix(in srgb,var(--warn) 35%,transparent);
              background:color-mix(in srgb,var(--warn) 10%,transparent)}
-  .pill.bad{color:#f87171;border-color:color-mix(in srgb,var(--bad) 35%,transparent);
+  .pill.bad{color:var(--bad-text);border-color:color-mix(in srgb,var(--bad) 35%,transparent);
             background:color-mix(in srgb,var(--bad) 10%,transparent)}
   .pill.neutral{color:var(--text-2)}
-  .pill.brand{color:#a5b4fc;border-color:color-mix(in srgb,var(--brand) 40%,transparent);
+  .pill.brand{color:var(--brand-text);border-color:color-mix(in srgb,var(--brand) 40%,transparent);
               background:color-mix(in srgb,var(--brand) 12%,transparent)}
 
-  /* ── Notices ───────────────────────────────────────────────────── */
+  /* ── Meldungen ─────────────────────────────────────────────────── */
   .notice{border-radius:12px;padding:13px 16px;margin-bottom:10px;font-size:14px;
           display:flex;gap:10px;align-items:flex-start}
   .notice.warn{background:color-mix(in srgb,var(--warn) 9%,transparent);
@@ -129,21 +180,24 @@
                border:1px solid color-mix(in srgb,var(--brand) 32%,transparent);margin-bottom:20px}
   .notice b{font-weight:700}
 
-  /* ── Forms ─────────────────────────────────────────────────────── */
-  input[type=text],input[type=email],input[type=search]{
-    background:#0d0d16;border:1px solid var(--line);border-radius:9px;padding:9px 12px;
+  /* ── Formulare ─────────────────────────────────────────────────── */
+  input[type=text],input[type=email],input[type=search],textarea{
+    background:#0d0d16;border:1px solid var(--line);border-radius:10px;padding:9px 12px;
     color:var(--text);width:100%;font:inherit;transition:border-color .12s}
-  input:focus{outline:none;border-color:var(--brand)}
-  input::placeholder{color:var(--muted)}
+  textarea{min-height:110px;resize:vertical;line-height:1.5}
+  input:focus,textarea:focus{outline:none;border-color:var(--brand-soft)}
+  input::placeholder,textarea::placeholder{color:var(--muted)}
   label.lbl{display:block}
-  button{background:var(--brand);color:#fff;border:0;border-radius:9px;padding:9px 17px;
-         font:inherit;font-weight:600;cursor:pointer;transition:background .12s}
-  button:hover{background:#4f46e5}
-  button.ghost{background:transparent;border:1px solid var(--line);color:var(--text-2)}
-  button.ghost:hover{background:#ffffff08;color:var(--text)}
-  button.danger{background:transparent;border:1px solid color-mix(in srgb,var(--bad) 45%,transparent);color:#f87171}
-  button.danger:hover{background:color-mix(in srgb,var(--bad) 12%,transparent)}
-  button.sm{padding:5px 11px;font-size:13px;border-radius:7px}
+  button,.btn{display:inline-flex;align-items:center;gap:6px;
+         background:linear-gradient(135deg,var(--brand-deep),var(--brand));color:#fff;border:0;border-radius:10px;padding:9px 17px;
+         font:inherit;font-weight:600;cursor:pointer;transition:filter .12s}
+  button:hover,.btn:hover{filter:brightness(1.1);color:#fff}
+  button.ghost,.btn.ghost{background:transparent;border:1px solid var(--line);color:var(--text-2)}
+  button.ghost:hover,.btn.ghost:hover{background:var(--glass-2);color:var(--text);filter:none}
+  button.danger{background:transparent;border:1px solid color-mix(in srgb,var(--bad) 45%,transparent);color:var(--bad-text)}
+  button.danger:hover{background:color-mix(in srgb,var(--bad) 12%,transparent);filter:none}
+  button.sm,.btn.sm{padding:5px 11px;font-size:13px;border-radius:8px}
+  .btn .i,button .i{width:16px;height:16px}
   .row{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap}
   .row > div{flex:1;min-width:190px}
 
@@ -158,24 +212,98 @@
   .actions{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 22px}
   .actions form{margin:0}
   button svg,summary svg{width:15px;height:15px;vertical-align:-3px}
-  button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--brand-soft);outline-offset:2px}
+  button:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
+    outline:2px solid var(--brand-text);outline-offset:2px}
   /* Zeilenmenü: <details> statt eigenem Popup — Tastatur und Screenreader können es
      von Haus aus. Es klappt IN der Zelle auf, nicht darüber: .card schneidet mit
      overflow:hidden alles ab, was über den Rand ragt. */
   details.rowmenu summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:4px;
-    border:1px solid var(--line);border-radius:7px;padding:4px 8px;color:var(--text-2);font-size:13px}
+    border:1px solid var(--line);border-radius:8px;padding:4px 8px;color:var(--text-2);font-size:13px}
   details.rowmenu summary::-webkit-details-marker{display:none}
-  details.rowmenu[open] summary{color:var(--text);background:#ffffff08}
+  details.rowmenu[open] summary{color:var(--text);background:var(--glass-2)}
   details.rowmenu .items{display:flex;flex-direction:column;gap:6px;margin-top:8px;min-width:150px}
   details.rowmenu .items form{margin:0}
   details.rowmenu .items button,details.rowmenu .items a{width:100%;text-align:left}
-  details.rowmenu .items a{display:block;font-size:13px;padding:5px 11px;border:1px solid var(--line);border-radius:7px}
+  details.rowmenu .items a{display:block;font-size:13px;padding:5px 11px;border:1px solid var(--line);border-radius:8px}
   td.menu{width:1%;white-space:nowrap}
   .strike{text-decoration:line-through;color:var(--muted)}
   .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0}
 
   .empty{padding:36px 20px;text-align:center;color:var(--muted);font-size:14px}
   .back{display:inline-flex;align-items:center;gap:6px;font-size:14px;margin-bottom:16px}
+
+  /* ── Übersicht: Begrüßung, Zeitraum, Kacheln ──────────────────── */
+  .hello{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:20px}
+  .hello .date{color:var(--brand-text);font-weight:600;font-size:14px;margin-bottom:4px}
+  .chips{display:flex;gap:6px;flex-wrap:wrap}
+  .chip{display:inline-flex;align-items:center;padding:6px 12px;border-radius:999px;font-size:13px;font-weight:600;
+        border:1px solid var(--glass-line);color:var(--text-2);background:var(--glass)}
+  .chip:hover{color:var(--text);background:var(--glass-2)}
+  .chip.on{color:#fff;background:var(--brand-deep);border-color:var(--brand)}
+  /* Links 2×2 Kacheln, rechts der Umsatz — wie in der Vorlage. */
+  .overview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:18px;align-items:stretch}
+  @media (max-width:1100px){.overview{grid-template-columns:1fr}}
+  .tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+  @media (max-width:600px){.tiles{grid-template-columns:1fr}}
+  .chart{padding:18px 20px 12px;display:flex;flex-direction:column;gap:8px}
+  .chart-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+  .go-link{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+           border:1px solid var(--glass-line);background:var(--glass-2);color:var(--text)}
+  .go-link .i{width:16px;height:16px}
+  svg.bars{width:100%;height:auto;flex:1;min-height:180px;overflow:visible}
+  svg.bars .axis{stroke:rgba(255,255,255,.14);stroke-width:1}
+  svg.bars .mon{fill:var(--muted);font-size:12px;font-weight:600}
+  svg.bars .val{fill:var(--text);font-size:12px;font-weight:700;opacity:0;transition:opacity .12s}
+  svg.bars .bar.current .val,svg.bars .bar:hover .val,svg.bars .bar:focus .val{opacity:1}
+  svg.bars .bar rect{transition:filter .12s}
+  svg.bars .bar:hover rect,svg.bars .bar:focus rect{filter:brightness(1.2)}
+  svg.bars .bar:focus{outline:none}
+  svg.bars .bar:focus-visible rect{stroke:var(--brand-text);stroke-width:2}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-top:16px}
+  .action{display:flex;align-items:center;gap:14px;padding:16px 18px;color:var(--text-2);position:relative}
+  .action:hover{color:var(--text)}
+  .action .ic{width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;
+              background:var(--glass-2);border:1px solid var(--glass-line);color:var(--text)}
+  .action .txt{flex:1}
+  .action b.wait{color:var(--bad-text)}
+  .action b.none{color:var(--ok-text)}
+  .action .go{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+              border:1px solid var(--glass-line);color:var(--text)}
+  .action .go .i{width:15px;height:15px}
+  .tile{position:relative;padding:18px 20px;display:flex;flex-direction:column;gap:4px;color:var(--text)}
+  .tile:hover{color:var(--text)}
+  .tile .head{display:flex;align-items:center;gap:8px;color:var(--text-2);font-size:13px;font-weight:600}
+  .tile .head .i{width:17px;height:17px}
+  .tile .go{position:absolute;top:14px;right:14px;width:34px;height:34px;border-radius:50%;
+            display:flex;align-items:center;justify-content:center;border:1px solid var(--glass-line);
+            background:var(--glass-2);color:var(--text)}
+  .tile .go .i{width:16px;height:16px}
+  .tile .stat{margin-top:6px}
+  .tile .vs{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:4px}
+  .tile.hero{background:linear-gradient(135deg,rgba(99,102,241,.85),rgba(168,85,247,.45)),var(--panel);
+             border-color:rgba(165,180,252,.35)}
+  .tile.hero .head,.tile.hero .vs,.tile.hero .sub{color:#f1f2ff}
+  .trend{display:inline-flex;align-items:center;gap:3px;padding:2px 8px;border-radius:999px;font-weight:700;font-size:12px;
+         border:1px solid var(--line)}
+  .trend .i{width:13px;height:13px}
+  .trend.ok{color:var(--ok-text);background:#0f2a19;border-color:#1d4d2e}
+  .trend.bad{color:var(--bad-text);background:#2f1414;border-color:#5a2222}
+  .trend.neutral{color:var(--text-2);background:var(--panel-2)}
+  a.tile:focus-visible{outline:2px solid var(--brand-text);outline-offset:3px}
+
+  /* ── Kunden ────────────────────────────────────────────────────── */
+  .toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+  .toolbar form{flex:1;max-width:420px;margin:0}
+  .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px 22px}
+  .facts .v{color:var(--text)}
+  .facts .v.empty-v{color:var(--muted)}
+  .note{padding:14px 18px;border-bottom:1px solid var(--line-soft)}
+  .note:last-child{border-bottom:0}
+  .note .meta{font-size:12px;color:var(--muted);margin-bottom:4px}
+  .note .body{white-space:pre-wrap;word-break:break-word}
+  .pills{display:flex;gap:6px;flex-wrap:wrap}
+
+  @media (prefers-reduced-motion:reduce){*{transition:none !important}}
 
   @media (max-width:700px){
     table,thead,tbody,th,td,tr{display:block}
@@ -191,8 +319,8 @@
 </head>
 <body>
 <div class="shell">
-  <aside>
-    <a href="/" class="brand">
+  <aside class="rail">
+    <a href="/" class="brand" aria-label="Vakt Billing — Übersicht">
       <!-- Das Vakt-V (ADR-0070), NICHT das Norvik-N. Die Assets in
            frontend/src/assets/logo_neu/ tragen alle das N der Dachmarke — wer dort
            blind kopiert, setzt das falsche Zeichen auf das Produkt.
@@ -202,28 +330,37 @@
         <path d="M9,7 L20,33 L31,7" stroke="#fff" stroke-width="3.5" fill="none"
               stroke-linecap="butt" stroke-linejoin="miter"/>
       </svg>
-      <div><b>Vakt</b><span>Billing</span></div>
     </a>
 
-    <nav>
-      <a href="/"              class="{{if eq .Nav "overview"}}on{{end}}">Übersicht</a>
-      <a href="/subscriptions" class="{{if eq .Nav "subs"}}on{{end}}">Abos
-        {{if .N.Subs}}<span class="count">{{.N.Subs}}</span>{{end}}</a>
-      <a href="/invoices"      class="{{if eq .Nav "invoices"}}on{{end}}">Rechnungen
-        {{if .N.OpenInvoices}}<span class="count warn">{{.N.OpenInvoices}}</span>{{end}}</a>
-      <a href="/licences"      class="{{if eq .Nav "licences"}}on{{end}}">Lizenzen
-        {{if .N.Licences}}<span class="count">{{.N.Licences}}</span>{{end}}</a>
-      <a href="/lexware"       class="{{if eq .Nav "lexware"}}on{{end}}">Abgleich
-        <span class="count" title="Vergleicht Vakts Rechnungen mit dem, was Lexware wirklich sagt">↔</span></a>
-      <a href="/steuern"       class="{{if eq .Nav "tax"}}on{{end}}">Steuern
-        <span class="count" title="Was Lexware melden wird — zum Gegenlesen vor der Übermittlung">§</span></a>
-      {{if .ShowLogout}}<a href="/cdn-cgi/access/logout" class="logout">Abmelden</a>{{end}}
+    <nav class="icons" aria-label="Hauptnavigation">
+      <a href="/"              aria-label="Übersicht" {{if eq .Nav "overview"}}class="on" aria-current="page"{{end}}>{{icon "layout-dashboard"}}<span class="tip">Übersicht</span></a>
+      <a href="/customers"     aria-label="Kunden" {{if eq .Nav "customers"}}class="on" aria-current="page"{{end}}>{{icon "users"}}<span class="tip">Kunden</span></a>
+      <a href="/subscriptions" aria-label="Abos{{if .N.Subs}}, {{.N.Subs}} aktiv{{end}}" {{if eq .Nav "subs"}}class="on" aria-current="page"{{end}}>{{icon "repeat"}}<span class="tip">Abos</span>
+        {{if .N.Subs}}<span class="count" aria-hidden="true">{{.N.Subs}}</span>{{end}}</a>
+      <a href="/invoices"      aria-label="Rechnungen{{if .N.OpenInvoices}}, {{.N.OpenInvoices}} offen{{end}}" {{if eq .Nav "invoices"}}class="on" aria-current="page"{{end}}>{{icon "receipt"}}<span class="tip">Rechnungen</span>
+        {{if .N.OpenInvoices}}<span class="count warn" aria-hidden="true">{{.N.OpenInvoices}}</span>{{end}}</a>
+      <a href="/licences"      aria-label="Lizenzen" {{if eq .Nav "licences"}}class="on" aria-current="page"{{end}}>{{icon "key-round"}}<span class="tip">Lizenzen</span></a>
+      <a href="/lexware"       aria-label="Abgleich mit Lexware" {{if eq .Nav "lexware"}}class="on" aria-current="page"{{end}}>{{icon "git-compare"}}<span class="tip">Abgleich</span></a>
+      <a href="/steuern"       aria-label="Steuern" {{if eq .Nav "tax"}}class="on" aria-current="page"{{end}}>{{icon "landmark"}}<span class="tip">Steuern</span></a>
+      {{if .ShowLogout}}<a href="/cdn-cgi/access/logout" aria-label="Abmelden">{{icon "log-out"}}<span class="tip">Abmelden</span></a>{{end}}
     </nav>
 
-    <div class="who"><b>Angemeldet</b>{{.Who}}</div>
+    <div class="spacer"></div>
+    <div class="avatar" tabindex="0" role="img" aria-label="Angemeldet als {{.Who}}">{{initial .Who}}<span class="tip">Angemeldet als {{.Who}}</span></div>
   </aside>
 
-  <main>{{template "content" .}}</main>
+  <div class="main">
+    <header class="top">
+      <form method="get" action="/customers" role="search">
+        {{icon "search"}}
+        <label class="sr-only" for="top-q">Kunden suchen</label>
+        <input id="top-q" type="search" name="q" placeholder="Kunde suchen — Firma oder E-Mail …">
+      </form>
+      <div class="grow"></div>
+      <a href="/new" class="btn sm">{{icon "plus"}} Neues Abo</a>
+    </header>
+    <main>{{template "content" .}}</main>
+  </div>
 </div>
 {{/* „Kopieren": Der volle Schlüssel steht NICHT im HTML. Er wird erst auf Klick per
      POST /licences/:id/key geholt (CSRF-Token aus dem meta-Tag, wie bei jedem
@@ -263,12 +400,21 @@
 </body>
 </html>{{end}}
 
-{{/* Lucide-Icons (lucide.dev), inline — keine Abhängigkeit, kein CDN. */}}
-{{define "icon-copy"}}<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>{{end}}
-{{define "icon-ellipsis"}}<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>{{end}}
+{{/* Lucide-Icons (lucide.dev) aus static/lucide.svg, inline ausgegeben — keine Abhängigkeit, kein CDN. */}}
+{{define "icon-copy"}}{{icon "copy"}}{{end}}
+{{define "icon-ellipsis"}}{{icon "ellipsis"}}{{end}}
 
 {{/* Ein Schlüssel in einer Tabellenzeile: gekürzt plus „Kopieren". Erwartet eine licenceRow. */}}
 {{define "keycell"}}<div class="keycell"><code class="key" title="Gekürzt angezeigt — „Kopieren“ holt den vollen Schlüssel">{{.KeyShort}}</code>{{if .ID}}<button type="button" class="ghost sm" data-copy-licence="{{.ID}}" aria-label="Schlüssel für {{.OrgName}} kopieren">{{template "icon-copy"}} Kopieren</button>{{end}}</div>{{end}}
+
+{{/* Status einer Lizenz (licenceRow). Er folgt aus dem bezahlten Anspruch, nicht aus
+     dem Ablaufdatum des Schlüssels — deshalb steht in "licvalid" beides. */}}
+{{define "licstatus"}}{{if .Revoked}}<span class="pill bad">gesperrt</span>{{else if eq .Status "bezahlt"}}<span class="pill ok">bezahlt</span>{{else if eq .Status "läuft aus"}}<span class="pill warn">läuft aus</span>{{else if .Status}}<span class="pill bad">{{.Status}}</span>{{else}}<span class="pill neutral">—</span>{{end}}{{end}}
+
+{{/* Gültigkeit einer Lizenz: das Datum, das den Status bestimmt (Anspruch = bezahlte
+     Periode plus Karenz) UND das Ablaufdatum des Schlüssels. Nur eines davon zu zeigen
+     las sich als Widerspruch („abgelaufen“ neben einem Datum in der Zukunft). */}}
+{{define "licvalid"}}<div title="bezahlte Periode plus Karenz — daraus folgt der Status">Anspruch bis {{if .PaidThrough}}{{.PaidThrough}}{{else}}—{{end}}{{if not .PaidThrough}} <span class="muted">(nichts bezahlt)</span>{{end}}</div><div class="sublabel">Schlüssel bis {{if .Expired}}<span class="pill bad">{{.Expires}}</span>{{else}}{{.Expires}}{{end}}</div>{{end}}
 
 {{/* Aktionsmenü je Abo-Zeile (Übersicht, Abo-Liste). Erwartet rowMenu (menu-Funktion). */}}
 {{define "rowmenu"}}<details class="rowmenu">
