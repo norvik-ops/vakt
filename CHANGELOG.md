@@ -6,6 +6,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Billing-Panel (intern, kein Kernweg)
+- Inhalt und Kopfleiste (Suche, „Neues Abo“) stehen auf breiten Bildschirmen mittig statt linksbündig (`margin-inline:auto` in `layout.html`).
+
 ---
 ## [0.46.16] — 2026-12-08
 
