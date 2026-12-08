@@ -6,6 +6,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+---
+## [0.46.17] — 2026-12-08
+
 ### Billing-Panel (intern; berührt Kernweg 1 nur nachrangig)
 - **Kundenverwaltung, Slice 3** (Story `docs/stories/billing-crm-und-panel-design.md`, Abschnitt 10):
   - Migration 275: Tabelle `billing_followups` (Wiedervorlagen), Funktionen
