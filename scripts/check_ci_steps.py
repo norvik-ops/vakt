@@ -198,9 +198,9 @@ green run over an unnamed subset is a false signal. So, explicitly:
 # danebenstand. Beide sind jetzt aufgenommen; die Zahlen unten sind mit der
 # Vorschrift nachgemessen, nicht fortgeschrieben.
 #
-# 35 scripts are invoked by a workflow; 33 of them gate a PR (ci.yml, docs.yml):
+# 36 scripts are invoked by a workflow; 34 of them gate a PR (ci.yml, docs.yml):
 #
-#   ci.yml / backend (28)
+#   ci.yml / backend (29)
 #     lint-orgid-queries.py            lint-sql-shapes.py
 #     check_routes.py                  check_interface_ratchet.py
 #     check_sqlc_frozen.py             check_sqlc_seam.py
@@ -214,6 +214,7 @@ green run over an unnamed subset is a false signal. So, explicitly:
 #     restore_test.sh                  backup_cron_test.sh
 #     infra/server/scripts/vakt-deploy_test.sh
 #     infra/server/scripts/backup-offsite_test.sh
+#     infra/billing/scripts/billing-deploy_test.sh   (2026-12-08)
 #     lint_orgid_queries_test.py       ci_status_test.sh
 #     check_workflow_exit_capture.py   check_mirror_make_test.py
 #   ci.yml / frontend (3)
@@ -345,6 +346,7 @@ REQUIRED_STEPS = {
         "restore.sh hardening (S89-1 — Key-Leak + Tamper)",
         "backup-cron.sh retention + Failure-Hook (S89-4)",
         "vakt-deploy.sh SSH-Command-Gate (R1-29-O01)",
+        "billing-deploy.sh SSH-Command-Gate (billing-nano)",
         "org_id lint self-test",
         "ci-status.sh self-test",
     ],
