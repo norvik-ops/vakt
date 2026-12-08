@@ -18,7 +18,7 @@ import (
 // fill it in and no page can silently render without navigation.
 type page struct {
 	Title      string
-	Nav        string // overview | subs | invoices | licences | lexware | tax
+	Nav        string // overview | customers | followups | subs | invoices | licences | lexware | tax
 	Who        string
 	CSRF       string
 	Flash      string
@@ -34,6 +34,7 @@ type counts struct {
 	Pending      int // waiting for approval
 	OpenInvoices int // billed, not paid — the number that costs money if ignored
 	Licences     int // issued keys still alive
+	Followups    int // Wiedervorlagen heute oder überfällig, nicht erledigt (Slice 3)
 }
 
 func (h *Handler) chrome(c echo.Context, title, nav string) page {
@@ -71,8 +72,9 @@ func (h *Handler) counts(ctx context.Context) (counts, error) {
 		  (SELECT count(*) FROM billing_quote_requests WHERE status = 'requested'),
 		  (SELECT count(*) FROM billing_invoices WHERE status = 'open'),
 		  (SELECT count(*) FROM billing_licenses
-		    WHERE revoked_at IS NULL AND expires_at > NOW())`).
-		Scan(&n.Subs, &n.Pending, &n.OpenInvoices, &n.Licences)
+		    WHERE revoked_at IS NULL AND expires_at > NOW()),
+		  `+dueFollowupsSQL, today(nowFunc())).
+		Scan(&n.Subs, &n.Pending, &n.OpenInvoices, &n.Licences, &n.Followups)
 	return n, err
 }
 

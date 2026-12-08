@@ -287,10 +287,21 @@ func samplePages() map[string]any {
 		},
 		"customers.html": customersData{page: page{CSRF: "tok"}, Stages: customerStages, Customers: []customerRow{sampleCustomer()}, Total: 1},
 		"customer.html": customerDetail{
-			page: page{CSRF: "tok"}, Customer: sampleCustomer(), MaxNote: maxNoteLen,
-			Notes:    []noteRow{{Body: "Rückruf vereinbart.\nZweite Zeile.", Created: "08.12.2026, 10:00", By: "admin@example.test"}},
-			Invoices: []invoiceRow{{LexwareID: "RE-1", Period: "01.12.2026 – 01.12.2027", Amount: "2.990,00 €", Paid: true, PaidOn: "03.12.2026"}},
-			Licences: []licenceRow{{ID: "77777777-7777-7777-7777-777777777777", OrgName: "Müller", Status: "aktiv", Expires: "01.12.2027", KeyShort: maskKey(fakeKey)}},
+			page: page{CSRF: "tok"}, Customer: sampleCustomer(), MaxNote: maxNoteLen, MaxTitle: maxFollowupTitle,
+			Invoices:  []invoiceRow{{LexwareID: "RE-1", Period: "01.12.2026 – 01.12.2027", Amount: "2.990,00 €", Paid: true, PaidOn: "03.12.2026"}},
+			Licences:  []licenceRow{{ID: "77777777-7777-7777-7777-777777777777", OrgName: "Müller", Status: "aktiv", Expires: "01.12.2027", KeyShort: maskKey(fakeKey)}},
+			Followups: []followupRow{sampleFollowup()}, OpenFU: 1,
+			Dups: []dupRow{{ID: "88888888-8888-8888-8888-888888888888", Company: "Müller (alt)", Stage: "lead"}},
+			Lead: leadFacts{Deletable: true, Stale: true, Requests: 1},
 		},
+		"customer_new.html": newCustomerData{page: page{CSRF: "tok"}, MaxNote: maxNoteLen,
+			Err: "Die Firma fehlt.", Form: newCustomer{Email: "eva@mueller.example"}},
+		"followups.html": followupsData{page: page{CSRF: "tok"}, Open: []followupRow{sampleFollowup()}, Due: 1},
 	}
+}
+
+func sampleFollowup() followupRow {
+	return followupRow{ID: "99999999-9999-9999-9999-999999999999", CustomerID: "66666666-6666-6666-6666-666666666666",
+		Company: "Müller Maschinenbau GmbH", Title: "Angebot nachfassen", DueOn: "08.12.2026", DueISO: "2026-12-08",
+		Chip: "seit 3 Tagen", ChipTone: "bad", Due: true}
 }

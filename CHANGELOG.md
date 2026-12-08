@@ -6,7 +6,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
-### Billing-Panel (intern, kein Kernweg)
+### Billing-Panel (intern; berührt Kernweg 1 nur nachrangig)
+- **Kundenverwaltung, Slice 3** (Story `docs/stories/billing-crm-und-panel-design.md`, Abschnitt 10):
+  - Migration 275: Tabelle `billing_followups` (Wiedervorlagen), Funktionen
+    `billing_assign_customer_locked` und `billing_customer_after_approval`. Additiv.
+  - **Kunde anlegen** auf `/customers`: Firma Pflicht, Ansprechpartner, E-Mail, Telefon, erste Notiz
+    optional. Legt einen Lead (Quelle manuell, ohne Lexware-Kontakt) an; gleiche Mail bei einem
+    anderen Kunden ergibt einen Hinweis mit Link, keine Sperre. „Neues Abo" am Lead ist vorbefüllt.
+  - **Wiedervorlagen**: anlegen, erledigen, verschieben; neue Seite `/followups`, Zähler in der
+    Navigation, Karte und Liste „Wiedervorlagen heute" auf der Übersicht.
+  - **Verlauf**: Reiter „Notizen und Verlauf" auf der Kundenseite, zusammengesetzt aus Notizen,
+    Wiedervorlagen, Abo-, Rechnungs- und Schlüssel-Ereignissen (keine neue Tabelle).
+  - **Lead bei Anfrage**: Das Angebotsformular legt nach dem Speichern der Anfrage einen Lead an;
+    die Freigabe setzt die Stufe Kunde und verknüpft den Lexware-Kontakt. Ein Fehler dabei wird nur
+    geloggt — Anfrage und Freigabe scheitern daran nie.
+  - **Lead löschen** (Löschkonzept): nur Leads ohne Rechnung und Schlüssel, mit Bestätigung; Leads
+    ohne Kontakt seit 12 Monaten erscheinen als „Löschen prüfen". Kein automatisches Löschen.
 - Inhalt und Kopfleiste (Suche, „Neues Abo“) stehen auf breiten Bildschirmen mittig statt linksbündig (`margin-inline:auto` in `layout.html`).
 
 ---

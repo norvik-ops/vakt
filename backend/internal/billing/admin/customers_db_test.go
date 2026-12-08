@@ -37,7 +37,7 @@ func randTag(t *testing.T) string {
 // Fixture bzw. der Test ab; ON DELETE SET NULL am Abo lässt den Kunden sonst stehen.
 func cleanupCustomers(t *testing.T, f *panelFixture, emailLike string) {
 	t.Cleanup(func() {
-		_, _ = f.pool.Exec(context.Background(), `DELETE FROM billing_customers WHERE email LIKE $1`, emailLike)
+		_, _ = f.pool.Exec(context.Background(), `DELETE FROM billing_customers WHERE email ILIKE $1`, emailLike)
 	})
 }
 
@@ -259,7 +259,8 @@ func TestCustomersDB_NoteSavedShownNeverLogged(t *testing.T) {
 		t.Errorf("leere Notiz: %d %s", rec.Code, rec.Header().Get("Location"))
 	}
 
-	detail := f.get(t, "/customers/"+id)
+	// Notizen stehen seit Slice 3 im Reiter „Notizen und Verlauf".
+	detail := f.get(t, "/customers/"+id+"?reiter=verlauf")
 	if !strings.Contains(detail, "Geheimer Notiztext") || !strings.Contains(detail, "Rückruf &lt;b&gt;Montag&lt;/b&gt;") {
 		t.Error("die Notiz steht nicht (escaped) auf der Kundenseite")
 	}

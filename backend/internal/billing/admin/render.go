@@ -25,6 +25,14 @@ type Renderer struct {
 	pages map[string]*template.Template
 }
 
+// fuRowData ist das Modell für {{template "furow"}}: eine Wiedervorlage, der
+// CSRF-Token und wohin die Aktion zurückführt.
+type fuRowData struct {
+	F    followupRow
+	CSRF string
+	Back string
+}
+
 // rowMenu ist das Modell für {{template "rowmenu"}}: ein Abo plus der CSRF-Token,
 // den jedes Formular darin braucht. Ein Template bekommt nur EIN Argument.
 type rowMenu struct {
@@ -34,6 +42,7 @@ type rowMenu struct {
 
 var funcs = template.FuncMap{
 	"menu":       func(s subRow, csrf string) rowMenu { return rowMenu{Sub: s, CSRF: csrf} },
+	"fuRow":      func(f followupRow, csrf, back string) fuRowData { return fuRowData{F: f, CSRF: csrf, Back: back} },
 	"icon":       icon,
 	"stageLabel": stageLabel,
 	"initial":    initial,
@@ -45,7 +54,7 @@ func NewRenderer() (*Renderer, error) {
 	// NICHT — sie waere vorhanden, eingebettet und trotzdem nicht aufrufbar
 	// ("no such page"). Wer hier eine Seite ergaenzt, ergaenzt sie auch in
 	// TestEveryPageRenders; genau der Test hat das Fehlen von tax.html gefangen.
-	for _, page := range []string{"dashboard.html", "subscriptions.html", "invoices.html", "licences.html", "lexware.html", "subscription.html", "new.html", "tax.html", "customers.html", "customer.html"} {
+	for _, page := range []string{"dashboard.html", "subscriptions.html", "invoices.html", "licences.html", "lexware.html", "subscription.html", "new.html", "tax.html", "customers.html", "customer.html", "customer_new.html", "followups.html"} {
 		t, err := template.New(page).Funcs(funcs).ParseFS(files, "templates/layout.html", "templates/"+page)
 		if err != nil {
 			return nil, fmt.Errorf("billing admin: parse %s: %w", page, err)

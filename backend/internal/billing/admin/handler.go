@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -57,12 +58,19 @@ func Register(e *echo.Echo, h *Handler, cfg Config) {
 	g.GET("/invoices/:id/pdf", h.InvoicePDF)
 	g.GET("/contacts/search", h.SearchContacts)
 	g.GET("/customers", h.Customers)
+	g.GET("/customers/new", h.NewCustomerForm)
 	g.GET("/customers/:id", h.Customer)
+	g.GET("/followups", h.Followups)
 
 	g.POST("/new", h.CreateSubscription)
 	g.POST("/subscriptions/:id/approve", h.ApproveSubscription)
 	g.POST("/subscriptions/:id/notes", h.SaveNotes)
 	g.POST("/customers/:id/notes", h.AddCustomerNote)
+	g.POST("/customers/new", h.CreateCustomer)
+	g.POST("/customers/:id/followups", h.AddFollowup)
+	g.POST("/customers/:id/delete", h.DeleteLead)
+	g.POST("/followups/:id/done", h.DoneFollowup)
+	g.POST("/followups/:id/postpone", h.PostponeFollowup)
 	g.POST("/subscriptions/:id/discount", h.SetDiscount)
 	g.POST("/subscriptions/:id/convert", h.ConvertToPaid)
 	g.POST("/subscriptions/:id/resend", h.ResendKey)
@@ -281,7 +289,16 @@ type dashboardData struct {
 	Active   []subRow
 	Pending  []subRow
 	Warnings []string
+
+	// Wiedervorlagen-Liste „Heute" (Story 4.4): höchstens todayMax fällige Zeilen,
+	// darunter der Link auf alle offenen.
+	Today  []followupRow
+	OpenFU int
 }
+
+// todayMax: so viele fällige Wiedervorlagen zeigt die Übersicht, der Rest steht in
+// der Liste.
+const todayMax = 5
 
 func (h *Handler) Dashboard(c echo.Context) error {
 	subs, err := h.loadSubs(c)
@@ -339,6 +356,19 @@ func (h *Handler) Dashboard(c echo.Context) error {
 	n.MRRCents = mrr
 	d.Tiles = buildTiles(n, p)
 	d.Cards = buildActionCards(n)
+	// Wiedervorlagen sind Komfort; auf dieser Seite sitzt der Freigabe-Knopf. Scheitert
+	// die Abfrage, bleibt die Liste leer und die Übersicht rendert trotzdem.
+	open, err := loadOpenFollowups(c.Request().Context(), customerStore{db: h.db}, now)
+	if err != nil {
+		log.Error().Err(err).Msg("billing admin: loading follow-ups for the overview failed")
+		open = nil
+	}
+	d.OpenFU = len(open)
+	for _, f := range open {
+		if f.Due && len(d.Today) < todayMax {
+			d.Today = append(d.Today, f)
+		}
+	}
 	sums, err := loadRevenue(c.Request().Context(), h.db, now)
 	if err != nil {
 		return err
@@ -1012,10 +1042,26 @@ func (h *Handler) SearchContacts(c echo.Context) error {
 type newSubData struct {
 	page
 	Err string
+
+	// Customer ist gesetzt, wenn das Abo von der Kundenseite aus angelegt wird
+	// („Neues Abo" am Lead): Das Formular ist mit seinen Daten vorbefüllt, und das
+	// neue Abo hängt danach an genau diesem Kunden.
+	Customer *customerRow
 }
 
 func (h *Handler) NewSubscriptionForm(c echo.Context) error {
-	return c.Render(http.StatusOK, "new.html", newSubData{page: h.chrome(c, "Neues Abo", "subs")})
+	d := newSubData{page: h.chrome(c, "Neues Abo", "subs")}
+	if id := c.QueryParam("customer"); id != "" {
+		cust, err := (customerStore{db: h.db}).get(c.Request().Context(), id)
+		if errors.Is(err, errCustomerNotFound) {
+			return c.String(http.StatusNotFound, "Kunde nicht gefunden")
+		}
+		if err != nil {
+			return err
+		}
+		d.Customer = &cust
+	}
+	return c.Render(http.StatusOK, "new.html", d)
 }
 
 // CreateSubscription records a customer who phoned instead of using the form.
@@ -1045,8 +1091,21 @@ func (h *Handler) CreateSubscription(c echo.Context) error {
 		IsFree:          c.FormValue("is_free") == "on",
 		Notes:           c.FormValue("notes"),
 	}, requestEmail(c))
+	customerID := c.FormValue("customer_id")
 	if err != nil {
-		return c.Redirect(http.StatusSeeOther, "/new?flash="+urlq(err.Error()))
+		back := "/new?flash=" + urlq(err.Error())
+		if isUUID(customerID) {
+			back += "&customer=" + customerID
+		}
+		return c.Redirect(http.StatusSeeOther, back)
+	}
+	if customerID != "" {
+		// Das Abo steht schon. Scheitert nur das Anhängen, ordnet die Kundenliste es
+		// beim nächsten Öffnen per Mail-Regel zu — kein Grund, den Menschen aufzuhalten.
+		if err := (customerStore{db: h.db}).attachSubscription(c.Request().Context(), id, customerID); err != nil {
+			log.Error().Err(err).Str("subscription_id", id).Str("customer_id", customerID).
+				Msg("billing admin: attaching new subscription to customer failed")
+		}
 	}
 	return redirect(c, id,
 		"Abo angelegt. Es steht auf „angefragt“ — es ist noch KEINE Rechnung erstellt. "+

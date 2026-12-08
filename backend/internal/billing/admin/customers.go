@@ -101,12 +101,6 @@ func (c customerRow) StageTone() string {
 	}
 }
 
-type noteRow struct {
-	Body    string
-	Created string
-	By      string
-}
-
 // assignOrphans ordnet Abos, die nach Migration 274 entstanden sind (Formular,
 // „+ Neues Abo", Freilizenz), einem Kunden zu und zieht die Stufe nach.
 //
@@ -210,27 +204,6 @@ func (s customerStore) get(ctx context.Context, id string) (customerRow, error) 
 		return customerRow{}, errCustomerNotFound
 	}
 	return r, err
-}
-
-func (s customerStore) notes(ctx context.Context, customerID string) ([]noteRow, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT body, created_at, created_by FROM billing_customer_notes
-		 WHERE customer_id = $1::uuid ORDER BY created_at DESC, id`, customerID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []noteRow
-	for rows.Next() {
-		var n noteRow
-		var at time.Time
-		if err := rows.Scan(&n.Body, &at, &n.By); err != nil {
-			return nil, err
-		}
-		n.Created = at.In(berlin).Format("02.01.2006, 15:04")
-		out = append(out, n)
-	}
-	return out, rows.Err()
 }
 
 // validateNote prüft den Notiztext an der Eingangsschicht. Die Meldung nennt nie

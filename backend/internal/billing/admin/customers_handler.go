@@ -24,6 +24,7 @@ type customersData struct {
 	Stages    []string
 	Customers []customerRow
 	Total     int
+	Review    bool // Filter „Löschen prüfen": Leads ohne Kontakt seit 12 Monaten
 }
 
 // Customers ist die Kundenliste. Sie liest nur die eigene Datenbank — nie Lexware
@@ -48,6 +49,20 @@ func (h *Handler) Customers(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	if c.QueryParam("pruefen") == "1" {
+		d.Review = true
+		stale, err := store.staleLeadIDs(ctx)
+		if err != nil {
+			return err
+		}
+		kept := list[:0]
+		for _, r := range list {
+			if stale[r.ID] {
+				kept = append(kept, r)
+			}
+		}
+		list = kept
+	}
 	subs, err := h.loadSubs(c)
 	if err != nil {
 		return err
@@ -65,11 +80,35 @@ func (h *Handler) Customers(c echo.Context) error {
 
 type customerDetail struct {
 	page
-	Customer customerRow
-	Notes    []noteRow
-	Invoices []invoiceRow
-	Licences []licenceRow
-	MaxNote  int
+	Customer  customerRow
+	Tab       string // "" = Überblick | verlauf | wiedervorlagen
+	Invoices  []invoiceRow
+	Licences  []licenceRow
+	MaxNote   int
+	History   []historyRow
+	Followups []followupRow
+	OpenFU    int // offene Wiedervorlagen — Zähler am Reiter
+	DueISO    string
+	MaxTitle  int
+	Dups      []dupRow
+	Lead      leadFacts
+}
+
+// customerTabs sind die Reiter der Kundenseite (GET ?reiter=). Serverseitig statt
+// per JS: kein neues Skript im Prozess, der Lizenzen signiert (Story 4.2).
+var customerTabs = []string{"", "verlauf", "wiedervorlagen"}
+
+func customerURL(id, tab, flash string) string {
+	u := "/customers/" + id
+	sep := "?"
+	if tab != "" {
+		u += "?reiter=" + tab
+		sep = "&"
+	}
+	if flash != "" {
+		u += sep + "flash=" + urlq(flash)
+	}
+	return u
 }
 
 // Customer ist die Kundenseite: Kontakt, Abos mit abgeleitetem Status, Lizenzen,
@@ -85,7 +124,11 @@ func (h *Handler) Customer(c echo.Context) error {
 		return err
 	}
 
-	d := customerDetail{page: h.chrome(c, cust.Company, "customers"), MaxNote: maxNoteLen}
+	d := customerDetail{page: h.chrome(c, cust.Company, "customers"), MaxNote: maxNoteLen,
+		MaxTitle: maxFollowupTitle, DueISO: today(nowFunc()).AddDate(0, 0, 7).Format("2006-01-02")}
+	if t := c.QueryParam("reiter"); slices.Contains(customerTabs, t) {
+		d.Tab = t
+	}
 	subs, err := h.loadSubs(c)
 	if err != nil {
 		return err
@@ -96,14 +139,34 @@ func (h *Handler) Customer(c echo.Context) error {
 		}
 	}
 	d.Customer = cust
-	if d.Notes, err = store.notes(ctx, cust.ID); err != nil {
+	if d.Followups, err = store.followups(ctx, cust.ID, false, nowFunc()); err != nil {
 		return err
 	}
-	if d.Invoices, err = store.invoices(ctx, cust.ID); err != nil {
+	for _, f := range d.Followups {
+		if !f.Done {
+			d.OpenFU++
+		}
+	}
+	if d.Dups, err = store.duplicates(ctx, cust.ID, cust.Email); err != nil {
 		return err
 	}
-	if d.Licences, err = store.licences(ctx, cust.ID); err != nil {
+	if d.Lead, err = store.leadFacts(ctx, cust.ID); err != nil {
 		return err
+	}
+	switch d.Tab {
+	case "verlauf":
+		if d.History, err = store.history(ctx, cust.ID); err != nil {
+			return err
+		}
+	case "wiedervorlagen":
+		// Die Liste steht schon in d.Followups.
+	default:
+		if d.Invoices, err = store.invoices(ctx, cust.ID); err != nil {
+			return err
+		}
+		if d.Licences, err = store.licences(ctx, cust.ID); err != nil {
+			return err
+		}
 	}
 	return c.Render(http.StatusOK, "customer.html", d)
 }
@@ -119,7 +182,7 @@ func (h *Handler) AddCustomerNote(c echo.Context) error {
 		if _, getErr := (customerStore{db: h.db}).get(c.Request().Context(), id); errors.Is(getErr, errCustomerNotFound) {
 			return c.String(http.StatusNotFound, "Kunde nicht gefunden")
 		}
-		return c.Redirect(http.StatusSeeOther, "/customers/"+id+"?flash="+urlq(err.Error()))
+		return c.Redirect(http.StatusSeeOther, customerURL(id, "verlauf", err.Error()))
 	}
 	if err := (customerStore{db: h.db}).addNote(c.Request().Context(), id, body, requestEmail(c)); err != nil {
 		if errors.Is(err, errCustomerNotFound) {
@@ -129,7 +192,7 @@ func (h *Handler) AddCustomerNote(c echo.Context) error {
 	}
 	log.Info().Str("customer_id", id).Str("by", requestEmail(c)).
 		Int("chars", utf8.RuneCountInString(body)).Msg("billing admin: customer note added")
-	return c.Redirect(http.StatusSeeOther, "/customers/"+id+"?flash="+urlq("Notiz gespeichert.")+"#notizen")
+	return c.Redirect(http.StatusSeeOther, customerURL(id, "verlauf", "Notiz gespeichert."))
 }
 
 // stageLabel ist die Anzeige der Stufe.

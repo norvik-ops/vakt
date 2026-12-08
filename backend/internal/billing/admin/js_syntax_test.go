@@ -70,7 +70,13 @@ func TestInlineJavaScriptParses(t *testing.T) {
 		{"subscription.html", subDetail{page: pg, Sub: free}},
 		{"customers.html", customersData{page: pg, Stages: customerStages, Customers: []customerRow{{ID: "c", Company: company, Subs: []subRow{paid}}}}},
 		{"customer.html", customerDetail{page: pg, Customer: customerRow{ID: "c", Company: company, Subs: []subRow{paid, asked}},
-			Licences: []licenceRow{lic}, Invoices: inv, Notes: []noteRow{{Body: company}}}},
+			Licences: []licenceRow{lic}, Invoices: inv, Lead: leadFacts{Deletable: true}}},
+		{"customer.html", customerDetail{page: pg, Tab: "verlauf", Customer: customerRow{ID: "c", Company: company},
+			History: []historyRow{{Kind: "note", Text: "Notiz", Body: company}}}},
+		{"customer.html", customerDetail{page: pg, Tab: "wiedervorlagen", Customer: customerRow{ID: "c", Company: company},
+			Followups: []followupRow{{ID: "f", Company: company, Title: company, Due: true}}}},
+		{"customer_new.html", newCustomerData{page: pg, Form: newCustomer{Company: company}}},
+		{"followups.html", followupsData{page: pg, Open: []followupRow{{ID: "f", Company: company, Title: company}}}},
 		{"dashboard.html", dashboardData{page: pg, Periods: periodKeys, Period: "monat", Tiles: buildTiles(tileCounts{}, periodFor("", time.Now()))}},
 	}
 
