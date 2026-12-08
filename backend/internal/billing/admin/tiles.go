@@ -120,6 +120,9 @@ type tileCounts struct {
 	ExpiringLicences, PrevExpiringLicences int
 
 	NewRequests, PrevNewRequests, PendingRequests int
+
+	// Slice 3: fällige Wiedervorlagen und Leads unter „Löschen prüfen".
+	DueFollowups, StaleLeads int
 }
 
 // mrrFact ist, was es braucht, um den MRR zu einem vergangenen Stichtag
@@ -188,11 +191,14 @@ func loadTileCounts(ctx context.Context, db *pgxpool.Pool, p period, now time.Ti
 		      AND expires_at BETWEEN $1::timestamptz - INTERVAL '30 days' AND $1::timestamptz),
 		  (SELECT count(*) FROM billing_quote_requests WHERE created_at >= $3 AND created_at < $4),
 		  (SELECT count(*) FROM billing_quote_requests WHERE created_at >= $5 AND created_at < $6),
-		  (SELECT count(*) FROM billing_quote_requests WHERE status = 'requested')`,
-		now, month, p.From, p.To, p.PrevFrom, p.PrevTo).
+		  (SELECT count(*) FROM billing_quote_requests WHERE status = 'requested'),
+		  (SELECT count(*) FROM billing_followups WHERE done_at IS NULL AND due_on <= $7::date),
+		  (SELECT count(*) FROM billing_customers c WHERE `+staleLeadSQL+`)`,
+		now, month, p.From, p.To, p.PrevFrom, p.PrevTo, today(now)).
 		Scan(&n.OpenInvoices, &n.OpenCents, &n.OverdueInvoices, &n.OpenAtMonthStart,
 			&n.ExpiringLicences, &n.PrevExpiringLicences,
-			&n.NewRequests, &n.PrevNewRequests, &n.PendingRequests)
+			&n.NewRequests, &n.PrevNewRequests, &n.PendingRequests,
+			&n.DueFollowups, &n.StaleLeads)
 	if err != nil {
 		return n, err
 	}

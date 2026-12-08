@@ -1,0 +1,15 @@
+{{define "content"}}
+<h1>Wiedervorlagen</h1>
+<p class="lede">Alles, was wieder auf den Tisch soll — fällige zuerst.
+  {{if .Due}}<strong>{{.Due}}</strong> {{if eq .Due 1}}ist{{else}}sind{{end}} heute fällig oder überfällig.{{else}}Heute ist nichts fällig.{{end}}</p>
+
+{{if .Flash}}<div class="notice info" role="status" aria-live="polite"><b>›</b><span>{{.Flash}}</span></div>{{end}}
+
+<div class="card">
+  {{if .Open}}
+  <ul class="fulist">
+    {{range .Open}}{{template "furow" (fuRow . $.CSRF "liste")}}{{end}}
+  </ul>
+  {{else}}<div class="empty">Keine offene Wiedervorlage.<br><span style="font-size:13px">Anlegen geht auf der Kundenseite, Reiter „Wiedervorlagen“.</span></div>{{end}}
+</div>
+{{end}}

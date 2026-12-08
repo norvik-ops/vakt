@@ -303,6 +303,42 @@
   .note .body{white-space:pre-wrap;word-break:break-word}
   .pills{display:flex;gap:6px;flex-wrap:wrap}
 
+  /* ── Kundenverwaltung, Slice 3 ───────────────────────────────────── */
+  .page-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
+  .page-head .lede{margin-bottom:18px}
+  .stack{display:flex;flex-direction:column;gap:14px}
+  .hint{font-size:13px;margin:8px 0 12px}
+  input[type=tel],input[type=date]{background:#0d0d16;border:1px solid var(--line);border-radius:10px;padding:9px 12px;
+    color:var(--text);width:100%;font:inherit;color-scheme:dark}
+  .tabs{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--glass-line);margin:4px 0 6px;padding-bottom:10px}
+  .tabs a{display:inline-flex;align-items:center;gap:7px;padding:7px 13px;border-radius:10px;font-size:14px;font-weight:600;color:var(--text-2)}
+  .tabs a .i{width:16px;height:16px}
+  .tabs a:hover{background:var(--glass-2);color:var(--text)}
+  .tabs a.on{color:#fff;background:var(--brand-deep)}
+  .badge{display:inline-block;min-width:20px;padding:0 6px;border-radius:999px;font-size:11px;line-height:18px;text-align:center;
+    background:var(--surface-max);color:var(--text);border:1px solid var(--line)}
+  ol.timeline{list-style:none;margin:0;padding:6px 0}
+  .timeline .ev{display:flex;gap:12px;padding:11px 18px;border-bottom:1px solid var(--line-soft)}
+  .timeline .ev:last-child{border-bottom:0}
+  .timeline .ic{width:30px;height:30px;flex:0 0 30px;border-radius:9px;display:flex;align-items:center;justify-content:center;
+    background:var(--glass-2);border:1px solid var(--glass-line);color:var(--text-2)}
+  .timeline .ic .i{width:15px;height:15px}
+  .timeline .ev.note .ic{color:var(--brand-text)}
+  .timeline .meta{font-size:12px;color:var(--muted);margin-bottom:2px}
+  .timeline .body{white-space:pre-wrap;word-break:break-word}
+  ul.fulist{list-style:none;margin:0;padding:0}
+  .fu{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;padding:13px 18px;border-bottom:1px solid var(--line-soft)}
+  .fu:last-child{border-bottom:0}
+  .fu .what{flex:1;min-width:200px;word-break:break-word}
+  .fu .sublabel{font-size:12px;color:var(--muted);margin-top:4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .fu-actions{display:flex;gap:6px;align-items:flex-start;flex-wrap:wrap}
+  .fu-actions form{margin:0}
+  .fu-actions details.rowmenu .items{min-width:180px}
+  .danger-zone{border-color:color-mix(in srgb,var(--bad) 35%,transparent)}
+  .danger-zone p{margin:0 0 12px}
+  label.confirm{display:flex;gap:10px;align-items:flex-start;margin:0 0 12px;cursor:pointer}
+  label.confirm input{margin-top:4px}
+
   @media (prefers-reduced-motion:reduce){*{transition:none !important}}
 
   @media (max-width:700px){
@@ -335,6 +371,8 @@
     <nav class="icons" aria-label="Hauptnavigation">
       <a href="/"              aria-label="Übersicht" {{if eq .Nav "overview"}}class="on" aria-current="page"{{end}}>{{icon "layout-dashboard"}}<span class="tip">Übersicht</span></a>
       <a href="/customers"     aria-label="Kunden" {{if eq .Nav "customers"}}class="on" aria-current="page"{{end}}>{{icon "users"}}<span class="tip">Kunden</span></a>
+      <a href="/followups"     aria-label="Wiedervorlagen{{if .N.Followups}}, {{.N.Followups}} fällig{{end}}" {{if eq .Nav "followups"}}class="on" aria-current="page"{{end}}>{{icon "calendar-clock"}}<span class="tip">Wiedervorlagen</span>
+        {{if .N.Followups}}<span class="count warn" aria-hidden="true">{{.N.Followups}}</span>{{end}}</a>
       <a href="/subscriptions" aria-label="Abos{{if .N.Subs}}, {{.N.Subs}} aktiv{{end}}" {{if eq .Nav "subs"}}class="on" aria-current="page"{{end}}>{{icon "repeat"}}<span class="tip">Abos</span>
         {{if .N.Subs}}<span class="count" aria-hidden="true">{{.N.Subs}}</span>{{end}}</a>
       <a href="/invoices"      aria-label="Rechnungen{{if .N.OpenInvoices}}, {{.N.OpenInvoices}} offen{{end}}" {{if eq .Nav "invoices"}}class="on" aria-current="page"{{end}}>{{icon "receipt"}}<span class="tip">Rechnungen</span>
@@ -437,3 +475,36 @@
     {{end}}
   </div>
 </details>{{end}}
+
+{{/* Eine Wiedervorlage als Listenzeile (Kundenseite, Liste, Übersicht). Erwartet
+     fuRow (fuRow-Funktion): Back leer = Kundenseite, sonst „liste"/„uebersicht" —
+     dann steht die Firma davor, und die Aktion führt dorthin zurück. Kein JS: drei
+     kleine Formulare, „anderes Datum" im <details>. */}}
+{{define "furow"}}<li class="fu{{if .F.Done}} done{{end}}">
+  <div class="what">
+    {{if .Back}}<a href="/customers/{{.F.CustomerID}}?reiter=wiedervorlagen" class="name">{{.F.Company}}</a> · {{end}}<span{{if .F.Done}} class="strike"{{end}}>{{.F.Title}}</span>
+    <div class="sublabel">{{if .F.Done}}erledigt am {{.F.DoneOn}} · war fällig am {{.F.DueOn}}{{else}}<span class="pill {{.F.ChipTone}}">{{.F.Chip}}</span> {{.F.DueOn}}{{end}}</div>
+  </div>
+  {{if not .F.Done}}
+  <div class="fu-actions">
+    <form method="post" action="/followups/{{.F.ID}}/done">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}">
+      <button type="submit" class="sm" aria-label="Erledigt: {{.F.Title}}">{{icon "check"}} Erledigt</button>
+    </form>
+    <form method="post" action="/followups/{{.F.ID}}/postpone">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}">
+      <input type="hidden" name="days" value="7">
+      <button type="submit" class="ghost sm" aria-label="Um eine Woche verschieben: {{.F.Title}}">+1 Woche</button>
+    </form>
+    <details class="rowmenu">
+      <summary aria-label="Anderes Datum für {{.F.Title}}">Datum …</summary>
+      <form method="post" action="/followups/{{.F.ID}}/postpone" class="items">
+        <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}">
+        <label class="sr-only" for="due-{{.F.ID}}">Neues Datum</label>
+        <input id="due-{{.F.ID}}" type="date" name="due_on" required value="{{.F.DueISO}}">
+        <button type="submit" class="ghost sm">Verschieben</button>
+      </form>
+    </details>
+  </div>
+  {{end}}
+</li>{{end}}

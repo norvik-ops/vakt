@@ -249,9 +249,10 @@ func TestCustomerPagesShowWhatTheyPromise(t *testing.T) {
 		}
 	}
 	detail := pages["customer.html"]
-	for _, want := range []string{"Eva Müller", "Hauptstr. 1", ">aktiv</span>", "Rückruf vereinbart",
-		`action="/customers/66666666-6666-6666-6666-666666666666/notes"`, `name="csrf" value="tok"`,
-		maskKey(fakeKey), "/invoices/RE-1/pdf"} {
+	for _, want := range []string{"Eva Müller", "Hauptstr. 1", ">aktiv</span>", `name="csrf" value="tok"`,
+		maskKey(fakeKey), "/invoices/RE-1/pdf", `href="/customers/66666666-6666-6666-6666-666666666666?reiter=verlauf"`,
+		`href="/customers/88888888-8888-8888-8888-888888888888"`, `action="/customers/66666666-6666-6666-6666-666666666666/delete"`,
+		`name="confirm" value="ja" required`, "seit 12 Monaten ohne Kontakt", "bis zu 30 Tage"} {
 		if !strings.Contains(detail, want) {
 			t.Errorf("Kundenseite enthält %q nicht", want)
 		}

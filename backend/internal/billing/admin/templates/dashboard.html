@@ -10,6 +10,7 @@
   </nav>
 </div>
 
+{{if .Flash}}<div class="notice info" role="status" aria-live="polite"><b>›</b><span>{{.Flash}}</span></div>{{end}}
 {{range .Warnings}}<div class="notice warn" role="status"><b>⚠</b><span>{{.}}</span></div>{{end}}
 
 <div class="overview">
@@ -72,6 +73,18 @@
     <span class="sr-only">{{.Linked}}</span>
   </a>
   {{end}}
+</div>
+
+<div style="display:flex;justify-content:space-between;align-items:center;margin:34px 0 12px">
+  <h2 style="margin:0">Wiedervorlagen heute</h2>
+  <a href="/followups">Alle Wiedervorlagen ({{.OpenFU}})</a>
+</div>
+<div class="card">
+  {{if .Today}}
+  <ul class="fulist">
+    {{range .Today}}{{template "furow" (fuRow . $.CSRF "uebersicht")}}{{end}}
+  </ul>
+  {{else}}<div class="empty"><span class="pill ok">Nichts fällig</span><br><span style="font-size:13px">Keine Wiedervorlage für heute oder früher.</span></div>{{end}}
 </div>
 
 <div style="display:flex;justify-content:space-between;align-items:center;margin:34px 0 12px">

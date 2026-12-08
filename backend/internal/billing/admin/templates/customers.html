@@ -1,6 +1,16 @@
 {{define "content"}}
-<h1>Kunden</h1>
-<p class="lede">Jeder Kunde und jeder Lead — mit allen Abos auf einen Blick.</p>
+<div class="page-head">
+  <div>
+    <h1>Kunden</h1>
+    <p class="lede">Jeder Kunde und jeder Lead — mit allen Abos auf einen Blick.</p>
+  </div>
+  <a href="/customers/new" class="btn">{{icon "user-plus"}} Kunde anlegen</a>
+</div>
+
+{{if .Flash}}<div class="notice info" role="status" aria-live="polite"><b>›</b><span>{{.Flash}}</span></div>{{end}}
+{{if .Review}}<div class="notice warn" role="status"><b>⚠</b><span>Gefiltert: Leads <strong>seit 12 Monaten ohne Kontakt</strong>.
+  Prüfen, ob sie noch gebraucht werden — gelöscht wird nur von Hand, auf der Kundenseite.
+  <a href="/customers?stage=lead">Filter aufheben</a></span></div>{{end}}
 
 <div class="toolbar">
   <form method="get" action="/customers" role="search">
@@ -34,7 +44,7 @@
     {{end}}
     </tbody>
   </table>
-  {{else}}<div class="empty">{{if or .Q .Stage}}Kein Kunde passt zu dieser Suche.{{else}}Noch kein Kunde. Der erste entsteht mit der ersten Anfrage.{{end}}</div>{{end}}
+  {{else}}<div class="empty">{{if or .Q .Stage .Review}}Kein Kunde passt zu dieser Suche.{{else}}Noch kein Kunde. Der erste entsteht mit der ersten Anfrage — oder mit „Kunde anlegen“.{{end}}</div>{{end}}
 </div>
 <p class="muted" style="font-size:13px;margin-top:14px">Der Abgleich-Zustand ist der zuletzt gespeicherte Stand — die Liste fragt Lexware nie ab.
   Geprüft wird ab dem nächsten Ausbau beim Öffnen der Kundenseite.</p>

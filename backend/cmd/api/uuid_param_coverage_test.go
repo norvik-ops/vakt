@@ -297,6 +297,12 @@ var knownBillingParamRoutes = map[string]string{
 	// Kundenverwaltung (Migration 274): customerStore.get/addNote prüfen `:id` mit isUUID — kaputte ID = 404.
 	"GET /customers/:id":        billingAdminPanel + "; Handler prüft die UUID-Form selbst",
 	"POST /customers/:id/notes": billingAdminPanel + "; Handler prüft die UUID-Form selbst",
+	// Kundenverwaltung Slice 3 (Migration 275): deleteLead/addFollowup/followupCustomer prüfen
+	// `:id` mit isUUID — kaputte ID = 404 (TestCRMDB_Followups, TestCustomersDB_NotFound).
+	"POST /customers/:id/delete":    billingAdminPanel + "; Handler prüft die UUID-Form selbst",
+	"POST /customers/:id/followups": billingAdminPanel + "; Handler prüft die UUID-Form selbst",
+	"POST /followups/:id/done":      billingAdminPanel + "; Handler prüft die UUID-Form selbst",
+	"POST /followups/:id/postpone":  billingAdminPanel + "; Handler prüft die UUID-Form selbst",
 }
 
 // TestBillingBinaryParamRoutesAreAnAcknowledgedGap haelt fest, was das

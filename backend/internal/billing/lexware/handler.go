@@ -203,6 +203,10 @@ func (h *Handler) RequestQuote(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "internal error"})
 	}
 
+	// Erst jetzt, nach dem Speichern: Die Anfrage wird ein Lead im Panel. Scheitert
+	// das, bleibt die Anfrage trotzdem stehen (customer_link.go).
+	h.attachLead(id)
+
 	if err := h.notifySeller(id, token, in); err != nil {
 		// The request is safely stored; a failed notification must not lose it.
 		log.Error().Err(err).Str("request_id", id).Msg("billing: notify seller failed")
@@ -503,7 +507,11 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 	// without a Lexware key can still hand out free licences — and refusing to would be
 	// refusing the one thing that still works.
 	if isFree {
-		return h.approveFree(ctx, id, company, email, product, interval, quantity, by)
+		res := h.approveFree(ctx, id, company, email, product, interval, quantity, by)
+		if res.OK {
+			h.customerAfterApproval(id)
+		}
+		return res
 	}
 
 	if !h.client.Enabled() || !h.issuer.Enabled() {
@@ -662,6 +670,11 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 		} else {
 			_ = tx.Rollback(ctx)
 		}
+	}
+	if dbErr == nil {
+		// Lead -> Kunde, Lexware-Kontakt am Kunden. Nach dem Commit und ohne Einfluss
+		// auf das Ergebnis der Freigabe (customer_link.go).
+		h.customerAfterApproval(id)
 	}
 	if dbErr != nil {
 		// The invoice is out in Lexware and cannot be recalled — losing the link between

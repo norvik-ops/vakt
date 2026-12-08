@@ -1,0 +1,49 @@
+{{define "content"}}
+<a href="/customers" class="back">{{icon "chevron-left"}} Alle Kunden</a>
+<h1>Kunde anlegen</h1>
+<p class="lede">Für Interessenten, die anrufen, schreiben oder auf der Messe vorbeikommen.</p>
+
+{{if .Err}}<div class="notice warn" role="alert"><b>⚠</b><span>{{.Err}}</span></div>{{end}}
+
+<div class="notice info">
+  <b>›</b>
+  <span>Der Kunde startet als <strong>Lead</strong>, nur hier im Panel — in Lexware entsteht
+  noch <strong>nichts</strong>. Zum Kunden wird er mit dem ersten freigegebenen Abo; erst dann
+  legt die Freigabe den Lexware-Kontakt an.</span>
+</div>
+
+<form method="post" action="/customers/new" class="stack">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+
+  <div class="card pad">
+    <div class="row" style="margin-bottom:14px">
+      <div><label class="lbl" for="nc-company">Firma *</label>
+        <input id="nc-company" type="text" name="company_name" value="{{.Form.Company}}" required maxlength="200"
+               autocomplete="organization" placeholder="Müller Maschinenbau GmbH"></div>
+      <div><label class="lbl" for="nc-contact">Ansprechpartner</label>
+        <input id="nc-contact" type="text" name="contact_name" value="{{.Form.ContactName}}" maxlength="120"
+               autocomplete="name" placeholder="Anna Müller"></div>
+    </div>
+    <div class="row">
+      <div><label class="lbl" for="nc-email">E-Mail</label>
+        <input id="nc-email" type="email" name="email" value="{{.Form.Email}}" maxlength="200"
+               autocomplete="email" placeholder="anna@mueller.example"></div>
+      <div><label class="lbl" for="nc-phone">Telefon</label>
+        <input id="nc-phone" type="tel" name="phone" value="{{.Form.Phone}}" maxlength="50"
+               autocomplete="tel" placeholder="+49 30 1234567"></div>
+    </div>
+    <p class="muted hint">Gibt es die E-Mail-Adresse schon bei einem anderen Kunden, wird trotzdem
+      angelegt — die Kundenseite zeigt dann einen Hinweis mit Link auf den anderen.</p>
+  </div>
+
+  <div class="card pad">
+    <label class="lbl" for="nc-note">Erste Notiz (optional)</label>
+    <textarea id="nc-note" name="note" maxlength="{{.MaxNote}}" aria-describedby="nc-note-hint"
+              placeholder="Woher kommt der Kontakt, was wurde besprochen?">{{.Form.Note}}</textarea>
+    <p id="nc-note-hint" class="muted hint">Nur Geschäftliches — keine Gesundheitsdaten, nichts Privates.
+      Notizen erscheinen in keinem Log.</p>
+  </div>
+
+  <div><button type="submit">{{icon "user-plus"}} Lead anlegen</button></div>
+</form>
+{{end}}

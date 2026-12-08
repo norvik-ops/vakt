@@ -133,12 +133,24 @@ func buildActionCards(n tileCounts) []actionCard {
 		}
 		return many
 	}
-	return []actionCard{
+	cards := []actionCard{
 		{Count: n.PendingRequests, Noun: plural(n.PendingRequests, "Anfrage", "Anfragen"),
 			Rest: plural(n.PendingRequests, "wartet auf Freigabe", "warten auf Freigabe"),
 			Href: "/customers?stage=lead", Icon: "inbox", Linked: "Zu den Leads"},
 		{Count: n.OverdueInvoices, Noun: plural(n.OverdueInvoices, "Rechnung", "Rechnungen"),
 			Rest: "überfällig (älter als 14 Tage)",
 			Href: "/invoices", Icon: "receipt", Linked: "Zu den Rechnungen"},
+		{Count: n.DueFollowups, Noun: plural(n.DueFollowups, "Wiedervorlage", "Wiedervorlagen"),
+			Rest: "heute fällig oder überfällig",
+			Href: "/followups", Icon: "calendar-clock", Linked: "Zu den Wiedervorlagen"},
 	}
+	// Löschkonzept (Story 7.4): Leads ohne Kontakt seit 12 Monaten. Die Karte gibt es
+	// nur, wenn es etwas zu prüfen gibt — gelöscht wird nie automatisch.
+	if n.StaleLeads > 0 {
+		cards = append(cards, actionCard{Count: n.StaleLeads,
+			Noun: plural(n.StaleLeads, "Lead", "Leads"),
+			Rest: "seit 12 Monaten ohne Kontakt — Löschen prüfen",
+			Href: "/customers?stage=lead&pruefen=1", Icon: "trash-2", Linked: "Zu den Leads ohne Kontakt"})
+	}
+	return cards
 }

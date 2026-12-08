@@ -3,19 +3,98 @@
 
 {{if .Flash}}<div class="notice info" role="status" aria-live="polite"><b>›</b><span>{{.Flash}}</span></div>{{end}}
 
-<h1>{{.Customer.Company}}</h1>
-<p class="lede">
-  <span class="pill {{.Customer.StageTone}}">{{stageLabel .Customer.Stage}}</span>
-  · <span class="pill {{.Customer.SyncTone}}">Lexware: {{.Customer.SyncLabel}}</span>
-  · <span class="muted">angelegt {{.Customer.Created}}</span>
-</p>
+<div class="page-head">
+  <div>
+    <h1>{{.Customer.Company}}</h1>
+    <p class="lede">
+      <span class="pill {{.Customer.StageTone}}">{{stageLabel .Customer.Stage}}</span>
+      · <span class="pill {{.Customer.SyncTone}}">Lexware: {{.Customer.SyncLabel}}</span>
+      · <span class="muted">angelegt {{.Customer.Created}}</span>
+    </p>
+  </div>
+  {{if eq .Customer.Stage "lead"}}<a href="/new?customer={{.Customer.ID}}" class="btn">{{icon "plus"}} Neues Abo</a>{{end}}
+</div>
 
+{{if .Dups}}
+<div class="notice warn" role="status"><b>⚠</b><span>Dieselbe E-Mail-Adresse steht auch bei
+  {{range $i, $d := .Dups}}{{if $i}}, {{end}}<a href="/customers/{{$d.ID}}">{{$d.Company}}</a> ({{stageLabel $d.Stage}}){{end}}.
+  Vielleicht derselbe Kunde zweimal? Zusammenführen geht noch nicht im Panel — den überflüssigen Lead löschen, wenn er leer ist.</span></div>
+{{end}}
+
+<nav class="tabs" aria-label="Bereiche der Kundenseite">
+  <a href="/customers/{{.Customer.ID}}"{{if eq .Tab ""}} class="on" aria-current="page"{{end}}>{{icon "users"}} Überblick</a>
+  <a href="/customers/{{.Customer.ID}}?reiter=verlauf"{{if eq .Tab "verlauf"}} class="on" aria-current="page"{{end}}>{{icon "history"}} Notizen und Verlauf</a>
+  <a href="/customers/{{.Customer.ID}}?reiter=wiedervorlagen"{{if eq .Tab "wiedervorlagen"}} class="on" aria-current="page"{{end}}>{{icon "calendar-clock"}} Wiedervorlagen{{if .OpenFU}} <span class="badge">{{.OpenFU}}</span>{{end}}</a>
+</nav>
+
+{{if eq .Tab "verlauf"}}
+<h2 id="notizen">Neue Notiz</h2>
+<div class="card">
+  <form method="post" action="/customers/{{.Customer.ID}}/notes" class="pad">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label class="sr-only" for="note-body">Neue Notiz</label>
+    <textarea id="note-body" name="body" maxlength="{{.MaxNote}}" required
+              aria-describedby="note-hint" placeholder="Was wurde besprochen, was ist zu tun?"></textarea>
+    <p id="note-hint" class="muted hint">Höchstens {{.MaxNote}} Zeichen. Nur Geschäftliches —
+      keine Gesundheitsdaten, nichts Privates. Notizen erscheinen in keinem Log.</p>
+    <button type="submit" class="sm">{{icon "sticky-note"}} Notiz speichern</button>
+  </form>
+</div>
+
+<h2>Verlauf</h2>
+<div class="card">
+  {{if .History}}
+  <ol class="timeline">
+    {{range .History}}
+    <li class="ev {{.Kind}}">
+      <span class="ic">{{icon .Icon}}</span>
+      <div>
+        <div class="meta">{{.At}}{{if .By}} · {{.By}}{{end}}</div>
+        {{if eq .Kind "note"}}<div class="body">{{.Body}}</div>
+        {{else if .Href}}<a href="{{.Href}}">{{.Text}}</a>
+        {{else}}<span>{{.Text}}</span>{{end}}
+      </div>
+    </li>
+    {{end}}
+  </ol>
+  {{else}}<div class="empty">Noch nichts passiert.</div>{{end}}
+</div>
+<p class="muted hint">Zusammengesetzt aus Notizen, Wiedervorlagen, Abos, Rechnungen und Schlüsseln — neueste zuerst.
+  Was keinen Zeitstempel hat (etwa ein Storno in Lexware), steht nicht im Verlauf, sondern im Überblick.</p>
+
+{{else if eq .Tab "wiedervorlagen"}}
+<h2>Neue Wiedervorlage</h2>
+<div class="card">
+  <form method="post" action="/customers/{{.Customer.ID}}/followups" class="pad">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="row">
+      <div style="flex:3"><label class="lbl" for="fu-title">Worum geht es?</label>
+        <input id="fu-title" type="text" name="title" required maxlength="{{.MaxTitle}}" placeholder="Nachfassen: Angebot angekommen?"></div>
+      <div style="flex:1;min-width:160px"><label class="lbl" for="fu-due">Am</label>
+        <input id="fu-due" type="date" name="due_on" required value="{{.DueISO}}"></div>
+      <div style="flex:0 0 auto;min-width:0"><button type="submit">{{icon "calendar-clock"}} Anlegen</button></div>
+    </div>
+    <p class="muted hint">Fällige Wiedervorlagen erscheinen auf der Übersicht und als Zähler in der Navigation.
+      Nur Geschäftliches im Titel.</p>
+  </form>
+</div>
+
+<h2>Wiedervorlagen</h2>
+<div class="card">
+  {{if .Followups}}
+  <ul class="fulist">
+    {{range .Followups}}{{template "furow" (fuRow . $.CSRF "")}}{{end}}
+  </ul>
+  {{else}}<div class="empty">Keine Wiedervorlage. Lege oben eine an, wenn der Kunde wieder auf den Tisch soll.</div>{{end}}
+</div>
+
+{{else}}
 <h2>Kontakt</h2>
 <div class="card pad">
   <div class="facts">
     <div><div class="lbl">Ansprechpartner</div><div class="v{{if not .Customer.ContactName}} empty-v{{end}}">{{or .Customer.ContactName "—"}}</div></div>
     <div><div class="lbl">E-Mail</div><div class="v{{if not .Customer.Email}} empty-v{{end}}">{{if .Customer.Email}}<a href="mailto:{{.Customer.Email}}">{{.Customer.Email}}</a>{{else}}—{{end}}</div></div>
-    <div><div class="lbl">Telefon</div><div class="v{{if not .Customer.Phone}} empty-v{{end}}">{{or .Customer.Phone "—"}}</div></div>
+    <div><div class="lbl">Telefon</div><div class="v{{if not .Customer.Phone}} empty-v{{end}}">{{if .Customer.Phone}}<a href="tel:{{.Customer.Phone}}">{{.Customer.Phone}}</a>{{else}}—{{end}}</div></div>
     <div><div class="lbl">Adresse</div><div class="v{{if not .Customer.Street}} empty-v{{end}}">{{if .Customer.Street}}{{.Customer.Street}}, {{.Customer.Zip}} {{.Customer.City}}, {{.Customer.CountryCode}}{{else}}—{{end}}</div></div>
     <div><div class="lbl">USt-IdNr.</div><div class="v{{if not .Customer.VATID}} empty-v{{end}}">{{or .Customer.VATID "—"}}</div></div>
     <div><div class="lbl">Lexware-Kontakt</div><div class="v{{if not .Customer.LexwareID}} empty-v{{end}}">{{if .Customer.LexwareID}}<code>{{.Customer.LexwareID}}</code>{{else}}nicht verknüpft{{end}}</div></div>
@@ -38,7 +117,7 @@
     {{end}}
     </tbody>
   </table>
-  {{else}}<div class="empty">Kein Abo.</div>{{end}}
+  {{else}}<div class="empty">Kein Abo.{{if eq .Customer.Stage "lead"}}<br><a href="/new?customer={{.Customer.ID}}">Neues Abo mit diesen Daten anlegen</a> — so wird aus dem Lead ein Kunde.{{end}}</div>{{end}}
 </div>
 
 <h2>Lizenzen</h2>
@@ -81,22 +160,20 @@
   {{else}}<div class="empty">Noch keine Rechnung.</div>{{end}}
 </div>
 
-<h2 id="notizen">Notizen</h2>
-<div class="card">
-  <form method="post" action="/customers/{{.Customer.ID}}/notes" class="pad" style="border-bottom:1px solid var(--line-soft)">
+{{if .Lead.Deletable}}
+<h2>Lead löschen</h2>
+<div class="card pad danger-zone">
+  {{if .Lead.Stale}}<p><span class="pill warn">seit 12 Monaten ohne Kontakt</span></p>{{end}}
+  <p>Löscht den Lead endgültig: Kontaktdaten, alle Notizen und Wiedervorlagen{{if .Lead.Requests}} und
+    <strong>{{.Lead.Requests}} {{if eq .Lead.Requests 1}}Anfrage{{else}}Anfragen{{end}}</strong>{{end}}.
+    In Lexware gibt es zu einem Lead nichts zu löschen. In den Sicherungen bleiben die Daten noch bis zu 30 Tage.</p>
+  <form method="post" action="/customers/{{.Customer.ID}}/delete">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <label class="lbl" for="note-body">Neue Notiz</label>
-    <textarea id="note-body" name="body" maxlength="{{.MaxNote}}" required
-              aria-describedby="note-hint" placeholder="Was wurde besprochen, was ist zu tun?"></textarea>
-    <p id="note-hint" class="muted" style="font-size:12px;margin:6px 0 10px">Höchstens {{.MaxNote}} Zeichen. Nur Geschäftliches —
-      keine Gesundheitsdaten, nichts Privates. Notizen erscheinen in keinem Log.</p>
-    <button type="submit" class="sm">{{icon "sticky-note"}} Notiz speichern</button>
+    <label class="confirm"><input type="checkbox" name="confirm" value="ja" required>
+      Ja, diesen Lead mit allem, was daran hängt, endgültig löschen.</label>
+    <button type="submit" class="danger sm">{{icon "trash-2"}} Lead löschen</button>
   </form>
-  {{range .Notes}}
-  <div class="note">
-    <div class="meta">{{.Created}}{{if .By}} · {{.By}}{{end}}</div>
-    <div class="body">{{.Body}}</div>
-  </div>
-  {{else}}<div class="empty">Noch keine Notiz.</div>{{end}}
 </div>
+{{end}}
+{{end}}
 {{end}}
