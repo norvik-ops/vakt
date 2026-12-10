@@ -198,9 +198,9 @@ green run over an unnamed subset is a false signal. So, explicitly:
 # danebenstand. Beide sind jetzt aufgenommen; die Zahlen unten sind mit der
 # Vorschrift nachgemessen, nicht fortgeschrieben.
 #
-# 36 scripts are invoked by a workflow; 34 of them gate a PR (ci.yml, docs.yml):
+# 37 scripts are invoked by a workflow; 35 of them gate a PR (ci.yml, docs.yml):
 #
-#   ci.yml / backend (29)
+#   ci.yml / backend (30)
 #     lint-orgid-queries.py            lint-sql-shapes.py
 #     check_routes.py                  check_interface_ratchet.py
 #     check_sqlc_frozen.py             check_sqlc_seam.py
@@ -215,6 +215,7 @@ green run over an unnamed subset is a false signal. So, explicitly:
 #     infra/server/scripts/vakt-deploy_test.sh
 #     infra/server/scripts/backup-offsite_test.sh
 #     infra/billing/scripts/billing-deploy_test.sh   (2026-12-08)
+#     infra/billing/scripts/zbx-billing-status_test.sh (2026-12-08)
 #     lint_orgid_queries_test.py       ci_status_test.sh
 #     check_workflow_exit_capture.py   check_mirror_make_test.py
 #   ci.yml / frontend (3)
