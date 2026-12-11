@@ -6,6 +6,30 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Billing-Panel (intern; berührt Kernweg 1 — Freigabe)
+- **Freigabe beansprucht die Anfrage zuerst** (Migration 276, Status `approving`): Vor dem ersten
+  Lexware-Aufruf wechselt die Anfrage atomar von „angefragt“ auf „wird freigegeben“. Eine zweite
+  Freigabe derselben Anfrage (Mail-Link und Panel, zwei Tabs) erstellt nichts mehr, und ein Lead
+  oder Abo lässt sich in diesem Fenster nicht löschen. Scheitert Lexware vor der Rechnung, steht die
+  Anfrage wieder auf „angefragt“ — aber nur, wenn sicher nichts entstanden ist. Bei unklarem
+  Ausgang (Zeitlimit, Verbindungsabbruch, 5xx) bleibt sie gesperrt; das Panel zeigt „Freigabe unklar
+  — in Lexware prüfen“ mit „Zurück auf angefragt“. Bisher konnten so zwei finalisierte Rechnungen
+  oder eine Rechnung ohne Anfrage entstehen.
+- **Umwandeln in ein zahlendes Abo und Verlängerung** beanspruchen das Abo ebenso
+  (`lexware_claim`), bevor sie Lexware rufen; unklarer Ausgang sperrt es („… unklar — in Lexware
+  prüfen“, „Sperre aufheben“).
+- **Abo löschen** (Abo-Seite und Zeilenmenü der Abo-Liste): nur ohne Rechnung und wenn jeder
+  Schlüssel gesperrt oder nie ausgestellt ist — Anfragen, abgelehnte Abos, Freilizenzen, Testabos.
+  Mit Pflicht-Häkchen; die Bestätigung nennt, was mitgelöscht wird. Der Kunde bleibt stehen, seine
+  Stufe folgt der Ableitung. Alles andere bekommt nur „Kündigen“ bzw. „Sperren“ (GoBD).
+- **Gesperrten Schlüssel löschen** (Lizenzliste und Abo-Seite): nur an Abos ohne Rechnung.
+- **Notiz löschen** (Verlauf) und **Wiedervorlage löschen**.
+- **Gekündigte Abos** sind in der Abo-Liste standardmäßig ausgeblendet (Filter „Gekündigte zeigen“),
+  nicht gelöscht.
+- Mailversand des Billing-Dienstes mit 30 s Zeitlimit; nach einer angelegten Rechnung bricht ein
+  geschlossener Tab die Freigabe nicht mehr ab (Lizenz und Mail gehen trotzdem raus).
+- Platzhalter in Formularen sind deutlich dunkler als echte Eingaben (weiter ≥ 4,5:1 Kontrast).
+
 ### Security
 - Abhängigkeiten gehoben: `labstack/echo/v4` v4.16.6 (GO-2026-6872, GO-2026-6875) und `crewjam/saml` v0.5.2 (GO-2026-6909). Direct-SAML lehnt jetzt Assertions ohne AudienceRestriction für Vakt, ohne Bearer-SubjectConfirmation oder mit RSA-PKCS#1-v1.5-Schlüsseltransport ab; das SAML-Web-SSO-Profil verlangt AudienceRestriction und Bearer-Bestätigung ohnehin.
 - Go-Toolchain auf go1.26.12 gehoben (Build-Image `golang:1.26.12-alpine` mit Digest) und `golang.org/x/net` auf v0.64.0 (mit `x/crypto` v0.60.0, `x/sys` v0.50.0, `x/text` v0.44.0, `x/sync` v0.25.0): schließt die erreichbaren Lücken GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 und GO-2026-7052 in der Standardbibliothek und in `x/net`. Wirksam ab dem nächsten Release.

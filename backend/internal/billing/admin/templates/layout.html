@@ -22,7 +22,7 @@
     --panel:#15151f; --panel-2:#1a1a26; --surface-max:#20202e;
     --glass:rgba(255,255,255,.055); --glass-2:rgba(255,255,255,.08);
     --glass-line:rgba(255,255,255,.12); --line:#2a2a3d; --line-soft:#1f1f2e;
-    --text:#ececf4; --text-2:#b4b4c8; --muted:#a6a6be;
+    --text:#ececf4; --text-2:#b4b4c8; --muted:#a6a6be; --placeholder:#7f7f98; --field:#0d0d16;
     --brand:#6366f1; --brand-soft:#818cf8; --brand-text:#a5b4fc; --brand-deep:#4f46e5;
     --ok:#22c55e; --warn:#f59e0b; --bad:#ef4444;
     --ok-text:#4ade80; --warn-text:#fbbf24; --bad-text:#fc9c9c;
@@ -182,11 +182,13 @@
 
   /* ── Formulare ─────────────────────────────────────────────────── */
   input[type=text],input[type=email],input[type=search],textarea{
-    background:#0d0d16;border:1px solid var(--line);border-radius:10px;padding:9px 12px;
+    background:var(--field);border:1px solid var(--line);border-radius:10px;padding:9px 12px;
     color:var(--text);width:100%;font:inherit;transition:border-color .12s}
   textarea{min-height:110px;resize:vertical;line-height:1.5}
   input:focus,textarea:focus{outline:none;border-color:var(--brand-soft)}
-  input::placeholder,textarea::placeholder{color:var(--muted)}
+  /* Platzhalter deutlich dunkler als echte Eingaben (--text), sonst wirkt ein leeres
+     Formular schon ausgefüllt. Trotzdem ≥ 4,5:1 auf dem Eingabefeld — TestColorContrast. */
+  input::placeholder,textarea::placeholder{color:var(--placeholder);opacity:1}
   label.lbl{display:block}
   button,.btn{display:inline-flex;align-items:center;gap:6px;
          background:linear-gradient(135deg,var(--brand-deep),var(--brand));color:#fff;border:0;border-radius:10px;padding:9px 17px;
@@ -338,6 +340,9 @@
   .danger-zone p{margin:0 0 12px}
   label.confirm{display:flex;gap:10px;align-items:flex-start;margin:0 0 12px;cursor:pointer}
   label.confirm input{margin-top:4px}
+  form.del label.confirm{font-size:13px;white-space:normal;max-width:260px}
+  .danger-zone ul{margin:0 0 12px;padding-left:20px;line-height:1.7}
+  .timeline .note-del{margin-top:6px}
 
   @media (prefers-reduced-motion:reduce){*{transition:none !important}}
 
@@ -473,7 +478,30 @@
       <button type="submit" class="danger sm">Kündigen</button>
     </form>
     {{end}}
+    {{/* Löschen nur ohne Rechnung und ohne nicht gesperrten Schlüssel (delete.go).
+         Bestätigung per Pflicht-Häkchen, kein JS; der Server prüft unter Sperre nach. */}}
+    {{if .Sub.Deletable}}
+    <form method="post" action="/subscriptions/{{.Sub.ID}}/delete" class="del">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label class="confirm"><input type="checkbox" name="confirm" value="ja" required>
+        <span>Abo endgültig löschen{{if .Sub.Keys}}, samt {{.Sub.Keys}} gesperrten {{if eq .Sub.Keys 1}}Schlüssel{{else}}Schlüsseln{{end}}{{end}}. Der Kunde bleibt.</span></label>
+      <button type="submit" class="danger sm">{{icon "trash-2"}} Löschen</button>
+    </form>
+    {{end}}
   </div>
+</details>{{end}}
+
+{{/* Löschen einer gesperrten Lizenz (Lizenzliste, Abo-Seite). Erwartet licDel. Nur
+     angeboten, wenn die Lizenz gesperrt ist und am Abo keine Rechnung hängt; der Server
+     prüft das unter Sperre nach (delete.go). Bestätigung per Häkchen, kein JS. */}}
+{{define "licdelete"}}<details class="rowmenu">
+  <summary aria-label="Gesperrten Schlüssel für {{.L.OrgName}} löschen">{{icon "trash-2"}} Löschen …</summary>
+  <form method="post" action="/licences/{{.L.ID}}/delete" class="items del">
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}">
+    <label class="confirm"><input type="checkbox" name="confirm" value="ja" required>
+      <span>Gesperrten Schlüssel für {{.L.OrgName}} endgültig löschen. Das Abo bleibt.</span></label>
+    <button type="submit" class="danger sm">Löschen</button>
+  </form>
 </details>{{end}}
 
 {{/* Eine Wiedervorlage als Listenzeile (Kundenseite, Liste, Übersicht). Erwartet
@@ -485,8 +513,8 @@
     {{if .Back}}<a href="/customers/{{.F.CustomerID}}?reiter=wiedervorlagen" class="name">{{.F.Company}}</a> · {{end}}<span{{if .F.Done}} class="strike"{{end}}>{{.F.Title}}</span>
     <div class="sublabel">{{if .F.Done}}erledigt am {{.F.DoneOn}} · war fällig am {{.F.DueOn}}{{else}}<span class="pill {{.F.ChipTone}}">{{.F.Chip}}</span> {{.F.DueOn}}{{end}}</div>
   </div>
-  {{if not .F.Done}}
   <div class="fu-actions">
+  {{if not .F.Done}}
     <form method="post" action="/followups/{{.F.ID}}/done">
       <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}">
       <button type="submit" class="sm" aria-label="Erledigt: {{.F.Title}}">{{icon "check"}} Erledigt</button>
@@ -505,6 +533,15 @@
         <button type="submit" class="ghost sm">Verschieben</button>
       </form>
     </details>
-  </div>
   {{end}}
+    <details class="rowmenu">
+      <summary aria-label="Wiedervorlage löschen: {{.F.Title}}">{{icon "trash-2"}}<span class="sr-only">Löschen</span></summary>
+      <form method="post" action="/followups/{{.F.ID}}/delete" class="items del">
+        <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}">
+        <label class="confirm"><input type="checkbox" name="confirm" value="ja" required>
+          <span>Wiedervorlage endgültig löschen</span></label>
+        <button type="submit" class="danger sm">Löschen</button>
+      </form>
+    </details>
+  </div>
 </li>{{end}}

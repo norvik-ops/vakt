@@ -35,6 +35,10 @@ func TestDeriveState(t *testing.T) {
 		wantLive  bool
 	}{
 		{"Anfrage", subFacts{Raw: "requested"}, "angefragt", "neutral", false},
+		{"Freigabe läuft", subFacts{Raw: "approving"}, "wird freigegeben", "warn", false},
+		{"abgelehnt", subFacts{Raw: "rejected"}, "abgelehnt", "neutral", false},
+		{"Freigabe unklar", subFacts{Raw: "approval_unclear", Unclear: "Freigabe"}, "Freigabe unklar — in Lexware prüfen", "bad", false},
+		{"Verlängerung unklar zählt weiter", subFacts{Raw: "paid", Unclear: "Verlängerung"}, "Verlängerung unklar — in Lexware prüfen", "bad", true},
 		{"bezahlt, alles gut", subFacts{Raw: "paid", Licences: 2, LiveLicences: 2}, "aktiv", "ok", true},
 		{"Freilizenz ohne Rechnung", subFacts{Raw: "paid", IsFree: true, Licences: 1, LiveLicences: 1}, "aktiv", "ok", true},
 		{"Verlängerung offen", subFacts{Raw: "paid", Licences: 1, LiveLicences: 1, Open: 1}, "Zahlung offen", "warn", true},

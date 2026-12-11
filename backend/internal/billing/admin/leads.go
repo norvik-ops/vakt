@@ -192,7 +192,8 @@ func (s customerStore) staleLeadIDs(ctx context.Context) (map[string]bool, error
 // Geprüft wird unter Zeilensperre, nicht vorher: Zwischen Anzeige und Klick kann
 // eine Anfrage freigegeben worden sein. Dann ist der Kunde kein Lead mehr, und es wird
 // nichts gelöscht. Gelöscht werden nur Anfragen im Status „requested" — alles andere
-// hätte eine Rechnung oder einen Schlüssel und fiele schon unter deletableSQL.
+// hätte eine Rechnung oder einen Schlüssel und fiele schon unter deletableSQL, oder es
+// läuft gerade eine Freigabe („approving"), die die Zeile beansprucht hat.
 func (s customerStore) deleteLead(ctx context.Context, customerID string) (requests int64, err error) {
 	if !isUUID(customerID) {
 		return 0, errCustomerNotFound
@@ -221,6 +222,11 @@ func (s customerStore) deleteLead(ctx context.Context, customerID string) (reque
 		return 0, err
 	}
 	for _, st := range statuses {
+		// „approving" heißt: Eine Freigabe ruft gerade Lexware. Löschen jetzt hinterließe
+		// dort eine Rechnung ohne Anfrage (Migration 276).
+		if st == "approving" || st == "approval_unclear" {
+			return 0, errSubApproving
+		}
 		if st != "requested" {
 			return 0, errLeadNotDeletable
 		}

@@ -345,6 +345,24 @@ func TestColorContrast(t *testing.T) {
 			t.Errorf("%s auf %s: %.2f:1, braucht ≥ 4,5:1", p.fg, p.bg, r)
 		}
 	}
+	// Platzhalter in Formularen: auf dem Eingabefeld lesbar (≥ 4,5:1), aber deutlich
+	// dunkler als eine echte Eingabe (--text) — sonst wirkt ein leeres Formular schon
+	// ausgefüllt (Stefan, 2026-12-08). „Deutlich" = mindestens 3:1 Abstand zu --text und
+	// dunkler als --muted.
+	field := col("field")
+	if r := contrast(col("placeholder"), field); r < 4.5 {
+		t.Errorf("--placeholder auf --field: %.2f:1, braucht ≥ 4,5:1", r)
+	}
+	if r := contrast(col("text"), col("placeholder")); r < 3 {
+		t.Errorf("--placeholder ist zu nah an --text (%.2f:1, braucht ≥ 3:1) — sieht aus wie eine Eingabe", r)
+	}
+	if contrast(col("placeholder"), field) >= contrast(col("muted"), field) {
+		t.Error("--placeholder ist nicht dunkler als --muted")
+	}
+	if !strings.Contains(string(b), "::placeholder{color:var(--placeholder)") {
+		t.Error("::placeholder nutzt nicht --placeholder")
+	}
+
 	// Der alte Wert war der Anlass: #6f6f88 auf #14141f = 3,74:1.
 	if r := contrast(col("#6f6f88"), col("#14141f")); math.Abs(r-3.74) > 0.02 {
 		t.Errorf("Kontrastformel stimmt nicht: alter --muted ergibt %.2f, gemessen waren 3,74", r)

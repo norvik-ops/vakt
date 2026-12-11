@@ -40,8 +40,18 @@ type rowMenu struct {
 	CSRF string
 }
 
+// licDelData ist das Modell für {{template "licdelete"}}: eine gesperrte Lizenz, der
+// CSRF-Token und wohin das Löschen zurückführt („liste" oder leer = Abo).
+type licDelData struct {
+	L    licenceRow
+	CSRF string
+	Back string
+}
+
 var funcs = template.FuncMap{
 	"menu":       func(s subRow, csrf string) rowMenu { return rowMenu{Sub: s, CSRF: csrf} },
+	"licDel":     func(l licenceRow, csrf, back string) licDelData { return licDelData{L: l, CSRF: csrf, Back: back} },
+	"urlq":       urlq,
 	"fuRow":      func(f followupRow, csrf, back string) fuRowData { return fuRowData{F: f, CSRF: csrf, Back: back} },
 	"icon":       icon,
 	"stageLabel": stageLabel,

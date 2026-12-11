@@ -365,7 +365,7 @@ func (i *Issuer) Send(toAddr, subject, body string, pdf []byte, pdfName string) 
 	if i.smtp.User != "" {
 		auth = smtp.PlainAuth("", i.smtp.User, i.smtp.Pass, i.smtp.Host)
 	}
-	return smtp.SendMail(i.smtp.Host+":"+i.smtp.Port, auth, i.smtp.From, []string{toAddr}, []byte(msg.String()))
+	return SendMail(i.smtp.Host+":"+i.smtp.Port, auth, i.smtp.From, []string{toAddr}, []byte(msg.String()))
 }
 
 // chunk76 wraps base64 at 76 characters, as RFC 2045 requires. Some MTAs reject

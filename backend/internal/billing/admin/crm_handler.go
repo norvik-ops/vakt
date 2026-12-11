@@ -79,6 +79,9 @@ func (h *Handler) DeleteLead(c echo.Context) error {
 	switch {
 	case errors.Is(err, errCustomerNotFound):
 		return c.String(http.StatusNotFound, "Kunde nicht gefunden")
+	case errors.Is(err, errSubApproving):
+		return c.Redirect(http.StatusSeeOther, customerURL(id, "",
+			"Nicht gelöscht: Eine Anfrage dieses Leads wird gerade freigegeben."))
 	case errors.Is(err, errLeadNotDeletable):
 		return c.Redirect(http.StatusSeeOther, customerURL(id, "",
 			"Nicht gelöscht: Nur Leads ohne Rechnung und ohne Schlüssel lassen sich im Panel löschen."))

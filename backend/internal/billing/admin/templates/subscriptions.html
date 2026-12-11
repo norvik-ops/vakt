@@ -2,11 +2,24 @@
 <h1>Abos</h1>
 <p class="lede">Jede Anfrage, jedes Abo, jeder Zustand — von „angefragt" bis „gekündigt".</p>
 
+{{if .Flash}}<div class="notice info" role="status" aria-live="polite"><b>›</b><span>{{.Flash}}</span></div>{{end}}
+
 <div style="display:flex;gap:12px;align-items:center;margin-bottom:18px">
   <form method="get" style="flex:1;max-width:420px;margin:0">
-    <input type="search" name="q" value="{{.Q}}" placeholder="Firma, E-Mail oder Tarif suchen …">
+    <input type="search" name="q" value="{{.Q}}" aria-label="Abos durchsuchen" placeholder="Firma, E-Mail oder Tarif suchen …">
+    {{if .ShowCancelled}}<input type="hidden" name="gekuendigte" value="1">{{end}}
   </form>
   <a href="/new"><button type="button">+ Neues Abo</button></a>
+</div>
+
+{{/* Gekündigte sind standardmäßig ausgeblendet, nicht gelöscht: Der Nachweis für Lizenz
+     und Zahlung bleibt (GoBD). Ein Link statt Häkchen — kein JS. */}}
+<div class="chips" style="margin:-6px 0 16px">
+  {{if .ShowCancelled}}
+  <a class="chip on" aria-pressed="true" href="/subscriptions{{if .Q}}?q={{urlq .Q}}{{end}}">{{icon "eye-off"}} Gekündigte ausblenden</a>
+  {{else}}
+  <a class="chip" aria-pressed="false" href="/subscriptions?gekuendigte=1{{if .Q}}&amp;q={{urlq .Q}}{{end}}">{{icon "eye"}} Gekündigte zeigen{{if .Hidden}} ({{.Hidden}}){{end}}</a>
+  {{end}}
 </div>
 
 <div class="card">
@@ -27,6 +40,6 @@
     {{end}}
     </tbody>
   </table>
-  {{else}}<div class="empty">{{if .Q}}Nichts gefunden für „{{.Q}}".{{else}}Noch keine Anfrage eingegangen.{{end}}</div>{{end}}
+  {{else}}<div class="empty">{{if .Q}}Nichts gefunden für „{{.Q}}".{{else if .Hidden}}Nur gekündigte Abos — oben „Gekündigte zeigen“.{{else}}Noch keine Anfrage eingegangen.{{end}}</div>{{end}}
 </div>
 {{end}}
