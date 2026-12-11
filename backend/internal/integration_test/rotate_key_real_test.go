@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"github.com/matharnica/vakt/internal/shared/tclocal"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,6 +54,7 @@ func TestRotateKey_EndToEnd(t *testing.T) {
 		postgres.WithPassword("vakt"),
 		postgres.WithSQLDriver("pgx"),
 		postgres.BasicWaitStrategies(),
+		tclocal.Loopback(),
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "permission denied") ||

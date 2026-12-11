@@ -6,6 +6,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Security
+- Abhängigkeiten gehoben: `labstack/echo/v4` v4.16.6 (GO-2026-6872, GO-2026-6875) und `crewjam/saml` v0.5.2 (GO-2026-6909). Direct-SAML lehnt jetzt Assertions ohne AudienceRestriction für Vakt, ohne Bearer-SubjectConfirmation oder mit RSA-PKCS#1-v1.5-Schlüsseltransport ab; das SAML-Web-SSO-Profil verlangt AudienceRestriction und Bearer-Bestätigung ohnehin.
+
 ---
 ## [0.46.17] — 2026-12-08
 

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/matharnica/vakt/internal/shared/tclocal"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,14 +32,14 @@ import (
 
 func realRedisForAI(ctx context.Context, t *testing.T) *redis.Client {
 	t.Helper()
-	ctr, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+	ctr, err := testcontainers.GenericContainer(ctx, tclocal.Request(testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        "redis:7.4.10-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2",
 			ExposedPorts: []string{"6379/tcp"},
 			WaitingFor:   tcwait.ForListeningPort("6379/tcp").WithStartupTimeout(60 * time.Second),
 		},
 		Started: true,
-	})
+	}))
 	if err != nil {
 		if strings.Contains(err.Error(), "permission denied") ||
 			strings.Contains(err.Error(), "Cannot connect to the Docker daemon") {

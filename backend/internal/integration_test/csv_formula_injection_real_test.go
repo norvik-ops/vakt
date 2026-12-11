@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
+	"github.com/matharnica/vakt/internal/shared/tclocal"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -58,6 +59,7 @@ func TestCSVFormulaInjection_SoAAndAuditPackage(t *testing.T) {
 		postgres.WithPassword("vakt"),
 		postgres.WithSQLDriver("pgx"),
 		postgres.BasicWaitStrategies(),
+		tclocal.Loopback(),
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "permission denied") ||

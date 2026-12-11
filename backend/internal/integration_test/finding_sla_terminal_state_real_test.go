@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"context"
+	"github.com/matharnica/vakt/internal/shared/tclocal"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +50,7 @@ func TestFindingSLA_TerminalStateOnResolve(t *testing.T) {
 		postgres.WithPassword("vakt"),
 		postgres.WithSQLDriver("pgx"),
 		postgres.BasicWaitStrategies(),
+		tclocal.Loopback(),
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "permission denied") ||

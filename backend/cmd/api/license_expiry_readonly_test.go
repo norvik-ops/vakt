@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/matharnica/vakt/internal/shared/tclocal"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -72,6 +73,7 @@ func startExpiryStack(t *testing.T) (dsn, redisURL string) {
 		postgres.WithPassword("vakt"),
 		postgres.WithSQLDriver("pgx"),
 		postgres.BasicWaitStrategies(),
+		tclocal.Loopback(),
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "permission denied") ||
@@ -86,14 +88,14 @@ func startExpiryStack(t *testing.T) (dsn, redisURL string) {
 	require.NoError(t, err)
 	require.NoError(t, shareddb.RunMigrations(dsn, expiryMigrationsDir(t)))
 
-	rC, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+	rC, err := testcontainers.GenericContainer(ctx, tclocal.Request(testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        expiryImageRedis,
 			ExposedPorts: []string{"6379/tcp"},
 			WaitingFor:   tcwait.ForListeningPort("6379/tcp").WithStartupTimeout(60 * time.Second),
 		},
 		Started: true,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("redis container: %v", err)
 	}

@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"github.com/matharnica/vakt/internal/shared/tclocal"
 	"os"
 	"path/filepath"
 	"strings"
@@ -553,6 +554,7 @@ func cloudTestPool(ctx context.Context, t *testing.T) *pgxpool.Pool {
 			postgres.WithPassword("vakt"),
 			postgres.WithSQLDriver("pgx"),
 			postgres.BasicWaitStrategies(),
+			tclocal.Loopback(),
 		)
 		require.NoError(t, err, "postgres container")
 		t.Cleanup(func() { _ = pgC.Terminate(context.Background()) })

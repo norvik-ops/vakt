@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
+	"github.com/matharnica/vakt/internal/shared/tclocal"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -59,6 +60,7 @@ func TestMiddlewareChain_EndToEnd(t *testing.T) {
 		postgres.WithPassword("vakt"),
 		postgres.WithSQLDriver("pgx"),
 		postgres.BasicWaitStrategies(),
+		tclocal.Loopback(),
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "permission denied") ||
@@ -69,14 +71,14 @@ func TestMiddlewareChain_EndToEnd(t *testing.T) {
 	}
 	defer func() { _ = pgC.Terminate(ctx) }()
 
-	redisC, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+	redisC, err := testcontainers.GenericContainer(ctx, tclocal.Request(testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        imageRedis,
 			ExposedPorts: []string{"6379/tcp"},
 			WaitingFor:   wait.ForListeningPort("6379/tcp").WithStartupTimeout(60 * time.Second),
 		},
 		Started: true,
-	})
+	}))
 	require.NoError(t, err)
 	defer func() { _ = redisC.Terminate(ctx) }()
 	rHost, _ := redisC.Host(ctx)

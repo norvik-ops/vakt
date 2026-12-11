@@ -7,6 +7,7 @@ package ai
 
 import (
 	"context"
+	"github.com/matharnica/vakt/internal/shared/tclocal"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -104,6 +105,7 @@ func bootPostgresForAgentAudit(t *testing.T) (*pgxpool.Pool, string, func()) {
 		postgres.WithPassword("vakt"),
 		postgres.WithSQLDriver("pgx"),
 		postgres.BasicWaitStrategies(),
+		tclocal.Loopback(),
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "permission denied") ||
