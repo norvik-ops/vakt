@@ -303,6 +303,14 @@ var knownBillingParamRoutes = map[string]string{
 	"POST /customers/:id/followups": billingAdminPanel + "; Handler prüft die UUID-Form selbst",
 	"POST /followups/:id/done":      billingAdminPanel + "; Handler prüft die UUID-Form selbst",
 	"POST /followups/:id/postpone":  billingAdminPanel + "; Handler prüft die UUID-Form selbst",
+	// Löschen im Panel (Migration 276): DeleteSubscription/DeleteLicence/DeleteNote prüfen
+	// `:id` (und `:note`) mit isUUID, DeleteFollowup über followupCustomer — kaputte ID = 404
+	// (TestDeleteDB_Refusals).
+	"POST /followups/:id/delete":             billingAdminPanel + "; Handler prüft die UUID-Form selbst",
+	"POST /customers/:id/notes/:note/delete": billingAdminPanel + "; Handler prüft die UUID-Form selbst",
+	"POST /subscriptions/:id/delete":         billingAdminPanel + "; Handler prüft die UUID-Form selbst",
+	"POST /licences/:id/delete":              billingAdminPanel + "; Handler prüft die UUID-Form selbst",
+	"POST /subscriptions/:id/claim-reset":    billingAdminPanel + "; Handler prüft die UUID-Form selbst",
 }
 
 // TestBillingBinaryParamRoutesAreAnAcknowledgedGap haelt fest, was das

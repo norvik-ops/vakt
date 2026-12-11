@@ -6,6 +6,7 @@ package lexware
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -58,7 +59,7 @@ func freeInvoiceRef(subID string, periodStart time.Time) string {
 // Unlike the paid path, this is NOT irreversible: nothing is created outside our own
 // database, so a mistake here is fixed by cancelling the subscription. That is the
 // whole reason it can be this short.
-func (h *Handler) approveFree(ctx context.Context, id, company, email, product, interval string, quantity int, by string) ApproveResult {
+func (h *Handler) approveFree(ctx context.Context, id, company, email, product, interval string, quantity int, by string, claimedAt time.Time) ApproveResult {
 	if !h.issuer.Enabled() {
 		return ApproveResult{Free: true, Company: company, Message: "Der Lizenz-Signierschlüssel fehlt auf dieser Instanz " +
 			"(VAKT_LICENSE_PRIVATE_KEY_FILE). Es wurde nichts erstellt."}
@@ -76,11 +77,18 @@ func (h *Handler) approveFree(ctx context.Context, id, company, email, product, 
 	// back, and the only lever we have is not renewing it.
 	entitledTo := to.AddDate(0, 0, plan.GraceDays)
 
-	// The licence row first, because the key must carry ITS renewal token — that token
-	// is what lets the customer's instance fetch its own renewals, and it cannot be
-	// added afterwards.
+	// Alles in EINER Transaktion, und der Schlüssel geht erst NACH dem Commit per Mail
+	// raus (unten). Die Lizenzzeile entsteht zuerst, weil der Schlüssel IHREN
+	// Renewal-Token tragen muss — aber in der Transaktion: Scheitert das Signieren oder
+	// das Verbuchen, bleibt keine Zeile ohne Schlüssel zurück (Story §11, Löschen).
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		return ApproveResult{Free: true, Company: company, Message: "FEHLER: " + err.Error()}
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
 	var renewalToken string
-	if err := h.db.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		INSERT INTO billing_licenses (subscription_id, org_name, license_key, expires_at, kind, note)
 		VALUES ($1, $2, '', $3, 'full', 'Freilizenz — keine Rechnung')
 		RETURNING renewal_token`,
@@ -99,22 +107,23 @@ func (h *Handler) approveFree(ctx context.Context, id, company, email, product, 
 		return ApproveResult{Free: true, Company: company, Message: "FEHLER: Schlüssel konnte nicht signiert werden.\n\n" + err.Error()}
 	}
 
-	// Both writes together. The invoice row IS the entitlement — without it the customer
-	// has a key that nothing will ever renew, and with it but no subscription update the
-	// panel shows a paid-looking subscription with no licence.
-	tx, err := h.db.Begin(ctx)
-	if err != nil {
-		return ApproveResult{Free: true, Company: company, Message: "FEHLER: " + err.Error()}
-	}
-	_, err = tx.Exec(ctx, `
+	// Nur aus „approving": ApproveRequest hat die Anfrage vorher beansprucht. Steht sie
+	// nicht mehr dort, wird nichts verbucht (Migration 276).
+	tag, err := tx.Exec(ctx, `
 		UPDATE billing_quote_requests
 		   SET status = 'paid', approved_at = NOW(), paid_at = NOW(),
-		       license_key = $2, next_invoice_at = $3
-		 WHERE id = $1`, id, key, plan.NextInvoiceAt(to))
+		       license_key = $2, next_invoice_at = $3, claimed_at = NULL
+		 WHERE id = $1 AND status = 'approving' AND claimed_at = $4`, id, key, plan.NextInvoiceAt(to), claimedAt)
+	if err == nil && tag.RowsAffected() != 1 {
+		err = errors.New("Anfrage steht nicht mehr auf „approving“")
+	}
 	if err == nil {
-		_, err = tx.Exec(ctx, `
+		tag, err = tx.Exec(ctx, `
 			UPDATE billing_licenses SET license_key = $2 WHERE renewal_token = $1::uuid`,
 			renewalToken, key)
+		if err == nil && tag.RowsAffected() != 1 {
+			err = errors.New("Lizenzzeile nicht gefunden")
+		}
 	}
 	if err == nil {
 		// The 0 € "paid invoice" that makes every downstream query work. discount_percent
@@ -135,8 +144,6 @@ func (h *Handler) approveFree(ctx context.Context, id, company, email, product, 
 	}
 	if err == nil {
 		err = tx.Commit(ctx)
-	} else {
-		_ = tx.Rollback(ctx)
 	}
 	if err != nil {
 		log.Error().Err(err).Str("request_id", id).Msg("billing: record free licence")
@@ -273,6 +280,22 @@ func (h *Handler) ConvertToPaid(ctx context.Context, subID string, in ConvertInp
 		return "", err
 	}
 
+	// ── 0. Beanspruchen (Migration 276), bevor Lexware gerufen wird. Dieselben
+	// Bedingungen wie oben, jetzt atomar: Eine zweite Umwandlung, eine Verlängerung oder
+	// ein Löschen im Panel finden das Abo danach beansprucht vor.
+	claimedAt, ok, err := h.claimSub(ctx, subID, claimConverting, `is_free AND status = 'paid' AND cancelled_at IS NULL`)
+	if err != nil {
+		return "", fmt.Errorf("Abo konnte nicht beansprucht werden: %w", err)
+	}
+	if !ok {
+		return "", fmt.Errorf("An diesem Abo läuft gerade ein anderer Lexware-Vorgang, der letzte ist " +
+			"unklar ausgegangen, oder es hat sich inzwischen geändert. Es wurde nichts erstellt — " +
+			"Seite neu laden")
+	}
+	// Freigeben, außer der Ausgang in Lexware ist unklar (siehe unten).
+	unclear := false
+	defer func() { h.endClaim(subID, claimConverting, claimedAt, unclear) }()
+
 	// ── 1. Lexware-Kontakt. Bis hierhin ist bei uns nichts passiert.
 	//
 	// Suchen-oder-anlegen statt bedingungslos anlegen: Wurde der Kunde vorab als Lead
@@ -297,7 +320,7 @@ func (h *Handler) ConvertToPaid(ctx context.Context, subID string, in ConvertInp
 	//
 	// Die Adresse wird mitgeschrieben: sonst stuende sie nur in Lexware, und das naechste
 	// Mal, dass jemand hier hinsieht, fehlte sie wieder.
-	if _, err := h.db.Exec(ctx, `
+	tag, err := h.db.Exec(ctx, `
 		UPDATE billing_quote_requests
 		   SET is_free = false,
 		       lexware_contact_id = $2,
@@ -306,10 +329,14 @@ func (h *Handler) ConvertToPaid(ctx context.Context, subID string, in ConvertInp
 		       vat_id = COALESCE(NULLIF($5, ''), vat_id),
 		       street = $6, zip = $7, city = $8, country_code = $9,
 		       next_invoice_at = $10
-		 WHERE id = $1`,
+		 WHERE id = $1 AND lexware_claim = 'converting' AND claimed_at = $11`,
 		subID, contactID, in.DiscountPercent, in.ContactName, in.VATID,
 		in.Street, in.Zip, in.City, in.CountryCode,
-		plan.NextInvoiceAt(*periodEnd)); err != nil {
+		plan.NextInvoiceAt(*periodEnd), claimedAt)
+	if err == nil && tag.RowsAffected() != 1 {
+		err = fmt.Errorf("Anspruch auf das Abo verloren")
+	}
+	if err != nil {
 		// Der Kontakt steht jetzt in Lexware, das Abo ist unveraendert. Das ist harmlos
 		// (ein Kontakt ohne Rechnung kostet nichts) und beim naechsten Versuch faellt
 		// nur ein doppelter Kontakt an — laut sagen, nicht stillschweigend weitermachen.
@@ -344,11 +371,20 @@ func (h *Handler) ConvertToPaid(ctx context.Context, subID string, in ConvertInp
 	//
 	// periodEnd = jetzt, damit die bezahlte Periode HEUTE beginnt und nicht erst, wenn
 	// der Gratiszeitraum endet.
-	if err := h.renewOne(ctx, dueSubscription{
+	created, err := h.renewInvoice(ctx, dueSubscription{
 		id: subID, company: company, email: email, product: product, interval: interval,
 		quantity: quantity, discount: in.DiscountPercent, isFree: false,
 		contactID: contactID, periodEnd: time.Now(),
-	}); err != nil {
+	})
+	if err != nil && (created || !NotCreated(err)) {
+		// Die Rechnung kann entstanden sein. Gesperrt lassen, sonst stellt die nächste
+		// Verlängerung oder ein zweiter Klick eine zweite.
+		unclear = true
+		return "", fmt.Errorf("Das Abo ist umgestellt (zahlend, Kontakt %s), aber ob die Rechnung in "+
+			"Lexware entstanden ist, ist UNKLAR: %w.\n\nDas Abo ist gesperrt („Umwandlung unklar“). Bitte in "+
+			"Lexware nachsehen und das Abo danach im Panel zurücksetzen", contactID, err)
+	}
+	if err != nil {
 		return "", fmt.Errorf("Das Abo ist umgestellt (zahlend, Kontakt %s), aber die Rechnung "+
 			"konnte NICHT erstellt werden: %w.\n\nDas ist kein Notfall: Die erste Rechnung geht "+
 			"sonst automatisch raus, wenn der geschenkte Zeitraum am %s ausläuft",

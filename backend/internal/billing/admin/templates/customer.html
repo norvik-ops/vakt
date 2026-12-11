@@ -51,6 +51,15 @@
       <div>
         <div class="meta">{{.At}}{{if .By}} · {{.By}}{{end}}</div>
         {{if eq .Kind "note"}}<div class="body">{{.Body}}</div>
+        {{if .NoteID}}<details class="rowmenu note-del">
+          <summary aria-label="Notiz vom {{.At}} löschen">{{icon "trash-2"}}<span class="sr-only">Notiz löschen</span></summary>
+          <form method="post" action="/customers/{{$.Customer.ID}}/notes/{{.NoteID}}/delete" class="items del">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <label class="confirm"><input type="checkbox" name="confirm" value="ja" required>
+              <span>Diese Notiz endgültig löschen</span></label>
+            <button type="submit" class="danger sm">Löschen</button>
+          </form>
+        </details>{{end}}
         {{else if .Href}}<a href="{{.Href}}">{{.Text}}</a>
         {{else}}<span>{{.Text}}</span>{{end}}
       </div>

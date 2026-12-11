@@ -2,6 +2,8 @@
 <h1>Lizenzen</h1>
 <p class="lede">Jeder Schlüssel, den wir je ausgestellt haben. Ruft ein Kunde an — hier steht seiner.</p>
 
+{{if .Flash}}<div class="notice info" role="status" aria-live="polite"><b>›</b><span>{{.Flash}}</span></div>{{end}}
+
 <form method="get" style="margin-bottom:18px;max-width:460px">
   <input type="search" name="q" value="{{.Q}}" aria-label="Lizenzen durchsuchen" maxlength="60"
          placeholder="Firma, Organisation oder Schlüsselanfang (z. B. vakt_v4.publ) …">
@@ -10,7 +12,7 @@
 <div class="card">
   {{if .Licences}}
   <table>
-    <thead><tr><th scope="col">Organisation</th><th scope="col">Status</th><th scope="col">Gültigkeit</th><th scope="col">Zuletzt gesehen</th><th scope="col">Schlüssel</th></tr></thead>
+    <thead><tr><th scope="col">Organisation</th><th scope="col">Status</th><th scope="col">Gültigkeit</th><th scope="col">Zuletzt gesehen</th><th scope="col">Schlüssel</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>
     {{range .Licences}}
       <tr>
@@ -26,6 +28,7 @@
         </td>
         <td data-l="Zuletzt gesehen" class="num muted">{{.LastSeen}}</td>
         <td data-l="Schlüssel">{{template "keycell" .}}</td>
+        <td class="menu">{{if .Deletable}}{{template "licdelete" (licDel . $.CSRF "liste")}}{{end}}</td>
       </tr>
     {{end}}
     </tbody>

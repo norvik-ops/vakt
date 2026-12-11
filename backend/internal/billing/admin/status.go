@@ -10,7 +10,7 @@ import "time"
 // gespeichert: Abo-Zeile, Schlüssel und Rechnungen sind die Wahrheit, ein
 // gespeichertes Feld wäre eine vierte, die auseinanderlaufen kann.
 type subFacts struct {
-	Raw          string     // billing_quote_requests.status: requested | approved | paid
+	Raw          string     // billing_quote_requests.status: requested | approving | approved | paid | rejected
 	Cancelled    bool       // cancelled_at gesetzt
 	IsFree       bool       // Freilizenz: es gibt nie eine Rechnung
 	Licences     int        // ausgestellte Schlüssel insgesamt
@@ -19,6 +19,7 @@ type subFacts struct {
 	Open         int        // offene Rechnungen
 	Overdue      int        // davon älter als das längste Zahlungsziel (14 Tage)
 	LatestVoided bool       // die jüngste Rechnung ist in Lexware storniert
+	Unclear      string     // unklar ausgegangener Lexware-Vorgang (unclearSQL), "" = keiner
 }
 
 // subState ist, was der Mensch im Badge liest — und ob das Abo als aktiv zählt.
@@ -44,9 +45,23 @@ type subState struct {
 // Zeitraum, nur die Verlängerung steht aus (dieselbe Begründung wie beim MRR in
 // loadSubs). Vor der ersten Zahlung ist nichts live: Es ist noch kein Kunde.
 func deriveState(f subFacts, now time.Time) subState {
+	// Ein unklar ausgegangener Lexware-Vorgang schlägt alles: Womöglich steht eine
+	// Rechnung in Lexware, von der diese Datenbank nichts weiß. Live bleibt, was es war —
+	// ein bezahltes Abo zahlt weiter, nur seine Verlängerung ist offen.
+	if f.Unclear != "" {
+		return subState{f.Unclear + " unklar — in Lexware prüfen", "bad", f.Raw == "paid" && !f.Cancelled}
+	}
 	switch {
 	case f.Raw == "requested":
 		return subState{"angefragt", "neutral", false}
+
+	// Die Freigabe ruft gerade Lexware (Migration 276). Bleibt es dabei, ist die Rechnung
+	// womöglich schon dort und nur der Abschluss fehlte — deshalb warn, nicht neutral.
+	case f.Raw == "approving":
+		return subState{"wird freigegeben", "warn", false}
+
+	case f.Raw == "rejected":
+		return subState{"abgelehnt", "neutral", false}
 
 	case f.Cancelled:
 		if f.RunsUntil != nil && f.RunsUntil.After(now) {

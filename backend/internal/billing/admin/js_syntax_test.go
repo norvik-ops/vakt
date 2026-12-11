@@ -47,6 +47,10 @@ func TestInlineJavaScriptParses(t *testing.T) {
 	free := paid
 	free.IsFree, free.ID = true, "f"
 	asked := subRow{ID: "a", Company: company, Plan: "pro/year", Quantity: 1, Status: "angefragt", State: "angefragt", Tone: "neutral"}
+	deletable := free
+	deletable.ID, deletable.Deletable, deletable.LiveKeys, deletable.Keys, deletable.Cancelled = "d", true, 0, 1, true
+	revoked := lic
+	revoked.Revoked, revoked.Deletable = true, true
 	inv := []invoiceRow{
 		{SubID: "p", Company: company, LexwareID: "o", Amount: "1,00 €"},
 		{SubID: "p", Company: company, LexwareID: "v", Amount: "1,00 €", Voided: true},
@@ -68,6 +72,10 @@ func TestInlineJavaScriptParses(t *testing.T) {
 		{"subscription.html", subDetail{page: pg, Sub: paid, Invoices: inv, Licences: []licenceRow{lic}, PrimaryLicence: lic.ID, NextGross: "1,00 €"}},
 		{"subscription.html", subDetail{page: pg, Sub: asked, NextGross: "1,00 €"}},
 		{"subscription.html", subDetail{page: pg, Sub: free}},
+		{"subscription.html", subDetail{page: pg, Sub: deletable, Licences: []licenceRow{revoked}, DeleteFacts: subDeleteFacts{Licences: 1, FreeRows: 2}}},
+		{"subscriptions.html", listData{page: pg, Subs: []subRow{deletable}, ShowCancelled: true}},
+		{"licences.html", licencesData{page: pg, Licences: []licenceRow{revoked}}},
+		{"subscription.html", subDetail{page: pg, Sub: func() subRow { u := asked; u.Unclear, u.Busy = "Freigabe", true; return u }()}},
 		{"customers.html", customersData{page: pg, Stages: customerStages, Customers: []customerRow{{ID: "c", Company: company, Subs: []subRow{paid}}}}},
 		{"customer.html", customerDetail{page: pg, Customer: customerRow{ID: "c", Company: company, Subs: []subRow{paid, asked}},
 			Licences: []licenceRow{lic}, Invoices: inv, Lead: leadFacts{Deletable: true}}},

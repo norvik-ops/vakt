@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -122,12 +123,44 @@ func (c *Client) Enabled() bool { return c != nil && c.apiKey != "" }
 // draft". Their docs state plainly: "This is not an error condition."
 var errNotApplicable = fmt.Errorf("lexware: resource not applicable (draft)")
 
+// notCreatedError markiert einen Fehler, bei dem SICHER nichts in Lexware entstanden
+// ist: Der Request ging nie raus (kein Schlüssel, Rate-Limit-Wartezeit abgebrochen,
+// Request nicht baubar, lokale Prüfung) oder Lexware hat ihn eindeutig abgelehnt (4xx
+// außer 408/409). Alles andere — Transportfehler, Zeitlimit, 5xx, eine unlesbare
+// Antwort — ist UNKLAR: Die Rechnung kann trotzdem entstanden sein.
+type notCreatedError struct{ err error }
+
+func (e notCreatedError) Error() string { return e.err.Error() }
+func (e notCreatedError) Unwrap() error { return e.err }
+
+func notCreated(err error) error { return notCreatedError{err: err} }
+
+// NotCreated sagt, ob nach diesem Fehler sicher nichts in Lexware angelegt wurde. Nur
+// dann darf ein Aufrufer eine beanspruchte Anfrage freigeben und einen zweiten Versuch
+// zulassen — sonst droht eine doppelte finalisierte Rechnung.
+func NotCreated(err error) bool {
+	var nc notCreatedError
+	return err != nil && errors.As(err, &nc)
+}
+
+// rejectedForSure: Statuscodes, bei denen Lexware den Request abgelehnt hat, ohne etwas
+// anzulegen. 408 (Zeitlimit) und 409 (Konflikt) gehören bewusst NICHT dazu, 5xx auch nicht.
+func rejectedForSure(code int) bool {
+	switch code {
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusPaymentRequired,
+		http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed,
+		http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity, http.StatusTooManyRequests:
+		return true
+	}
+	return false
+}
+
 func (c *Client) do(ctx context.Context, method, path string, body []byte, accept string) ([]byte, error) {
 	if !c.Enabled() {
-		return nil, fmt.Errorf("lexware: no API key configured")
+		return nil, notCreated(fmt.Errorf("lexware: no API key configured"))
 	}
 	if err := c.lim.Wait(ctx); err != nil {
-		return nil, err
+		return nil, notCreated(err)
 	}
 
 	var rdr io.Reader
@@ -137,7 +170,7 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte, accep
 
 	req, err := http.NewRequestWithContext(ctx, method, BaseURL+path, rdr)
 	if err != nil {
-		return nil, err
+		return nil, notCreated(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	if accept == "" {
@@ -148,6 +181,10 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte, accep
 		req.Header.Set("Content-Type", "application/json")
 	}
 
+	// Schon abgebrochen, bevor der Request rausgeht: Dann ist sicher nichts angelegt.
+	if err := ctx.Err(); err != nil {
+		return nil, notCreated(err)
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("lexware: %s %s: %w", method, path, err)
@@ -173,10 +210,16 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte, accep
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(raw, &e)
+		var err error
 		if e.Message != "" {
-			return nil, fmt.Errorf("lexware: %s %s: status %d: %s", method, path, resp.StatusCode, e.Message)
+			err = fmt.Errorf("lexware: %s %s: status %d: %s", method, path, resp.StatusCode, e.Message)
+		} else {
+			err = fmt.Errorf("lexware: %s %s: status %d", method, path, resp.StatusCode)
 		}
-		return nil, fmt.Errorf("lexware: %s %s: status %d", method, path, resp.StatusCode)
+		if rejectedForSure(resp.StatusCode) {
+			return nil, notCreated(err)
+		}
+		return nil, err
 	}
 	return raw, nil
 }
@@ -582,7 +625,7 @@ func (c *Client) CreateInvoice(ctx context.Context, in InvoiceInput) (string, er
 		SmallBusiness: c.smallBusiness,
 	})
 	if err != nil {
-		return "", err
+		return "", notCreated(err)
 	}
 
 	now := time.Now().Format(lexwareTime)
@@ -620,7 +663,7 @@ func (c *Client) CreateInvoice(ctx context.Context, in InvoiceInput) (string, er
 
 	body, err := json.Marshal(req)
 	if err != nil {
-		return "", fmt.Errorf("lexware: marshal invoice: %w", err)
+		return "", notCreated(fmt.Errorf("lexware: marshal invoice: %w", err))
 	}
 	raw, err := c.do(ctx, http.MethodPost, "/v1/invoices?finalize=true", body, "")
 	if err != nil {

@@ -176,9 +176,34 @@ func (h *Handler) renewOne(ctx context.Context, d dueSubscription) error {
 		return h.renewFree(ctx, d)
 	}
 
+	// Beanspruchen, bevor Lexware gerufen wird (Migration 276): nur ein noch fälliges,
+	// nicht gekündigtes Abo, an dem kein anderer Vorgang läuft. Zwei gleichzeitige Läufe
+	// des Sweeps oder ein gleichzeitiges Löschen im Panel finden so nichts mehr vor.
+	claimedAt, ok, err := h.claimSub(ctx, d.id, claimRenewing, `status = 'paid' AND cancelled_at IS NULL AND NOT is_free
+		AND next_invoice_at IS NOT NULL AND next_invoice_at <= NOW()`)
+	if err != nil {
+		return fmt.Errorf("claim: %w", err)
+	}
+	if !ok {
+		log.Info().Str("subscription_id", d.id).
+			Msg("billing: renewal skipped — subscription busy, unclear, or no longer due")
+		return nil
+	}
+	created, err := h.renewInvoice(ctx, d)
+	// Freigeben nur bei Erfolg oder wenn SICHER keine Rechnung entstanden ist. Sonst
+	// bleibt das Abo als „renew_unclear" gesperrt — der nächste Sweep würde sonst eine
+	// zweite Rechnung stellen.
+	h.endClaim(d.id, claimRenewing, claimedAt, err != nil && (created || !NotCreated(err)))
+	return err
+}
+
+// renewInvoice stellt die Rechnung für eine Periode — ohne Anspruch; der Aufrufer
+// (renewOne oder ConvertToPaid) hält ihn. created = in Lexware ist eine Rechnung
+// entstanden (dann ist jeder spätere Fehler „unklar", nie „nichts passiert").
+func (h *Handler) renewInvoice(ctx context.Context, d dueSubscription) (created bool, err error) {
 	plan, err := PlanFor(d.product, d.interval)
 	if err != nil {
-		return err
+		return false, notCreated(err)
 	}
 
 	// The discount is read from the SUBSCRIPTION, not copied from the last invoice.
@@ -187,7 +212,7 @@ func (h *Handler) renewOne(ctx context.Context, d dueSubscription) error {
 	// renewal would be a promise broken in the one place nobody looks.
 	charge, err := plan.Charge(d.quantity, d.discount)
 	if err != nil {
-		return err
+		return false, notCreated(err)
 	}
 
 	from, to := plan.Period(d.periodEnd)
@@ -197,7 +222,7 @@ func (h *Handler) renewOne(ctx context.Context, d dueSubscription) error {
 	// waere schlimmer als eine, die auffaellt und nachgeholt wird.
 	amounts, err := h.client.InvoiceAmountsFor(charge.NetCents, d.country, false)
 	if err != nil {
-		return fmt.Errorf("steuerliche Einordnung fuer Abo %s: %w", d.id, err)
+		return false, notCreated(fmt.Errorf("steuerliche Einordnung fuer Abo %s: %w", d.id, err))
 	}
 
 	invoiceID, err := h.client.CreateInvoice(ctx, InvoiceInput{
@@ -222,8 +247,12 @@ func (h *Handler) renewOne(ctx context.Context, d dueSubscription) error {
 		VATIDVerified: false,
 	})
 	if err != nil {
-		return fmt.Errorf("create invoice: %w", err)
+		return false, fmt.Errorf("create invoice: %w", err)
 	}
+	// Die Rechnung ist draußen: Speichern und Mail laufen auch weiter, wenn der Aufrufer
+	// (Panel-Tab, Sweep beim Herunterfahren) abbricht.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), afterInvoiceTimeout)
+	defer cancel()
 
 	// Record it BEFORE mailing. If the mail fails we can resend by hand; if the row
 	// is missing, the payment webhook has nothing to match against and a paying
@@ -237,14 +266,14 @@ func (h *Handler) renewOne(ctx context.Context, d dueSubscription) error {
 		d.id, invoiceID, from, to,
 		charge.NetCents, charge.ListCents, charge.Percent,
 		amounts.GrossCents, amounts.TaxCents, amounts.TaxRatePct, amounts.TaxType); err != nil {
-		return fmt.Errorf("persist invoice %s: %w", invoiceID, err)
+		return true, fmt.Errorf("persist invoice %s: %w", invoiceID, err)
 	}
 
 	// next_invoice_at goes back to NULL: the cycle only continues if this invoice is
 	// paid. settle() sets the next date. An unpaid customer quietly falls out.
 	if _, err := h.db.Exec(ctx,
 		`UPDATE billing_quote_requests SET next_invoice_at = NULL WHERE id = $1`, d.id); err != nil {
-		return fmt.Errorf("clear next_invoice_at: %w", err)
+		return true, fmt.Errorf("clear next_invoice_at: %w", err)
 	}
 
 	pdf, err := h.client.InvoicePDF(ctx, invoiceID)
@@ -281,7 +310,7 @@ Norvik Ops
 		Str("invoice_id", invoiceID).
 		Str("period", from.Format("2006-01-02")+"→"+to.Format("2006-01-02")).
 		Msg("billing: renewal invoice sent")
-	return nil
+	return true, nil
 }
 
 // Cancel ends a subscription at the end of the period the customer already paid

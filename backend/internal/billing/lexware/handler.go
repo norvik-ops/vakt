@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
 	"github.com/rs/zerolog/log"
@@ -338,7 +340,7 @@ func (h *Handler) notifySeller(id, token string, in quoteRequestInput) error {
 	if h.smtp.User != "" {
 		auth = smtp.PlainAuth("", h.smtp.User, h.smtp.Pass, h.smtp.Host)
 	}
-	return smtp.SendMail(h.smtp.Host+":"+h.smtp.Port, auth, h.smtp.From, []string{h.notifyTo}, []byte(msg))
+	return licensing.SendMail(h.smtp.Host+":"+h.smtp.Port, auth, h.smtp.From, []string{h.notifyTo}, []byte(msg))
 }
 
 // sellerNotification baut die Mail an den Verkäufer. Rein, damit der Text getestet
@@ -481,34 +483,56 @@ type ApproveResult struct {
 // kein Neuanlegen. Leer = heutiges Verhalten (suchen-oder-anlegen per E-Mail).
 func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) ApproveResult {
 	var (
-		status, company, contact, email, vatID        string
+		company, contact, email, vatID                string
 		street, zip, city, country, interval, product string
 		quantity, discount                            int
 		isFree                                        bool
+		// claimedAt ist die Kennung dieses Anspruchs. Jedes spätere Update prüft sie mit:
+		// Hat ein Mensch die Anfrage zurückgesetzt und neu freigegeben, schreibt dieser
+		// (alte) Lauf nichts mehr.
+		claimedAt time.Time
 	)
-	if err := h.db.QueryRow(ctx, `
-		SELECT status, company_name, contact_name, email, vat_id,
-		       street, zip, city, country_code, interval, product, quantity, discount_percent,
-		       is_free
-		  FROM billing_quote_requests WHERE id = $1`, id).
-		Scan(&status, &company, &contact, &email, &vatID, &street, &zip, &city, &country,
-			&interval, &product, &quantity, &discount, &isFree); err != nil {
+	// Beanspruchen statt nur lesen: Der Status wechselt atomar von „requested" auf
+	// „approving", BEVOR irgendetwas in Lexware entsteht. Eine zweite Freigabe derselben
+	// Anfrage (Mail-Link und Panel, zwei Tabs) findet keine Zeile mehr und erstellt nichts;
+	// das Löschen eines Leads oder Abos lehnt „approving" ab (admin/leads.go, delete.go).
+	// Hält das Löschen die Zeile gerade gesperrt, wartet dieses UPDATE und findet danach
+	// keine Anfrage mehr — dann wird ebenfalls nichts erstellt.
+	err := h.db.QueryRow(ctx, `
+		UPDATE billing_quote_requests SET status = 'approving', claimed_at = clock_timestamp()
+		 WHERE id = $1 AND status = 'requested'
+		RETURNING claimed_at, company_name, contact_name, email, vat_id,
+		          street, zip, city, country_code, interval, product, quantity, discount_percent,
+		          is_free`, id).
+		Scan(&claimedAt, &company, &contact, &email, &vatID, &street, &zip, &city, &country,
+			&interval, &product, &quantity, &discount, &isFree)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return h.notClaimable(ctx, id)
+	}
+	if err != nil {
 		return ApproveResult{Message: "Anfrage nicht gefunden."}
 	}
 
-	if status != "requested" {
-		return ApproveResult{Already: true, Company: company,
-			Message: "Diese Anfrage wurde bereits bearbeitet (Status: " + status + "). Es wurde nichts erneut erstellt.",
+	// Bis die Rechnung in Lexware steht, ist nichts Unumkehrbares passiert: Jeder Abbruch
+	// davor gibt die Anfrage wieder frei. Ab dem Rechnungsaufruf gilt: Nur wenn SICHER
+	// nichts angelegt wurde (NotCreated), geht sie zurück auf „requested". Sonst — und
+	// bei jedem Fehler nach der Rechnung — wird sie „approval_unclear" und wartet auf einen
+	// Menschen. Zurück auf „requested" hieße dann, eine zweite Rechnung zu erlauben.
+	release := true
+	defer func() {
+		if release {
+			h.releaseClaim(id, claimedAt)
 		}
-	}
+	}()
 
 	// A free licence never touches Lexware: no contact, no invoice, no payment to wait
 	// for. It is checked BEFORE the Lexware guard below, because a billing instance
 	// without a Lexware key can still hand out free licences — and refusing to would be
 	// refusing the one thing that still works.
 	if isFree {
-		res := h.approveFree(ctx, id, company, email, product, interval, quantity, by)
+		res := h.approveFree(ctx, id, company, email, product, interval, quantity, by, claimedAt)
 		if res.OK {
+			release = false
 			h.customerAfterApproval(id)
 		}
 		return res
@@ -587,10 +611,30 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 		VATIDVerified: vatVerified,
 	})
 	if err != nil {
-		log.Error().Err(err).Str("request_id", id).Msg("billing: create lexware invoice")
-		return ApproveResult{Company: company, Message: "FEHLER: Rechnung konnte nicht erstellt werden.\n\n" + err.Error() +
-			"\n\nDer Kontakt wurde in Lexware angelegt, die Rechnung NICHT. Nach dem Fix erneut versuchen."}
+		log.Error().Err(err).Str("request_id", id).Bool("surely_not_created", NotCreated(err)).
+			Msg("billing: create lexware invoice")
+		if NotCreated(err) {
+			return ApproveResult{Company: company, Message: "FEHLER: Rechnung konnte nicht erstellt werden.\n\n" + err.Error() +
+				"\n\nLexware hat sie abgelehnt — es ist sicher KEINE Rechnung entstanden. Der Kontakt wurde in " +
+				"Lexware angelegt. Nach dem Fix erneut versuchen."}
+		}
+		// Zeitlimit, Transportfehler, 5xx, unlesbare Antwort: Die Rechnung kann trotzdem
+		// entstanden sein. Nicht freigeben — sonst erzeugt der nächste Klick eine zweite.
+		release = false
+		h.markApprovalUnclear(id, claimedAt)
+		return ApproveResult{Company: company, Partial: true, Message: "UNKLAR: Ob die Rechnung in Lexware " +
+			"entstanden ist, lässt sich nicht sagen.\n\n" + err.Error() + "\n\nDie Anfrage ist gesperrt " +
+			"(„Freigabe unklar“). Bitte in Lexware nachsehen: Gibt es die Rechnung, dort stornieren; dann im Panel " +
+			"„Zurück auf angefragt“ und neu freigeben."}
 	}
+	// Ab hier steht eine finalisierte Rechnung in Lexware: Die Anfrage bleibt beansprucht.
+	release = false
+
+	// Und ab hier darf ein geschlossener Tab nichts mehr abbrechen: Lizenzzeile, Schlüssel,
+	// Mail und Abschluss gehören zur Rechnung, die schon draußen ist. Eigener Kontext ohne
+	// Abbruch durch den Aufrufer, mit eigenem Zeitlimit.
+	ctx, cancelAfterInvoice := context.WithTimeout(context.WithoutCancel(ctx), afterInvoiceTimeout)
+	defer cancelAfterInvoice()
 
 	pdf, err := h.client.InvoicePDF(ctx, invoiceID)
 	if err != nil {
@@ -615,6 +659,7 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 		RETURNING renewal_token`,
 		id, company, trialExpires).Scan(&renewalToken); err != nil {
 		log.Error().Err(err).Str("request_id", id).Msg("billing: create licence row")
+		h.markApprovalUnclear(id, claimedAt)
 		return ApproveResult{InvoiceID: invoiceID, Company: company, Amounts: amounts,
 			Message: "FEHLER: Lizenz-Datensatz konnte nicht angelegt werden.\n\n" + err.Error() +
 				"\n\nDie Rechnung " + invoiceID + " IST in Lexware, der Schlüssel wurde NICHT verschickt. " +
@@ -649,11 +694,15 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 	from, to := plan.Period(time.Now())
 	tx, dbErr := h.db.Begin(ctx)
 	if dbErr == nil {
-		_, dbErr = tx.Exec(ctx, `
+		var tag pgconn.CommandTag
+		tag, dbErr = tx.Exec(ctx, `
 			UPDATE billing_quote_requests
 			   SET status = 'approved', lexware_contact_id = $2, lexware_invoice_id = $3,
-			       license_key = $4, approved_at = NOW()
-			 WHERE id = $1`, id, contactID, invoiceID, key)
+			       license_key = $4, approved_at = NOW(), claimed_at = NULL
+			 WHERE id = $1 AND status = 'approving' AND claimed_at = $5`, id, contactID, invoiceID, key, claimedAt)
+		if dbErr == nil && tag.RowsAffected() != 1 {
+			dbErr = errors.New("Anfrage steht nicht mehr auf „approving“")
+		}
 		if dbErr == nil {
 			_, dbErr = tx.Exec(ctx, `
 				INSERT INTO billing_invoices
@@ -681,6 +730,7 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 		// it and this request would orphan the payment webhook. Loud failure.
 		log.Error().Err(dbErr).Str("request_id", id).Str("invoice_id", invoiceID).
 			Msg("billing: CRITICAL — invoice sent but request not updated")
+		h.markApprovalUnclear(id, claimedAt)
 		return ApproveResult{InvoiceID: invoiceID, Company: company, Amounts: amounts,
 			Message: "FEHLER: Rechnung " + invoiceID + " wurde in Lexware erstellt, aber die Anfrage " +
 				"konnte nicht aktualisiert werden.\n\n" + dbErr.Error() +

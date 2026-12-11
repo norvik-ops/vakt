@@ -14,7 +14,7 @@
 
 {{/* Aktionsleiste: Die drei Handgriffe, die man unter Zeitdruck braucht, stehen OBEN —
      nicht am Seitenende unter Rabatt, Notiz und Platzvergabe. Jede fragt vorher nach. */}}
-{{if or .PrimaryLicence (gt .Sub.LiveKeys 0) (not .Sub.Cancelled)}}
+{{if or .PrimaryLicence (gt .Sub.LiveKeys 0) (not .Sub.Cancelled) .Sub.Deletable}}
 <div class="actions" role="toolbar" aria-label="Aktionen für dieses Abo">
   {{if .PrimaryLicence}}
   <form method="post" action="/subscriptions/{{.Sub.ID}}/resend"
@@ -38,7 +38,32 @@
     <button type="submit" class="danger sm">Kündigen</button>
   </form>
   {{end}}
+  {{if .Sub.Deletable}}<a href="#loeschen" class="btn ghost sm">{{icon "trash-2"}} Löschen …</a>{{end}}
 </div>
+{{end}}
+
+{{/* Migration 276: Freigabe, Umwandeln und Verlängern beanspruchen das Abo, bevor sie
+     Lexware rufen. Unklar = Zeitlimit, Transportfehler, 5xx oder ein Absturz mittendrin:
+     Die Rechnung kann in Lexware stehen. Nur ein Mensch hebt die Sperre auf. */}}
+{{if .Sub.Unclear}}
+<div class="notice warn" role="alert"><b>⚠</b><span>
+  <strong>{{.Sub.Unclear}} unklar — in Lexware prüfen.</strong>
+  Ob dabei eine Rechnung in Lexware entstanden ist, weiß Vakt nicht. Bis das geklärt ist, sind
+  {{if eq .Sub.Unclear "Freigabe"}}Freigeben{{else}}Verlängern, Umwandeln{{end}} und Löschen gesperrt.
+  So geht es weiter: In Lexware nach einer Rechnung an {{.Sub.Company}} von heute suchen. Gibt es eine,
+  dort stornieren. Danach hier zurücksetzen{{if eq .Sub.Unclear "Freigabe"}} und neu freigeben{{end}}.
+  <form method="post" action="/subscriptions/{{.Sub.ID}}/claim-reset" style="margin:10px 0 0">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label class="confirm"><input type="checkbox" name="confirm" value="ja" required>
+      In Lexware nachgesehen: Es gibt keine Rechnung dazu (mehr).</label>
+    <button type="submit" class="danger sm">{{if eq .Sub.Unclear "Freigabe"}}Zurück auf angefragt{{else}}Sperre aufheben{{end}}</button>
+  </form>
+</span></div>
+{{else if eq .Sub.Status "wird freigegeben"}}
+<div class="notice warn" role="status"><b>⚠</b><span>
+  Diese Anfrage wird gerade freigegeben. Freigeben und Löschen sind so lange gesperrt. Hängt sie
+  länger als zehn Minuten, zeigt diese Seite sie als „Freigabe unklar“.
+</span></div>
 {{end}}
 
 {{/* Sperren beendet das Abo NICHT. Ohne diesen Hinweis geht zum nächsten Termin eine
@@ -361,7 +386,7 @@
         <td data-l="Zuletzt gesehen" class="num muted">{{.LastSeen}}</td>
         <td data-l="Schlüssel">{{template "keycell" .}}</td>
         <td>
-          <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:flex-start">
             <form method="post" action="/subscriptions/{{$.Sub.ID}}/resend" style="margin:0">
               <input type="hidden" name="csrf" value="{{$.CSRF}}">
               <input type="hidden" name="licence" value="{{.ID}}">
@@ -375,6 +400,7 @@
               <button type="submit" class="danger sm">Sperren</button>
             </form>
             {{end}}
+            {{if .Deletable}}{{template "licdelete" (licDel . $.CSRF "")}}{{end}}
           </div>
         </td>
       </tr>
@@ -457,6 +483,37 @@
         onsubmit="return confirm('Abo von {{.Sub.Company}} wirklich kündigen?')">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <button type="submit" class="danger">Abo kündigen</button>
+  </form>
+  {{if not .Sub.Deletable}}
+  <p class="muted hint" style="margin:14px 0 0">Löschen geht nicht:
+    {{if .Sub.Invoiced}}Zu diesem Abo gibt es eine Rechnung. Rechnung und Nachweis für Lizenz und Zahlung
+    bleiben aufbewahrt (GoBD) — Kündigen und Sperren reichen.
+    {{else if gt .Sub.LiveKeys 0}}Es gibt noch einen nicht gesperrten Schlüssel. Erst alle Schlüssel sperren.
+    {{else}}An diesem Abo läuft gerade ein Lexware-Vorgang, oder er ist unklar ausgegangen.{{end}}</p>
+  {{end}}
+</div>
+{{end}}
+
+{{/* Löschen (Story Abschnitt 11): nur ohne Rechnung und ohne nicht gesperrten Schlüssel.
+     Der Text nennt, was mitgelöscht wird; der Server prüft unter Zeilensperre nach. */}}
+{{if .Sub.Deletable}}
+<h2 id="loeschen">Abo löschen</h2>
+<div class="card pad danger-zone">
+  <p>Zu diesem Abo gibt es keine Rechnung, und jeder Schlüssel ist gesperrt oder wurde nie ausgestellt.
+    Deshalb lässt es sich löschen — endgültig, mit allem, was daran hängt:</p>
+  <ul>
+    <li>{{if .Sub.IsFree}}die Freilizenz{{else}}die Anfrage{{end}} selbst, mit Adresse und interner Notiz</li>
+    {{if .DeleteFacts.Licences}}<li><strong>{{.DeleteFacts.Licences}}</strong> gesperrte{{if eq .DeleteFacts.Licences 1}}r Schlüssel{{else}} Schlüssel{{end}}</li>{{end}}
+    {{if .DeleteFacts.FreeRows}}<li><strong>{{.DeleteFacts.FreeRows}}</strong> Freilizenz-{{if eq .DeleteFacts.FreeRows 1}}Zeitraum{{else}}Zeiträume{{end}} (0-€-Einträge, keine Rechnungen)</li>{{end}}
+    {{if .DeleteFacts.VATChecks}}<li><strong>{{.DeleteFacts.VATChecks}}</strong> USt-{{if eq .DeleteFacts.VATChecks 1}}Prüfung{{else}}Prüfungen{{end}}</li>{{end}}
+  </ul>
+  <p>{{if .Sub.CustomerID}}Der Kunde bleibt stehen, mit Notizen und Wiedervorlagen; ohne weiteres Abo ist er
+    wieder Lead. {{end}}In Lexware gibt es dazu nichts zu löschen. In den Sicherungen bleiben die Daten noch bis zu 30 Tage.</p>
+  <form method="post" action="/subscriptions/{{.Sub.ID}}/delete">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label class="confirm"><input type="checkbox" name="confirm" value="ja" required>
+      Ja, dieses Abo mit allem, was daran hängt, endgültig löschen.</label>
+    <button type="submit" class="danger sm">{{icon "trash-2"}} Abo löschen</button>
   </form>
 </div>
 {{end}}

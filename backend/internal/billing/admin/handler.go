@@ -71,6 +71,11 @@ func Register(e *echo.Echo, h *Handler, cfg Config) {
 	g.POST("/customers/:id/delete", h.DeleteLead)
 	g.POST("/followups/:id/done", h.DoneFollowup)
 	g.POST("/followups/:id/postpone", h.PostponeFollowup)
+	g.POST("/followups/:id/delete", h.DeleteFollowup)
+	g.POST("/customers/:id/notes/:note/delete", h.DeleteNote)
+	g.POST("/subscriptions/:id/delete", h.DeleteSubscription)
+	g.POST("/licences/:id/delete", h.DeleteLicence)
+	g.POST("/subscriptions/:id/claim-reset", h.ResetClaim)
 	g.POST("/subscriptions/:id/discount", h.SetDiscount)
 	g.POST("/subscriptions/:id/convert", h.ConvertToPaid)
 	g.POST("/subscriptions/:id/resend", h.ResendKey)
@@ -137,6 +142,18 @@ type subRow struct {
 	Live      bool // zählt in MRR und „Aktive Abos"
 	Cancelled bool
 	LiveKeys  int // nicht gesperrte Schlüssel — ohne sie gibt es nichts zu sperren
+	Keys      int // alle Schlüssel, gesperrte mitgezählt — der Löschdialog nennt sie
+
+	// Löschen im Panel (delete.go): Deletable = keine echte Rechnung, jeder Schlüssel
+	// gesperrt oder nie ausgestellt, keine laufende Freigabe. Invoiced = es gibt eine
+	// echte Rechnung — dann lässt sich auch kein einzelner Schlüssel löschen.
+	Deletable bool
+	Invoiced  bool
+
+	// Unclear: welcher Lexware-Vorgang unklar ausgegangen ist (Freigabe, Umwandlung,
+	// Verlängerung) — leer = keiner. Dann bietet die Abo-Seite „Zurücksetzen" an.
+	Unclear string
+	Busy    bool // ein Lexware-Vorgang läuft oder ist unklar (NOT lexwareIdleSQL)
 }
 
 type invoiceRow struct {
@@ -174,6 +191,10 @@ type licenceRow struct {
 	// aus dem Status folgt. Leer = nie etwas bezahlt. Steht neben Expires, damit
 	// „abgelaufen" neben einem Schlüsseldatum in der Zukunft erklärt ist.
 	PaidThrough string
+
+	// Deletable: gesperrt und am Abo keine echte Rechnung (delete.go). Nur dann bietet
+	// die Seite „Löschen" an; die Prüfung selbst läuft unter Sperre im Handler.
+	Deletable bool
 }
 
 // loadSubs is the one query behind the overview and the subscription list. One
@@ -201,7 +222,8 @@ func (h *Handler) loadSubs(c echo.Context) ([]subRow, error) {
 		         WHERE bi.subscription_id = s.id AND bi.status = 'open'
 		           AND bi.created_at < NOW() - INTERVAL '14 days'),
 		       COALESCE((SELECT bi.status = 'voided' FROM billing_invoices bi
-		         WHERE bi.subscription_id = s.id ORDER BY bi.created_at DESC LIMIT 1), false)
+		         WHERE bi.subscription_id = s.id ORDER BY bi.created_at DESC LIMIT 1), false),
+		       `+subDeletableSQL+`, `+realInvoiceSQL+`, `+unclearSQL+`, NOT `+lexwareIdleSQL+`
 		  FROM billing_quote_requests s
 		 ORDER BY s.created_at DESC`)
 	if err != nil {
@@ -219,15 +241,16 @@ func (h *Handler) loadSubs(c echo.Context) ([]subRow, error) {
 		if err := rows.Scan(&r.ID, &r.CustomerID, &r.Company, &r.Email, &product, &interval, &r.Quantity,
 			&r.Status, &r.Discount, &r.IsFree, &next, &cancelled, &r.Notes,
 			&r.OpenInvoices, &r.SeatsUsed,
-			&keys, &r.LiveKeys, &runsUntil, &overdue, &latestVoided); err != nil {
+			&keys, &r.LiveKeys, &runsUntil, &overdue, &latestVoided, &r.Deletable, &r.Invoiced, &r.Unclear, &r.Busy); err != nil {
 			return nil, err
 		}
 		st := deriveState(subFacts{
 			Raw: r.Status, Cancelled: cancelled != nil, IsFree: r.IsFree,
 			Licences: keys, LiveLicences: r.LiveKeys, RunsUntil: runsUntil,
-			Open: r.OpenInvoices, Overdue: overdue, LatestVoided: latestVoided,
+			Open: r.OpenInvoices, Overdue: overdue, LatestVoided: latestVoided, Unclear: r.Unclear,
 		}, time.Now())
 		r.State, r.Tone, r.Live, r.Cancelled = st.Label, st.Tone, st.Live, cancelled != nil
+		r.Keys = keys
 		r.Plan = product + "/" + interval
 		r.NextInvoice = dayp(next)
 
@@ -236,6 +259,12 @@ func (h *Handler) loadSubs(c echo.Context) ([]subRow, error) {
 			r.Status = string(lexware.StatusCancelled)
 		case r.Status == "requested":
 			r.Status = "angefragt"
+		case r.Status == lexware.StatusApproving:
+			r.Status = "wird freigegeben"
+		case r.Status == lexware.StatusApprovalUnclear:
+			r.Status = "Freigabe unklar"
+		case r.Status == "rejected":
+			r.Status = "abgelehnt"
 		case r.Status == "paid":
 			if r.OpenInvoices > 0 {
 				r.Status = string(lexware.StatusExpiring)
@@ -383,6 +412,12 @@ type listData struct {
 	page
 	Q    string
 	Subs []subRow
+
+	// Gekündigte Abos sind standardmäßig ausgeblendet, nicht gelöscht (GoBD: der Nachweis
+	// für Lizenz und Zahlung bleibt). ShowCancelled = ?gekuendigte=1; Hidden zählt, was
+	// die aktuelle Suche ohne den Filter zusätzlich zeigen würde.
+	ShowCancelled bool
+	Hidden        int
 }
 
 func (h *Handler) Subscriptions(c echo.Context) error {
@@ -390,11 +425,17 @@ func (h *Handler) Subscriptions(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	d := listData{page: h.chrome(c, "Abos", "subs"), Q: strings.TrimSpace(c.QueryParam("q"))}
+	d := listData{page: h.chrome(c, "Abos", "subs"), Q: strings.TrimSpace(c.QueryParam("q")),
+		ShowCancelled: c.QueryParam("gekuendigte") == "1"}
 	for _, s := range subs {
-		if d.Q == "" || matches(d.Q, s.Company, s.Email, s.Plan) {
-			d.Subs = append(d.Subs, s)
+		if d.Q != "" && !matches(d.Q, s.Company, s.Email, s.Plan) {
+			continue
 		}
+		if s.Cancelled && !d.ShowCancelled {
+			d.Hidden++
+			continue
+		}
+		d.Subs = append(d.Subs, s)
 	}
 	return c.Render(http.StatusOK, "subscriptions.html", d)
 }
@@ -489,7 +530,8 @@ type licencesData struct {
 func (h *Handler) Licences(c echo.Context) error {
 	rows, err := h.db.Query(c.Request().Context(), `
 		SELECT l.id::text, l.subscription_id, s.company_name, l.org_name, l.kind, l.license_key,
-		       l.expires_at, l.last_seen_at, l.revoked_at, l.renewal_token::text, l.note
+		       l.expires_at, l.last_seen_at, l.revoked_at, l.renewal_token::text, l.note,
+		       `+lexwareIdleSQL+` AND NOT `+realInvoiceSQL+`
 		  FROM billing_licenses l
 		  JOIN billing_quote_requests s ON s.id = l.subscription_id
 		 ORDER BY l.created_at DESC`)
@@ -504,14 +546,16 @@ func (h *Handler) Licences(c echo.Context) error {
 		var key, token string
 		var expires time.Time
 		var lastSeen, revoked *time.Time
+		var noInvoice bool
 		if err := rows.Scan(&r.ID, &r.SubID, &r.Company, &r.OrgName, &r.Kind, &key,
-			&expires, &lastSeen, &revoked, &token, &r.Note); err != nil {
+			&expires, &lastSeen, &revoked, &token, &r.Note, &noInvoice); err != nil {
 			return err
 		}
 		r.KeyShort = maskKey(key)
 		r.Expires = day(expires)
 		r.Expired = expires.Before(time.Now())
 		r.Revoked = revoked != nil
+		r.Deletable = r.Revoked && noInvoice
 		// "Nie gesehen" is NOT "unused". The instance only reports in when the key is
 		// close to expiry and auto-renewal is on — saying "unused" would be a claim we
 		// cannot support and the customer cannot disprove.
@@ -538,6 +582,9 @@ type subDetail struct {
 	Invoices  []invoiceRow
 	Licences  []licenceRow
 	SeatsLeft int
+
+	// Was „Abo löschen" mitlöscht — nur gefüllt, wenn Sub.Deletable.
+	DeleteFacts subDeleteFacts
 
 	// PrimaryLicence ist der Schlüssel, den „Schlüssel erneut schicken" in der
 	// Aktionsleiste meint: der jüngste nicht gesperrte — aber nur, wenn alle nicht
@@ -686,6 +733,7 @@ func (h *Handler) renderSubscription(c echo.Context, flash string) error {
 				KeyShort: maskKey(l.Key), Revoked: l.Revoked, Status: string(l.Status),
 				Expires: day(l.ExpiresAt), Expired: l.ExpiresAt.Before(time.Now()),
 				LastSeen: dayp(l.LastSeen), PaidThrough: dayOrEmpty(l.PaidThrough),
+				Deletable: l.Revoked && !d.Sub.Invoiced && !d.Sub.Busy,
 			}
 			d.Licences = append(d.Licences, r)
 			if !l.Revoked {
@@ -697,6 +745,11 @@ func (h *Handler) renderSubscription(c echo.Context, flash string) error {
 		}
 		if len(liveOrgs) != 1 {
 			d.PrimaryLicence = ""
+		}
+	}
+	if d.Sub.Deletable {
+		if d.DeleteFacts, err = (customerStore{db: h.db}).subDeleteFacts(ctx, id); err != nil {
+			return err
 		}
 	}
 	return c.Render(http.StatusOK, "subscription.html", d)
