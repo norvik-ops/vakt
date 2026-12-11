@@ -6,6 +6,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+---
+## [0.46.18] — 2026-12-11
+
 ### Billing-Panel (intern; berührt Kernweg 1 — Freigabe)
 - **Freigabe beansprucht die Anfrage zuerst** (Migration 276, Status `approving`): Vor dem ersten
   Lexware-Aufruf wechselt die Anfrage atomar von „angefragt“ auf „wird freigegeben“. Eine zweite
@@ -32,7 +35,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Security
 - Abhängigkeiten gehoben: `labstack/echo/v4` v4.16.6 (GO-2026-6872, GO-2026-6875) und `crewjam/saml` v0.5.2 (GO-2026-6909). Direct-SAML lehnt jetzt Assertions ohne AudienceRestriction für Vakt, ohne Bearer-SubjectConfirmation oder mit RSA-PKCS#1-v1.5-Schlüsseltransport ab; das SAML-Web-SSO-Profil verlangt AudienceRestriction und Bearer-Bestätigung ohnehin.
-- Go-Toolchain auf go1.26.12 gehoben (Build-Image `golang:1.26.12-alpine` mit Digest) und `golang.org/x/net` auf v0.64.0 (mit `x/crypto` v0.60.0, `x/sys` v0.50.0, `x/text` v0.44.0, `x/sync` v0.25.0): schließt die erreichbaren Lücken GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 und GO-2026-7052 in der Standardbibliothek und in `x/net`. Wirksam ab dem nächsten Release.
+- Go-Toolchain auf go1.26.12 gehoben (Build-Image `golang:1.26.12-alpine` mit Digest) und `golang.org/x/net` auf v0.64.0 (mit `x/crypto` v0.60.0, `x/sys` v0.50.0, `x/text` v0.44.0, `x/sync` v0.25.0): schließt die erreichbaren Lücken GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 und GO-2026-7052 in der Standardbibliothek und in `x/net`. Wirksam ab diesem Release.
+
+### Betrieb (intern, kein Kundeneinfluss)
+- Lizenz- und Verkaufsdienst (billing-nano) ist an das Monitoring angebunden: Zabbix prüft Container, tägliche Sicherung und Zertifikate; Logs gehen nur per SSH-Tunnel an Loki.
+- PR-CI läuft auf einem eigenen Runner (self-hosted), mit Schutz der Produktion vor PR-Code.
 
 ---
 ## [0.46.17] — 2026-12-08
