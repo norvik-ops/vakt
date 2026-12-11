@@ -80,7 +80,9 @@ func TestLoginHandler_AttackerCannotLockOutVictim(t *testing.T) {
 		body := fmt.Sprintf(`{"email":%q,"password":"definitely-the-wrong-password"}`, victimEmail)
 		req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(body))
 		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
-		req.Header.Set(echo.HeaderXRealIP, ip) // drive c.RealIP()
+		// Drive c.RealIP() via the peer address: since echo v4.16.3 (GO-2026-6872)
+		// forwarding headers are ignored unless an IPExtractor is configured.
+		req.RemoteAddr = ip + ":40000"
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
 		return rec

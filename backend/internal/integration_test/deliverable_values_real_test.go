@@ -5,6 +5,7 @@ package integration_test
 import (
 	"bytes"
 	"context"
+	"github.com/matharnica/vakt/internal/shared/tclocal"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -50,6 +51,7 @@ func TestDeliverableValues_FrameworkReadinessAndAssetLink(t *testing.T) {
 		postgres.WithPassword("vakt"),
 		postgres.WithSQLDriver("pgx"),
 		postgres.BasicWaitStrategies(),
+		tclocal.Loopback(),
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "permission denied") ||

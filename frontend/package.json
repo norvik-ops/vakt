@@ -14,7 +14,7 @@
     "e2e:ui": "playwright test --ui",
     "e2e:report": "playwright show-report",
     "api-types": "openapi-typescript ../backend/internal/shared/apidocs/openapi.yaml -o src/api/generated.ts",
-    "api-types:check": "openapi-typescript ../backend/internal/shared/apidocs/openapi.yaml -o /tmp/vakt-api-check.ts && diff src/api/generated.ts /tmp/vakt-api-check.ts"
+    "api-types:check": "openapi-typescript ../backend/internal/shared/apidocs/openapi.yaml -o \"${TMPDIR:-/tmp}/vakt-api-check.ts\" && diff src/api/generated.ts \"${TMPDIR:-/tmp}/vakt-api-check.ts\""
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.15",

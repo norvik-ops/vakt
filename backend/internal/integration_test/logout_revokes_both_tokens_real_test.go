@@ -18,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
+	"github.com/matharnica/vakt/internal/shared/tclocal"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -308,6 +309,7 @@ func bootLogoutStack(ctx context.Context, t *testing.T) (*pgxpool.Pool, *redis.C
 		postgres.WithPassword("vakt"),
 		postgres.WithSQLDriver("pgx"),
 		postgres.BasicWaitStrategies(),
+		tclocal.Loopback(),
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "permission denied") ||
@@ -318,14 +320,14 @@ func bootLogoutStack(ctx context.Context, t *testing.T) (*pgxpool.Pool, *redis.C
 	}
 	t.Cleanup(func() { _ = pgC.Terminate(context.Background()) })
 
-	redisC, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+	redisC, err := testcontainers.GenericContainer(ctx, tclocal.Request(testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        imageRedis,
 			ExposedPorts: []string{"6379/tcp"},
 			WaitingFor:   wait.ForListeningPort("6379/tcp").WithStartupTimeout(60 * time.Second),
 		},
 		Started: true,
-	})
+	}))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = redisC.Terminate(context.Background()) })
 

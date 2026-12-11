@@ -7,6 +7,7 @@ import (
 	"compress/zlib"
 	"context"
 	"encoding/csv"
+	"github.com/matharnica/vakt/internal/shared/tclocal"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -92,6 +93,7 @@ func TestSoAApplicability_AllExportsAgree(t *testing.T) {
 		postgres.WithPassword("vakt"),
 		postgres.WithSQLDriver("pgx"),
 		postgres.BasicWaitStrategies(),
+		tclocal.Loopback(),
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "permission denied") ||

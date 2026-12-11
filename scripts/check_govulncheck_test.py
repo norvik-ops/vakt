@@ -4,7 +4,7 @@
 """
 Selbsttest fuer check_govulncheck.py (PROCESS.md P9: drei Abnahmen).
 
-  1. gruen auf der Baseline — die echte Allowlist gegen die Funde, die CI am
+  1. gruen auf der Baseline — die Allowlist vom 2026-11-09 (Fixture) gegen die Funde, die CI am
      2026-11-09 meldete (GO-2026-6872/6875/6909, alle erreichbar);
   2. rot bei einem echten neuen Fund, der namentlich genannt wird;
   3. rot, sobald ein Eintrag abgelaufen ist.
@@ -50,7 +50,19 @@ BASELINE = [
     finding("GO-2026-5543", "github.com/Azure/go-ntlmssp"),
 ]
 
-REAL_ENTRIES = json.loads(DEFAULT_ALLOWLIST.read_text(encoding="utf-8"))["entries"]
+# Feste Allowlist vom 2026-11-09 als Fixture. Die echte Datei ist seit dem Upgrade auf
+# echo v4.16.6 und crewjam/saml v0.5.2 leer; der Selbsttest darf nicht von ihrem Inhalt
+# abhaengen, sonst kippt er, sobald Eintraege kommen oder gehen.
+def _entry(osv, module):
+    return {"id": osv, "module": module, "reason": "Fixture-Begruendung",
+            "evidence": "Fixture", "added": "2026-11-09", "expires": "2026-12-09"}
+
+
+REAL_ENTRIES = [
+    _entry("GO-2026-6872", "github.com/labstack/echo/v4"),
+    _entry("GO-2026-6875", "github.com/labstack/echo/v4"),
+    _entry("GO-2026-6909", "github.com/crewjam/saml"),
+]
 
 
 def case(name, objs, entries, today, want_code, must_contain=()):
@@ -123,6 +135,13 @@ second_module = BASELINE + [finding("GO-2026-6909", "github.com/russellhaering/g
 case("gleiche ID in zweitem, nicht gelistetem Modul wird rot", second_module, REAL_ENTRIES,
      "2026-11-09", 1, ["GO-2026-6909", "goxmldsig"])
 
+# Die echte Allowlist muss fuer das Gate lesbar bleiben (Inhalt prueft CI im Gate selbst)
+real = json.loads(DEFAULT_ALLOWLIST.read_text(encoding="utf-8")).get("entries")
+if not isinstance(real, list):
+    FAILURES.append("echte Allowlist: 'entries' fehlt oder ist keine Liste")
+else:
+    print(f"ok  echte Allowlist lesbar ({len(real)} Eintraege)")
+
 # Stream-Parser: govulncheck schreibt mehrzeilige Objekte hintereinander
 stream = "\n".join(json.dumps(o, indent=2) for o in BASELINE)
 if len(parse_stream(stream)) != len(BASELINE):
@@ -134,13 +153,16 @@ else:
 with tempfile.TemporaryDirectory() as td:
     good = pathlib.Path(td) / "good.json"
     good.write_text(stream, encoding="utf-8")
+    fixture = pathlib.Path(td) / "allowlist.json"
+    fixture.write_text(json.dumps({"entries": REAL_ENTRIES}), encoding="utf-8")
     bad = pathlib.Path(td) / "bad.json"
     bad.write_text(stream[: len(stream) // 2], encoding="utf-8")
     script = str(pathlib.Path(__file__).resolve().parent / "check_govulncheck.py")
     for label, path, today, want in (("CLI gruen", good, "2026-11-09", 0),
                                      ("CLI rot nach Ablauf", good, "2026-12-10", 1),
                                      ("CLI rot bei abgeschnittener Eingabe", bad, "2026-11-09", 1)):
-        rc = subprocess.run([sys.executable, script, "--input", str(path), "--today", today],
+        rc = subprocess.run([sys.executable, script, "--input", str(path), "--today", today,
+                             "--allowlist", str(fixture)],
                             capture_output=True, text=True).returncode
         if rc != want:
             FAILURES.append(f"{label}: exit {rc}, erwartet {want}")

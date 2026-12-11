@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
+	"github.com/matharnica/vakt/internal/shared/tclocal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
@@ -51,6 +52,7 @@ func startPostgres(ctx context.Context, t *testing.T) *pgxpool.Pool {
 		testcontainers.WithWaitStrategy(
 			wait.ForLog("database system is ready to accept connections").
 				WithOccurrence(2).WithStartupTimeout(2*time.Minute)),
+		tclocal.Loopback(),
 	)
 	require.NoError(t, err, "postgres container")
 	t.Cleanup(func() { _ = c.Terminate(context.Background()) })
