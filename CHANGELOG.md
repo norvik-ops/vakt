@@ -6,6 +6,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Website vakt.norvikops.de
+- **Bestellformular `/angebot` — Datenschutzhinweis am Absendeknopf.** Nennt Zweck (Bestellung,
+  Rechnung, Kundenbetreuung mit Notizen und Wiedervorlagen), Rechtsgrundlage (Art. 6 Abs. 1 lit. b,
+  ergänzend lit. f DSGVO) und Löschfristen (Leads ohne Kauf: Prüfung nach 12 Monaten ohne Kontakt;
+  Rechnungsdaten nach gesetzlicher Frist in Lexware). Keine Einwilligungs-Checkbox; der Link zur
+  Datenschutzerklärung ist aus dem AGB-Häkchen in diesen Hinweis gewandert.
+- **Datenschutzerklärung `/datenschutz#bestellung`:** neuer Abschnitt „Bestellung über das
+  Bestellformular und Kundenbetreuung" — Daten, Zweck, Rechtsgrundlage, Empfänger (netcup mit
+  Serverstandort Deutschland und AV-Vertrag, Cloudflare, Haufe-Lexware erst bei Kauf und mit AV-Vertrag, Proton AG für
+  den Mailversand aus der Kundenverwaltung mit AV-Vertrag und Verweis auf den Angemessenheitsbeschluss nach Art. 45
+  DSGVO, VIES), Speicherdauer inkl. 30 Tage Backup. Der Hinweis am Formular nennt Serverstandort und
+  Mailversand.
+- **Bestellformular in der Optik des Billing-Panels:** Glaskarte, dunkle Felder, Indigo-Knopf,
+  Lucide-Icons inline; Platzhalter deutlich dunkler als Eingaben, alle Texte WCAG AA. Felder,
+  Feldnamen, Validierung und Absende-Ziel unverändert.
+
 ---
 ## [0.46.18] — 2026-12-11
 
