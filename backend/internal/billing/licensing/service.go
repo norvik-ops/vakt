@@ -207,14 +207,6 @@ func (i *Issuer) IssueUntil(l LicenceRequest, expires time.Time, invoicePDF []by
 	return key, nil
 }
 
-// SendLicence mails a key that SignUntil produced. Split from IssueUntil for callers
-// that must persist the key BEFORE it goes out (lexware settle: the key is stored in
-// the same transaction that marks the invoice paid, and only a committed key is
-// mailed).
-func (i *Issuer) SendLicence(l LicenceRequest, key string, expires time.Time) error {
-	return i.sendMail(l.r, key, expires, nil, "")
-}
-
 // Issue signs a key and mails it to the customer. If invoicePDF is non-empty it
 // is attached — so the invoice and the key that unlocks the product arrive in
 // one message, from us, rather than the customer chasing two senders.
