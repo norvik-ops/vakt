@@ -7,30 +7,23 @@ This page documents what is real and reachable — not what is merely planned.
 
 ---
 
-## Mitgeliefertes Monitoring-Bundle (opt-in)
+## Monitoring-Bundle (nicht im öffentlichen Repository)
 
-Vakt liefert einen vollständigen Observability-Stack mit: **Loki** (Logs), **Promtail**
-(Log-Collector), **Tempo** (Traces), **Prometheus** (Metrics + Alert-Rules) und
-**Grafana** (provisionierte Datasources + Dashboards in `observability/dashboards/`).
+> **Hinweis (2026-12-13):** Ein fertiger Observability-Stack (Loki, Promtail, Tempo, Prometheus,
+> Grafana mit `docker-compose.observability.yml` und `observability/`) existiert nur intern und ist
+> **nicht** Teil des öffentlichen Repositorys. Die früher hier beschriebenen Befehle
+> (`-f docker-compose.observability.yml --profile observability`) funktionieren in einer
+> Self-Hosted-Installation deshalb nicht.
 
-```bash
-# Bundle zusammen mit dem Haupt-Stack starten (empfohlen):
-docker compose -f docker-compose.yml -f docker-compose.observability.yml \
-  --profile observability up -d
+Für eigenes Monitoring binden Sie Ihre vorhandenen Werkzeuge an die Schnittstellen an, die jede
+Instanz mitbringt:
 
-# Grafana: http://localhost:3000 (admin / Wert aus GRAFANA_ADMIN_PASSWORD, Default: admin)
-# Provisionierte Datasources: Loki, Tempo, Prometheus
-# Provisionierte Dashboards: API-Overview, Worker, Demo-Metrics
-```
-
-Voraussetzung: `VAKT_METRICS_TOKEN` in `.env` setzen, damit Prometheus `/metrics` mit
-Bearer-Auth scrapen kann (siehe Abschnitt "Prometheus Metrics" unten).
-
-Alternativ dauerhaft via `COMPOSE_FILE`:
-```bash
-echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.observability.yml' >> .env
-docker compose --profile observability up -d
-```
+- **Metriken:** den Prometheus-Endpunkt `/metrics` (Bearer-Auth über `VAKT_METRICS_TOKEN`, siehe
+  Abschnitt "Prometheus Metrics" unten) mit Ihrem eigenen Prometheus abfragen.
+- **Logs:** die strukturierten JSON-Logs der Container (`docker compose logs`) mit Ihrem
+  Log-Collector einsammeln.
+- **Traces:** OpenTelemetry über `OTEL_EXPORTER_OTLP_ENDPOINT` an Ihren eigenen Collector senden
+  (opt-in, siehe unten).
 
 ---
 

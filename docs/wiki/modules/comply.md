@@ -33,7 +33,8 @@ Mehr dazu: [Konfiguration → Archivierte Module](../configuration.md#archiviert
 >
 > **Pro** schaltet frei: DSGVO-TOM, CIS Controls v8, KRITIS-DachG, BSI C5, ISO 27017 und
 > ISO 27018 (gemeinsam über `multi_framework`), den BSI-IT-Grundschutz-Workflow
-> (Modellierung, Grundschutz-Check, Cockpit, Referenzberichte), EU AI Act und CRA.
+> (Modellierung, Grundschutz-Check, Cockpit, Referenzberichte), EU AI Act und CRA, außerdem das
+> Lieferanten-Register mit Lieferanten-Portal (`supplier_portal`).
 >
 > Quelle der Wahrheit ist `frameworkFeatureGate` in
 > `backend/internal/modules/vaktcomply/handler.go` zusammen mit `ProTier` in
@@ -178,6 +179,9 @@ Für die Übergabe an externe Prüfer oder zur Archivierung: ZIP-Download mit `c
 ---
 
 ## Lieferanten-Portal (Supply Chain Compliance)
+
+> **Pro-Funktion** (`supplier_portal`): Lieferanten-Register, Fragebögen und Portal sind nur mit
+> einer Pro-Lizenz verfügbar; ohne Pro antworten die Endpunkte mit HTTP 402.
 
 Vakt Comply verwaltet Lieferanten mit Kritikalitätsstufe (kritisch / wesentlich / standard) und NIS2-Relevanz-Markierung. Lieferanten können per tokenbasiertem Portal (ohne Vakt-Account) Fragebögen beantworten und Zertifikate hochladen.
 

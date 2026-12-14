@@ -203,4 +203,4 @@ create the partition before the Vakt release closest to 2028-12-01.
 
 - Issues: GitHub Issues tracker
 - Community: GitHub Discussions
-- Vakt Pro: direct e-mail support, best effort, no contractual SLA
+- Vakt Pro: e-mail support under the [Vakt Pro SLA](https://vakt.norvikops.de/sla) (first response target: 3 business days; security patches for the current release only). The SLA sets targets, not guarantees.

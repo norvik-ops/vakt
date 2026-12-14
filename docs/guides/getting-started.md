@@ -134,8 +134,9 @@ A: Yes. Set `VAKT_AI_PROVIDER=disabled` in `.env` and restart. You can also remo
 A: Settings → Organisation → Members → Invite by email.
 
 **Q: Is there a demo I can try first?**  
-A: Yes — run a local demo with a single command, no sign-up required:
+A: Yes — run a local demo, no sign-up required. The setting is read from `.env`, so add it there and start the stack:
 ```bash
-VAKT_DEMO=true docker compose --profile demo up -d
+echo "VAKT_DEMO=true" >> .env
+docker compose up -d
 ```
 Open [http://localhost](http://localhost) — the login screen shows ready-to-use credentials automatically.

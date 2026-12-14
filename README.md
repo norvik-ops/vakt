@@ -285,11 +285,13 @@ graph TD
     Worker --> DB
 ```
 
-All services run in Docker containers. **No telemetry, no usage tracking, no analytics.** Vakt makes exactly one outbound call of its own, switchable, carrying none of your compliance data — the complete list, with what each one sends, is in [SECURITY.md](SECURITY.md#security-architecture):
+All services run in Docker containers. **No telemetry, no usage tracking, no analytics.** None of the outbound connections carries your compliance data unless you point it at a target yourself. The full list, with what each one sends, is in [SECURITY.md](SECURITY.md#security-architecture). In short:
 
-- `api.norvikops.de` — fetches the next licence key when yours is running out. **Only in the last quarter of the key's life** — about **one call a year** on an annual plan, none in between. Sends the licence token, nothing else. `VAKT_LICENSE_AUTORENEW=false` to switch it off; we then mail you the key. **Community Edition never calls at all.**
+- `registry.ollama.ai` — **on by default:** `ollama-init` downloads the local AI model on `docker compose up`. A plain model download, none of your data. `VAKT_AI_PROVIDER=disabled` turns AI off; to skip the download too, start without the Ollama services (`docker compose up -d --scale ollama=0 --scale ollama-init=0`).
+- `api.norvikops.de` (**Pro only**) — fetches the next licence key when yours is running out. **Only in the last quarter of the key's life** (capped at the last month), daily until the new key arrives — usually **one call a year** on an annual plan, none in between. Sends the licence token, nothing else. `VAKT_LICENSE_AUTORENEW=false` to switch it off; we then mail you the key. **Community Edition never calls at all.**
+- `api.github.com` — update check, **off by default** (`VAKT_UPDATE_CHECK=true`), a plain GET.
 
-Everything else that leaves your network is something you configured yourself: your cloud, your GitHub, your LLM. Turn all the switches off and Vakt makes no outbound connection at all.
+Everything else that leaves your network goes to a target you configured yourself: your SMTP server, webhooks, SIEM/syslog/OpenTelemetry, evidence collectors for your cloud and tools, your identity provider, your own LLM endpoint. With the model download skipped, Pro auto-renewal off and none of those targets configured, Vakt makes no outbound connection at all.
 
 ---
 

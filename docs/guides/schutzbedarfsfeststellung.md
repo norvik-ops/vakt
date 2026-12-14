@@ -7,10 +7,16 @@ bestimmen — die Grundlage jeder BSI-IT-Grundschutz-Modellierung und ISO-Risiko
 **Zielnutzer:** Informationssicherheitsbeauftragte:r (ISB)
 **Dauer:** ~30–60 Minuten für ein Erst-Set von Zielobjekten
 **Modul:** Vakt Comply → BSI-IT-Grundschutz
+**Edition:** Die Schutzbedarfsbewertung selbst (`/vaktcomply/protection-needs`, Schritt 2) gibt
+es in der Community Edition; dort bewerten Sie Ihre Assets aus dem Asset-Inventar. Zielobjekte,
+Vererbung über Zielobjekte, BSI-Modellierung und BSI-Cockpit sind **Pro-Funktionen**
+(BSI-IT-Grundschutz).
 
 ---
 
-## Schritt 1 — Zielobjekte erfassen
+## Schritt 1 — Zielobjekte erfassen (Pro)
+
+Ohne Pro überspringen Sie diesen Schritt und bewerten in Schritt 2 direkt Ihre Assets.
 
 1. Öffnen Sie **Vakt Comply → BSI → Zielobjekte** (`/vaktcomply/bsi/target-objects`).
 2. Legen Sie pro Asset ein Zielobjekt an (z. B. „Fileserver FS-01", „CRM-Anwendung",
@@ -30,7 +36,7 @@ bestimmen — die Grundlage jeder BSI-IT-Grundschutz-Modellierung und ISO-Risiko
 3. Hinterlegen Sie je Bewertung eine kurze **Begründung** (Audit-Nachweis: der Prüfer
    will sehen, *warum* eine Einstufung gewählt wurde).
 
-## Schritt 3 — Vererbung nach dem Maximumprinzip
+## Schritt 3 — Vererbung nach dem Maximumprinzip (Pro)
 
 Vakt wendet das **BSI-Maximumprinzip** an: Ein IT-System erbt den höchsten Schutzbedarf
 aller Geschäftsprozesse, die es unterstützt.
@@ -44,11 +50,11 @@ aller Geschäftsprozesse, die es unterstützt.
 ## Ergebnis
 
 - Jedes Zielobjekt trägt eine begründete CIA-Einstufung.
-- Die Einstufung steuert in der **BSI-Modellierung** (`/vaktcomply/bsi-modeling`), welche
+- **(Pro)** Die Einstufung steuert in der **BSI-Modellierung** (`/vaktcomply/bsi-modeling`), welche
   Bausteine und Anforderungen (Basis / Standard / erhöht) anzuwenden sind.
 - Die Bewertungen fließen als Evidence in den Grundschutz-Check und das Audit-Paket.
 
 ## Nächste Schritte
 
 - [Risiko zu Maßnahme](risiko-zu-massnahme.md) — Risiken zu den hoch eingestuften Objekten behandeln.
-- BSI-Cockpit (`/vaktcomply/bsi/cockpit`) — Umsetzungsgrad je Baustein verfolgen.
+- **(Pro)** BSI-Cockpit (`/vaktcomply/bsi/cockpit`) — Umsetzungsgrad je Baustein verfolgen.
