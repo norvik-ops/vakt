@@ -837,25 +837,18 @@ func (h *Handler) RequestPasswordReset(c echo.Context) error {
 		return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
 	}
 
-	frontendURL := ""
-	smtpHost, smtpPort, smtpUser, smtpPass, smtpFrom := "", "", "", "", ""
+	req := PasswordResetRequest{Email: body.Email}
 	if h.cfg != nil {
-		frontendURL = h.cfg.FrontendURL
-		smtpHost = h.cfg.SMTPHost
-		smtpPort = h.cfg.SMTPPort
-		smtpUser = h.cfg.SMTPUser
-		smtpPass = h.cfg.SMTPPass
-		smtpFrom = h.cfg.SMTPFrom
+		req.FrontendURL = h.cfg.FrontendURL
+		req.SMTPHost = h.cfg.SMTPHost
+		req.SMTPPort = h.cfg.SMTPPort
+		req.SMTPUser = h.cfg.SMTPUser
+		req.SMTPPass = h.cfg.SMTPPass
+		req.SMTPFrom = h.cfg.SMTPFrom
 	}
-
-	if err := h.service.RequestPasswordReset(
-		c.Request().Context(),
-		body.Email,
-		frontendURL,
-		smtpHost, smtpPort, smtpUser, smtpPass, smtpFrom,
-	); err != nil {
-		log.Error().Err(err).Str("email_redacted", logsafe.RedactEmail(body.Email)).Msg("password reset request failed")
-	}
+	// Asynchronous on purpose: the response must not wait for account-dependent
+	// work, otherwise its duration reveals whether the address exists.
+	h.service.StartPasswordReset(c.Request().Context(), req)
 	// Always 200.
 	return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
 }

@@ -6,9 +6,11 @@ package lexware
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog/log"
 
@@ -129,56 +131,14 @@ func (s *Seats) Issue(ctx context.Context, subID, orgName, sendTo, by string) (*
 	if orgName == "" {
 		return nil, ErrOrgNameRequired
 	}
-	st, err := s.State(ctx, subID)
+
+	r, err := s.reserveSeat(ctx, subID, orgName, by)
 	if err != nil {
 		return nil, err
 	}
-	if st.Cancelled {
-		return nil, ErrCancelled
-	}
-
-	// Re-issuing for an organisation that already has a key is always allowed (they
-	// lost it, it expired, they rebuilt). Only a NEW organisation consumes a seat.
-	known := false
-	for _, l := range st.Licences {
-		if l.OrgName == orgName {
-			known = true
-			break
-		}
-	}
-	if !known && st.Free <= 0 {
-		return nil, ErrNoSeatsLeft
-	}
-
-	var product, interval string
-	if err := s.db.QueryRow(ctx,
-		`SELECT product, interval FROM billing_quote_requests WHERE id = $1`, subID).
-		Scan(&product, &interval); err != nil {
-		return nil, err
-	}
-
-	// An end customer's key expires when the MSP's paid period does. Not later: the
-	// MSP bought a year, not a perpetual right to mint keys. Not a fixed 90 days
-	// either — the end customer would then depend on our uptime for something their
-	// MSP already paid for.
-	entitledTo, err := Entitlement(ctx, s.db, subID)
-	if err != nil {
-		return nil, err
-	}
-
-	// The row is created FIRST, so the renewal token exists before the key is signed
-	// — the key's mail has to carry that token, and a key mailed without one would
-	// leave the customer unable to auto-renew, with no way to fix it after the fact.
+	token, entitledTo, interval := r.token, r.entitledTo, r.interval
 	if sendTo == "" {
-		sendTo = st.Email
-	}
-	var token string
-	if err := s.db.QueryRow(ctx, `
-		INSERT INTO billing_licenses (subscription_id, org_name, license_key, expires_at, kind, note)
-		VALUES ($1, $2, '', $3, 'seat', $4)
-		RETURNING renewal_token`,
-		subID, orgName, entitledTo, "issued by "+by).Scan(&token); err != nil {
-		return nil, err
+		sendTo = r.email
 	}
 
 	// ForSeat, because the recipient is the MSP's END CUSTOMER: they paid us nothing,
@@ -208,6 +168,96 @@ func (s *Seats) Issue(ctx context.Context, subID, orgName, sendTo, by string) (*
 		return l, fmt.Errorf("billing: the key was issued but the mail failed: %w", mailErr)
 	}
 	return l, nil
+}
+
+// reserveSeat checks the seat cap and writes the placeholder licence row in ONE
+// transaction, holding a row lock on the subscription.
+//
+// Check-then-insert without that lock was a signing oracle: ten parallel requests
+// against two paid seats all read "one seat free" and all got a signed key. With
+// SELECT … FOR UPDATE every issuance for the same subscription queues behind the
+// previous one, and the count it reads already contains the row the previous one
+// inserted. The key is signed AFTER the commit — signing mails, and a mail must not
+// sit inside a transaction that could still roll back.
+func (s *Seats) reserveSeat(ctx context.Context, subID, orgName, by string) (seatReservation, error) {
+	var r seatReservation
+
+	// An end customer's key expires when the MSP's paid period does. Not later: the
+	// MSP bought a year, not a perpetual right to mint keys. Not a fixed 90 days
+	// either — the end customer would then depend on our uptime for something their
+	// MSP already paid for.
+	//
+	// Read BEFORE the transaction, on purpose: Entitlement takes its own pool
+	// connection. Inside the transaction, every caller queued on the row lock holds a
+	// connection, and the lock holder could wait for a free one forever.
+	//
+	// pgx.ErrNoRows (unpaid or cancelled) is decided below, under the lock, so the
+	// caller still gets ErrCancelled rather than a generic "not found".
+	var entErr error
+	r.entitledTo, entErr = Entitlement(ctx, s.db, subID)
+	if entErr != nil && !errors.Is(entErr, pgx.ErrNoRows) {
+		return r, entErr
+	}
+
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return r, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var quantity int
+	var cancelled *time.Time
+	if err := tx.QueryRow(ctx, `
+		SELECT quantity, interval, email, cancelled_at
+		  FROM billing_quote_requests
+		 WHERE id = $1 AND status = 'paid'
+		   FOR UPDATE`, subID).Scan(&quantity, &r.interval, &r.email, &cancelled); err != nil {
+		return r, ErrNoSuchSubscription
+	}
+	if cancelled != nil {
+		return r, ErrCancelled
+	}
+	if entErr != nil {
+		return r, ErrNoSuchSubscription
+	}
+
+	// A seat is an ORGANISATION, not a key (same rule as State). Re-issuing for an
+	// organisation that already holds a key is always allowed (they lost it, it
+	// expired, they rebuilt). Only a NEW organisation consumes a seat.
+	var used int
+	var known bool
+	if err := tx.QueryRow(ctx, `
+		SELECT COUNT(DISTINCT org_name), COALESCE(bool_or(org_name = $2), false)
+		  FROM billing_licenses WHERE subscription_id = $1`, subID, orgName).Scan(&used, &known); err != nil {
+		return r, err
+	}
+	if !known && used >= quantity {
+		return r, ErrNoSeatsLeft
+	}
+
+	// The row is created FIRST, so the renewal token exists before the key is signed
+	// — the key's mail has to carry that token, and a key mailed without one would
+	// leave the customer unable to auto-renew, with no way to fix it after the fact.
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO billing_licenses (subscription_id, org_name, license_key, expires_at, kind, note)
+		VALUES ($1, $2, '', $3, 'seat', $4)
+		RETURNING renewal_token`,
+		subID, orgName, r.entitledTo, "issued by "+by).Scan(&r.token); err != nil {
+		return r, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return r, err
+	}
+	return r, nil
+}
+
+// seatReservation is what reserveSeat committed: the placeholder row's renewal token
+// plus what signing the key needs.
+type seatReservation struct {
+	token      string
+	entitledTo time.Time
+	interval   string
+	email      string
 }
 
 // Revoke stops renewals for one licence.

@@ -60,6 +60,19 @@ type Service struct {
 	// is constant-time regardless of whether the user exists — closing the
 	// timing side-channel that allowed user enumeration (S87-3, F-05, CWE-208).
 	dummyBcryptHash []byte
+	// resetMailer delivers the password-reset mail. It defaults to
+	// sendPasswordResetEmail; tests swap it for a recorder so the async
+	// delivery path can be verified without an SMTP server.
+	resetMailer resetMailerFunc
+	// resetLookups and resetSends bound the background password-reset work,
+	// split by phase so pool capacity reveals nothing about accounts (see
+	// StartPasswordReset). resetTimeout bounds one request end to end.
+	resetLookups chan struct{}
+	resetSends   chan struct{}
+	resetTimeout time.Duration
+	// resetLookupOverride replaces resetLookup when set. Test seam only, used
+	// to prove that a panicking lookup still releases its pool slot.
+	resetLookupOverride func(ctx context.Context, email string) (userID string, send bool, err error)
 }
 
 // WithFailOpenOnRedisOutage flips the lockout-check behaviour to "fail
@@ -148,6 +161,10 @@ func NewService(db *pgxpool.Pool, redisClient *redis.Client, key paseto.V4Symmet
 		denyFall:        &denyListFallback{db: db},
 		dummyBcryptHash: newDummyBcryptHash(),
 		ipLockoutMax:    ipLockoutSecondaryFailMax,
+		resetMailer:     sendPasswordResetEmail,
+		resetLookups:    make(chan struct{}, resetMaxLookups),
+		resetSends:      make(chan struct{}, resetMaxSends),
+		resetTimeout:    resetDeliveryTimeout,
 	}
 }
 

@@ -21,6 +21,7 @@ import (
 //   - quote-request  : anyone may ask for a quote. Rate-limited + honeypot; it
 //     only writes a row and mails the seller. It cannot create an invoice.
 //   - approve        : guarded by a 32-byte token checked against a stored hash.
+//     GET only renders a confirmation page; the POST from its form approves.
 //   - lexware/webhook: Lexware has no static source IP. The payload is treated as
 //     an untrusted hint and every claim in it is re-checked against the Lexware
 //     API before a key is issued (see Handler.Webhook).
@@ -64,7 +65,10 @@ func Register(g *echo.Group, h *Handler, corsOrigins []string) {
 	g.OPTIONS("/billing/quote-request", func(c echo.Context) error {
 		return c.NoContent(http.StatusNoContent)
 	}, cors)
+	// GET zeigt nur die Bestätigungsseite, erst der POST (Token im Formular-Body) gibt
+	// frei — Linkscanner im Postfach rufen GET auf (handler.go, Approve).
 	g.GET("/billing/quote-request/:id/approve", h.Approve)
+	g.POST("/billing/quote-request/:id/approve", h.ApproveConfirm)
 
 	// Rate-limit the webhook (R1-SA10-V4). A well-formed payment.changed event
 	// spawns an outbound Lexware PaymentStatus call (Handler.settle), so an

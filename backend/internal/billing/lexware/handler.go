@@ -109,7 +109,8 @@ type quoteRequestInput struct {
 // It deliberately does NOT create an invoice. A public endpoint that mints
 // finalized invoices under our tax number would let anyone flood the books with
 // junk — and an invoice, once finalized, cannot be un-finalized through the API.
-// Instead we store the request and mail a one-click approval link to the seller.
+// Instead we store the request and mail an approval link to the seller (it opens a
+// confirmation page; only its POST approves, see Approve).
 func (h *Handler) RequestQuote(c echo.Context) error {
 	var in quoteRequestInput
 	if err := c.Bind(&in); err != nil {
@@ -361,10 +362,10 @@ func sellerNotification(link string, in quoteRequestInput) (subject, body string
   Laufzeit       : %s
   Anmerkung      : %s
 
-Prüfe kurz, ob das eine echte Firma ist. Wenn ja, hier klicken — das legt den
-Kontakt in Lexware an, erstellt eine FINALISIERTE Rechnung, schickt sie dem
-Kunden mit einem vorläufigen Lizenzschlüssel (%s) und ist nicht mehr
-rückgängig zu machen:
+Prüfe kurz, ob das eine echte Firma ist. Der Link öffnet eine Bestätigungsseite.
+Erst „Jetzt freigeben“ dort legt den Kontakt in Lexware an, erstellt eine
+FINALISIERTE Rechnung, schickt sie dem Kunden mit einem
+vorläufigen Lizenzschlüssel (%s) und ist nicht mehr rückgängig zu machen:
 
 %s
 
@@ -404,31 +405,61 @@ func intervalLabel(interval string) string {
 
 // ── 2. Seller approves: create contact + invoice, send it with a trial key ────
 
-// Approve is reached from the one-click link in the notification mail.
+// Approve is reached from the link in the notification mail. It only SHOWS what would
+// be approved and a button; it changes nothing.
 //
-// Guarded by a 32-byte token compared in constant time against a stored hash.
-// It is idempotent: a second click on an already-approved request returns the
-// same answer instead of issuing a second invoice — mail clients prefetch links,
-// and an accidental double-invoice is a real-world annoyance for the customer.
+// A GET must not be the irreversible step: link scanners in the seller's mailbox
+// (Safe Links, spam filters) and mail-client prefetching fetch links on their own. A
+// one-click GET let any of them finalise a Lexware invoice and mail a key for an order
+// no human had looked at — the manual "is this a real company?" check was gone. The
+// approval itself is ApproveConfirm (POST), and reloading this page triggers nothing.
 func (h *Handler) Approve(c echo.Context) error {
 	id := c.Param("id")
 	token := c.QueryParam("token")
 	if id == "" || token == "" {
 		return renderApprovePage(c, http.StatusBadRequest, linkErrorPage())
 	}
-
 	ctx := c.Request().Context()
+	if code, ok := h.checkApprovalToken(ctx, id, token); !ok {
+		return renderApprovePage(c, code, linkErrorPage())
+	}
 
-	var storedHash string
-	if err := h.db.QueryRow(ctx,
-		`SELECT approval_token_hash FROM billing_quote_requests WHERE id = $1`, id).
-		Scan(&storedHash); err != nil {
+	var (
+		status, company, email, product, interval string
+		quantity, discount                        int
+		isFree                                    bool
+	)
+	if err := h.db.QueryRow(ctx, `
+		SELECT status, company_name, email, product, interval, quantity, discount_percent, is_free
+		  FROM billing_quote_requests WHERE id = $1`, id).
+		Scan(&status, &company, &email, &product, &interval, &quantity, &discount, &isFree); err != nil {
 		return renderApprovePage(c, http.StatusNotFound, linkErrorPage())
 	}
-	sum := sha256.Sum256([]byte(token))
-	if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(sum[:])), []byte(storedHash)) != 1 {
-		log.Warn().Str("request_id", id).Msg("billing: approval token mismatch")
-		return renderApprovePage(c, http.StatusForbidden, linkErrorPage())
+	if status != "requested" {
+		return renderApprovePage(c, http.StatusOK, approvePageFor(h.notClaimable(ctx, id)))
+	}
+	return renderApprovePage(c, http.StatusOK,
+		confirmPageFor(token, company, email, product, interval, quantity, discount, isFree))
+}
+
+// ApproveConfirm is the button on the confirmation page: it performs the approval.
+//
+// The token travels in the form BODY, not in the URL — this is what a scanner that
+// only follows links cannot send. The token is also the CSRF protection: a foreign
+// site cannot post a token it does not know, and it is compared in constant time
+// against the stored hash like before.
+//
+// It is idempotent: a second POST (double click, back button, two tabs) finds the
+// request no longer "requested" and creates nothing (claim.go).
+func (h *Handler) ApproveConfirm(c echo.Context) error {
+	id := c.Param("id")
+	token := c.Request().PostFormValue("token")
+	if id == "" || token == "" {
+		return renderApprovePage(c, http.StatusBadRequest, linkErrorPage())
+	}
+	ctx := c.Request().Context()
+	if code, ok := h.checkApprovalToken(ctx, id, token); !ok {
+		return renderApprovePage(c, code, linkErrorPage())
 	}
 
 	// Leer: der Mail-Link kennt keinen gewaehlten Kontakt — heutiges Auto-Verhalten.
@@ -442,6 +473,23 @@ func (h *Handler) Approve(c echo.Context) error {
 	// 200, nicht 5xx: Diese Seite liest ein MENSCH. Cloudflare ersetzt 5xx durch seine
 	// eigene "Bad gateway"-Seite.
 	return renderApprovePage(c, http.StatusOK, approvePageFor(res))
+}
+
+// checkApprovalToken compares the token in constant time against the stored hash. The
+// returned status code is for the error page; ok=false always means "link invalid".
+func (h *Handler) checkApprovalToken(ctx context.Context, id, token string) (int, bool) {
+	var storedHash string
+	if err := h.db.QueryRow(ctx,
+		`SELECT approval_token_hash FROM billing_quote_requests WHERE id = $1`, id).
+		Scan(&storedHash); err != nil {
+		return http.StatusNotFound, false
+	}
+	sum := sha256.Sum256([]byte(token))
+	if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(sum[:])), []byte(storedHash)) != 1 {
+		log.Warn().Str("request_id", id).Msg("billing: approval token mismatch")
+		return http.StatusForbidden, false
+	}
+	return http.StatusOK, true
 }
 
 // ApproveResult is what a human needs to know afterwards. It is deliberately not an
@@ -827,35 +875,63 @@ func (h *Handler) settle(ctx context.Context, invoiceID string) {
 	// became recurring: a subscription is paid many times, so "status = 'approved'"
 	// stopped being a usable guard after the first cycle. The invoice is the thing
 	// that is paid exactly once.
+	//
+	// Claim, key and cycle land in ONE transaction. Before, the invoice was marked
+	// paid first and the key issued afterwards: any abort in between (DB error,
+	// a deploy killing this goroutine, a signing failure) left a paid invoice with no
+	// full key — and nothing ever looked again, because the poller only asks about
+	// OPEN invoices. Now an abort rolls the claim back, the invoice stays open, and
+	// the next poll (PollPayments, every 30 min) or webhook settles it. A second
+	// settle running at the same time waits on the row lock and then finds the
+	// invoice paid. The mail goes out only after the commit: a key we did not store
+	// is never sent.
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		log.Error().Err(err).Str("invoice_id", invoiceID).
+			Msg("billing: settle could not start a transaction — the next poll retries")
+		return
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
 	var subID string
 	var periodEnd time.Time
-	err = h.db.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		UPDATE billing_invoices
 		   SET status = 'paid', paid_at = NOW()
 		 WHERE lexware_invoice_id = $1 AND status = 'open'
 		RETURNING subscription_id, period_end`, invoiceID).
 		Scan(&subID, &periodEnd)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		// No row claimed: either already settled (webhook replay, poller overlap)
 		// or the invoice belongs to no subscription at all — someone paid a manual
 		// invoice that has nothing to do with Vakt. Neither is an error.
 		return
 	}
+	if err != nil {
+		log.Error().Err(err).Str("invoice_id", invoiceID).
+			Msg("billing: settle could not claim the invoice — the next poll retries")
+		return
+	}
+
+	// Ab hier heißt jeder Abbruch: Die Rechnung bleibt offen, der nächste Lauf holt
+	// nach. Laut loggen, damit ein wiederkehrender Fehler auffällt.
+	abort := func(err error, msg string) {
+		log.Error().Err(err).Str("invoice_id", invoiceID).Str("subscription_id", subID).
+			Msg("billing: CRITICAL — " + msg + " — Rechnung bleibt offen, der naechste Abgleich versucht es erneut")
+	}
 
 	var company, email, interval, product string
-	if err := h.db.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		SELECT company_name, email, interval, product
 		  FROM billing_quote_requests WHERE id = $1`, subID).
 		Scan(&company, &email, &interval, &product); err != nil {
-		log.Error().Err(err).Str("invoice_id", invoiceID).Str("subscription_id", subID).
-			Msg("billing: CRITICAL — invoice paid but its subscription could not be read")
+		abort(err, "invoice paid but its subscription could not be read")
 		return
 	}
 
 	plan, err := PlanFor(product, interval)
 	if err != nil {
-		log.Error().Err(err).Str("subscription_id", subID).
-			Msg("billing: CRITICAL — payment settled for a plan that no longer exists")
+		abort(err, "payment settled for a plan that no longer exists")
 		return
 	}
 
@@ -864,12 +940,11 @@ func (h *Handler) settle(ctx context.Context, invoiceID string) {
 	// VAKT_LICENSE_TOKEN they already put in their .env, and their auto-renewal would
 	// stop working the moment they paid us. Reuse it.
 	var renewalToken string
-	if err := h.db.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		SELECT renewal_token FROM billing_licenses
 		 WHERE subscription_id = $1 AND org_name = $2
 		 ORDER BY created_at ASC LIMIT 1`, subID, company).Scan(&renewalToken); err != nil {
-		log.Error().Err(err).Str("subscription_id", subID).
-			Msg("billing: CRITICAL — paid subscription has no licence row to renew")
+		abort(err, "paid subscription has no licence row to renew")
 		return
 	}
 
@@ -879,46 +954,47 @@ func (h *Handler) settle(ctx context.Context, invoiceID string) {
 	// staying up.
 	entitledTo := periodEnd.AddDate(0, 0, plan.GraceDays)
 
-	key, mailErr := h.issuer.IssueUntil(
-		licensing.ForLicence(renewalToken, company, email, interval), entitledTo, nil, "")
-	if key == "" {
-		log.Error().Err(mailErr).Str("invoice_id", invoiceID).
-			Msg("billing: CRITICAL — payment settled but license key could not be signed")
+	licence := licensing.ForLicence(renewalToken, company, email, interval)
+	key, err := h.issuer.SignUntil(licence, entitledTo)
+	if err != nil || key == "" {
+		abort(err, "payment settled but license key could not be signed")
 		return
 	}
 
 	// The new key and the next billing date land together. next_invoice_at is set
 	// HERE and nowhere else: an invoice is only ever raised for a customer whose
 	// previous one was paid.
-	// R1-W4A-N1: Diese beiden Schreibvorgaenge SIND „cycle advanced". Ihr
-	// Fehler wurde geloggt und danach unten trotzdem „payment settled, full
-	// license key issued, cycle advanced" gemeldet — die Zeile, die man im Log
-	// sucht, wenn man wissen will, ob eine Zahlung sauber durchlief. Ohne
-	// next_invoice_at wird nie wieder eine Rechnung gestellt; ohne die zweite
-	// Zeile zaehlt der Platz weiter als Testlizenz.
-	cycleAdvanced := true
-	if _, err := h.db.Exec(ctx, `
+	if _, err := tx.Exec(ctx, `
 		UPDATE billing_quote_requests
 		   SET status = 'paid', paid_at = COALESCE(paid_at, NOW()),
 		       license_key = $2, next_invoice_at = $3
 		 WHERE id = $1`, subID, key, plan.NextInvoiceAt(periodEnd)); err != nil {
-		cycleAdvanced = false
-		log.Error().Err(err).Str("invoice_id", invoiceID).Str("subscription_id", subID).
-			Msg("billing: CRITICAL — Zahlung verbucht, aber next_invoice_at NICHT gesetzt: fuer dieses Abo wird nie wieder eine Rechnung gestellt")
+		abort(err, "next_invoice_at could not be set")
+		return
 	}
 
 	// Same licence, upgraded from trial to full. NOT a second row: that would count
 	// as a second seat and show a one-seat customer as "2 / 1 used".
-	if _, err := h.db.Exec(ctx, `
+	if _, err := tx.Exec(ctx, `
 		UPDATE billing_licenses
 		   SET license_key = $2, expires_at = $3, kind = 'full', note = 'issued on payment'
 		 WHERE renewal_token = $1::uuid`,
 		renewalToken, key, entitledTo); err != nil {
-		cycleAdvanced = false
-		log.Error().Err(err).Str("subscription_id", subID).
-			Msg("billing: CRITICAL — Schluessel ausgestellt, aber die Lizenzzeile NICHT aktualisiert: der Platz zaehlt weiter als Testlizenz")
+		abort(err, "licence row could not be upgraded to the full key")
+		return
 	}
 
+	if err := tx.Commit(ctx); err != nil {
+		abort(err, "settle transaction could not be committed")
+		return
+	}
+
+	// Spur für den Fall, dass der Prozess zwischen Commit und Mail stirbt: Dann steht
+	// diese Zeile im Log, aber keine Erfolgs- oder Fehlerzeile danach. Der Schlüssel ist
+	// gespeichert (Panel „Schlüssel erneut senden", Autorenew holt ihn selbst).
+	log.Info().Str("invoice_id", invoiceID).Str("subscription_id", subID).
+		Msg("billing: Vollschluessel gespeichert, Mail wird jetzt versendet")
+	mailErr := h.issuer.SendLicence(licence, key, entitledTo)
 	if mailErr != nil {
 		log.Error().Err(mailErr).Str("invoice_id", invoiceID).
 			Msg("billing: CRITICAL — key issued but mail failed. Send it manually from the DB.")
@@ -951,14 +1027,6 @@ func (h *Handler) settle(ctx context.Context, invoiceID string) {
 		}
 	}
 
-	if !cycleAdvanced {
-		log.Error().
-			Str("invoice_id", invoiceID).
-			Str("subscription_id", subID).
-			Str("email_redacted", logsafe.RedactEmail(email)).
-			Msg("billing: CRITICAL — Zahlung eingegangen und Schluessel gemailt, aber der Abrechnungszyklus wurde NICHT fortgeschrieben. Von Hand nachziehen.")
-		return
-	}
 	log.Info().
 		Str("invoice_id", invoiceID).
 		Str("subscription_id", subID).

@@ -7,15 +7,21 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/smtp"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/matharnica/vakt/internal/shared/logsafe"
 	"github.com/matharnica/vakt/internal/shared/mailhdr"
+	"github.com/matharnica/vakt/internal/shared/safego"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -32,36 +38,172 @@ const (
 	resetThrottleTTL = time.Hour
 )
 
+// Background reset work is bounded twice, and the two bounds are split on
+// purpose (see StartPasswordReset):
+//   - resetMaxLookups caps goroutines in the lookup phase (user lookup and
+//     per-address throttle). That phase costs about the same for known and
+//     unknown addresses, so a full pool says nothing about any account.
+//   - resetMaxSends caps concurrent SMTP deliveries. Only known, unthrottled
+//     addresses get here, and each address at most resetThrottleMax times per
+//     hour, so filling these slots needs many real accounts.
+//
+// resetDeliveryTimeout bounds one request end to end; the SMTP client honours
+// it as a hard connection deadline, so a hanging mail server frees its slot.
+const (
+	resetMaxLookups      = 256
+	resetMaxSends        = 32
+	resetDeliveryTimeout = 30 * time.Second
+	resetDialTimeout     = 10 * time.Second
+)
+
+// resetDropped counts reset requests dropped because a pool was full. Read it
+// with PasswordResetDropped.
+var resetDropped atomic.Int64
+
+// PasswordResetDropped reports how many password-reset requests were dropped
+// since process start because the lookup or the delivery pool was full.
+func PasswordResetDropped() int64 { return resetDropped.Load() }
+
+// resetMailerFunc delivers one password-reset mail and must stop when ctx ends.
+type resetMailerFunc func(ctx context.Context, host, port, user, pass, from, to, resetLink, lang string) error
+
+// PasswordResetRequest carries everything one background reset delivery needs.
+type PasswordResetRequest struct {
+	Email       string
+	FrontendURL string
+	SMTPHost    string
+	SMTPPort    string
+	SMTPUser    string
+	SMTPPass    string
+	SMTPFrom    string
+}
+
+// StartPasswordReset runs the password reset in the background and returns at
+// once, without reporting anything about the address.
+//
+// SECURITY (user enumeration via response time): the synchronous flow answered
+// an unknown address in ~2 ms but a known one only after the token insert and
+// the SMTP round-trip (~0.8 s measured). Both answers had the same body, the
+// duration still told an attacker whether the account exists. Taking all
+// account-dependent work off the request path makes the response identical in
+// status, body AND timing for both cases.
+//
+// SECURITY (pool capacity as oracle): a delivery slot is taken only after the
+// lookup, for the SMTP part alone. If one pool covered lookup and send, known
+// addresses would hold slots long and unknown ones briefly, and an attacker
+// could read account existence from whether his own reset mail is dropped.
+//
+// The work runs on a context detached from the request (the client may hang up
+// right after the 200) but bounded by s.resetTimeout. Full pools drop the
+// request with a warning instead of blocking — blocking would put the timing
+// signal right back.
+func (s *Service) StartPasswordReset(ctx context.Context, req PasswordResetRequest) {
+	if !tryAcquire(s.resetLookups) {
+		resetDropped.Add(1)
+		log.Warn().Str("phase", "lookup").Msg("password reset: pool full, request dropped")
+		return
+	}
+	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.resetTimeout)
+	safego.Run(bg, "auth.password_reset.deliver", func(ctx context.Context) error {
+		defer cancel()
+		// Release the lookup slot exactly once: early on the normal path (before
+		// the account-dependent delivery) and via defer on a panic, which
+		// safego recovers — without the defer each panic would leak a slot.
+		var releaseOnce sync.Once
+		releaseLookup := func() { releaseOnce.Do(func() { <-s.resetLookups }) }
+		defer releaseLookup()
+		lookup := s.resetLookup
+		if s.resetLookupOverride != nil {
+			lookup = s.resetLookupOverride
+		}
+		userID, send, err := lookup(ctx, req.Email)
+		releaseLookup() // release before the account-dependent delivery
+		if err != nil {
+			log.Error().Err(err).Msg("password reset: lookup failed")
+			return nil
+		}
+		if !send {
+			return nil
+		}
+		if err := s.resetDeliver(ctx, userID, req); err != nil {
+			log.Error().Err(err).Msg("password reset: delivery failed")
+		}
+		return nil
+	})
+}
+
+// tryAcquire takes a slot from pool without blocking.
+func tryAcquire(pool chan struct{}) bool {
+	select {
+	case pool <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
 // RequestPasswordReset generates a reset token for the given email address and
 // sends it via SMTP. If the email is not found in the DB the function returns
 // nil without error — callers must not distinguish found/not-found.
+//
+// It is synchronous and its duration depends on whether the account exists;
+// request handlers must call StartPasswordReset instead.
 func (s *Service) RequestPasswordReset(ctx context.Context, email, frontendURL, smtpHost, smtpPort, smtpUser, smtpPass, smtpFrom string) error {
+	userID, send, err := s.resetLookup(ctx, email)
+	if err != nil || !send {
+		return err
+	}
+	return s.resetDeliver(ctx, userID, PasswordResetRequest{
+		Email: email, FrontendURL: frontendURL,
+		SMTPHost: smtpHost, SMTPPort: smtpPort, SMTPUser: smtpUser, SMTPPass: smtpPass, SMTPFrom: smtpFrom,
+	})
+}
+
+// resetLookup resolves the active user for email and applies the per-address
+// throttle. send is false for an unknown address and for a throttled one.
+func (s *Service) resetLookup(ctx context.Context, email string) (userID string, send bool, err error) {
+	if s.db == nil {
+		return "", false, errors.New("password reset: no database configured")
+	}
 	// Look up user — no error if not found (avoid enumeration).
-	var userID string
-	err := s.db.QueryRow(ctx,
+	err = s.db.QueryRow(ctx,
 		`SELECT id::text FROM users WHERE email = $1 AND is_active = TRUE`, email,
 	).Scan(&userID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return "", false, nil
 	}
 	if err != nil {
-		return fmt.Errorf("lookup user: %w", err)
+		return "", false, fmt.Errorf("lookup user: %w", err)
 	}
 
 	// Per-email throttle: suppress emails silently once the limit is reached.
 	// Fail-open: if Redis is unavailable the request proceeds normally.
 	throttleKey := "reset_req:" + email
-	if cnt, incrErr := s.redis.Incr(ctx, throttleKey).Result(); incrErr == nil {
+	if s.redis == nil {
+		log.Warn().Msg("password reset: redis throttle not configured, failing open")
+	} else if cnt, incrErr := s.redis.Incr(ctx, throttleKey).Result(); incrErr == nil {
 		if cnt == 1 {
 			_ = s.redis.Expire(ctx, throttleKey, resetThrottleTTL).Err()
 		}
 		if cnt > resetThrottleMax {
 			log.Warn().Str("email_redacted", logsafe.RedactEmail(email)).Msg("password reset: per-email rate limit reached, suppressing")
-			return nil
+			return "", false, nil
 		}
 	} else {
 		log.Warn().Err(incrErr).Msg("password reset: redis throttle unavailable, failing open")
 	}
+	return userID, true, nil
+}
+
+// resetDeliver mints the reset token and mails it, holding a delivery slot for
+// the duration. A full pool drops the delivery before any token is stored.
+func (s *Service) resetDeliver(ctx context.Context, userID string, req PasswordResetRequest) error {
+	if !tryAcquire(s.resetSends) {
+		resetDropped.Add(1)
+		log.Warn().Str("phase", "send").Msg("password reset: pool full, request dropped")
+		return nil
+	}
+	defer func() { <-s.resetSends }()
 
 	// Generate 32 cryptographically random bytes as the raw token.
 	raw := make([]byte, 32)
@@ -74,12 +216,11 @@ func (s *Service) RequestPasswordReset(ctx context.Context, email, frontendURL, 
 	hash := sha256.Sum256([]byte(rawHex))
 	tokenHash := hex.EncodeToString(hash[:])
 
-	_, err = s.db.Exec(ctx, `
+	if _, err := s.db.Exec(ctx, `
 		INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
 		VALUES ($1::uuid, $2, now() + interval '1 hour')`,
 		userID, tokenHash,
-	)
-	if err != nil {
+	); err != nil {
 		return fmt.Errorf("insert reset token: %w", err)
 	}
 
@@ -91,9 +232,13 @@ func (s *Service) RequestPasswordReset(ctx context.Context, email, frontendURL, 
 	}
 
 	// Send email — non-fatal if SMTP fails (log and return nil).
-	resetLink := frontendURL + "/auth/reset-password?token=" + rawHex
-	if err := sendPasswordResetEmail(smtpHost, smtpPort, smtpUser, smtpPass, smtpFrom, email, resetLink, lang); err != nil {
-		log.Error().Err(err).Str("email_redacted", logsafe.RedactEmail(email)).Msg("password reset: send email failed")
+	resetLink := req.FrontendURL + "/auth/reset-password?token=" + rawHex
+	mailer := s.resetMailer
+	if mailer == nil {
+		mailer = sendPasswordResetEmail
+	}
+	if err := mailer(ctx, req.SMTPHost, req.SMTPPort, req.SMTPUser, req.SMTPPass, req.SMTPFrom, req.Email, resetLink, lang); err != nil {
+		log.Error().Err(err).Str("email_redacted", logsafe.RedactEmail(req.Email)).Msg("password reset: send email failed")
 	}
 	return nil
 }
@@ -171,7 +316,7 @@ func (s *Service) AdminIssuePasswordReset(ctx context.Context, email, orgID, fro
 		lang = "de"
 	}
 	resetLink := frontendURL + "/auth/reset-password?token=" + rawHex
-	if serr := sendPasswordResetEmail(smtpHost, smtpPort, smtpUser, smtpPass, smtpFrom, email, resetLink, lang); serr != nil {
+	if serr := sendPasswordResetEmail(ctx, smtpHost, smtpPort, smtpUser, smtpPass, smtpFrom, email, resetLink, lang); serr != nil {
 		log.Error().Err(serr).Str("email_redacted", logsafe.RedactEmail(email)).Msg("admin password reset: send email failed")
 		return userID, false, nil
 	}
@@ -344,8 +489,15 @@ func resetEmailContent(lang string) (subject, bodyTemplate string) {
 	}
 }
 
-// sendPasswordResetEmail delivers a plain-text reset email via stdlib net/smtp.
-func sendPasswordResetEmail(host, port, user, pass, from, to, resetLink, lang string) error {
+// sendPasswordResetEmail delivers a plain-text reset email via net/smtp.
+//
+// smtp.SendMail has no context, so a mail server that accepts the connection
+// and then never answers would block forever. This sender dials with ctx, sets
+// the ctx deadline on the connection and closes it when ctx ends, so every
+// SMTP step returns once the deadline passes. Protocol flow matches SendMail:
+// STARTTLS when offered, PLAIN auth when credentials are set (PlainAuth itself
+// refuses an unencrypted non-localhost connection).
+func sendPasswordResetEmail(ctx context.Context, host, port, user, pass, from, to, resetLink, lang string) error {
 	if host == "" {
 		return fmt.Errorf("SMTP host not configured")
 	}
@@ -355,20 +507,66 @@ func sendPasswordResetEmail(host, port, user, pass, from, to, resetLink, lang st
 	if port == "" {
 		port = "25"
 	}
+	// Envelope addresses go straight into SMTP commands; SendMail rejected
+	// CR/LF there, so this sender does too.
+	if strings.ContainsAny(from, "\r\n") || strings.ContainsAny(to, "\r\n") {
+		return errors.New("smtp: address contains CR or LF")
+	}
 
 	subject, bodyTpl := resetEmailContent(lang)
 	body := fmt.Sprintf(bodyTpl, resetLink)
-
 	headers := fmt.Sprintf(
 		"From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n",
 		mailhdr.Sanitize(from), mailhdr.Sanitize(to), mailhdr.Sanitize(subject),
 	)
-	msg := []byte(headers + body)
-	addr := host + ":" + port
 
-	if user != "" && pass != "" {
-		auth := smtp.PlainAuth("", user, pass, host)
-		return smtp.SendMail(addr, auth, from, []string{to}, msg)
+	dialer := net.Dialer{Timeout: resetDialTimeout}
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, port))
+	if err != nil {
+		return fmt.Errorf("smtp dial: %w", err)
 	}
-	return smtp.SendMail(addr, nil, from, []string{to}, msg)
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if dl, ok := ctx.Deadline(); ok {
+		if err := conn.SetDeadline(dl); err != nil {
+			_ = conn.Close()
+			return fmt.Errorf("smtp deadline: %w", err)
+		}
+	}
+
+	c, err := smtp.NewClient(conn, host)
+	if err != nil {
+		_ = conn.Close()
+		return fmt.Errorf("smtp client: %w", err)
+	}
+	defer func() { _ = c.Close() }()
+
+	if ok, _ := c.Extension("STARTTLS"); ok {
+		if err := c.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
+			return fmt.Errorf("smtp starttls: %w", err)
+		}
+	}
+	if user != "" && pass != "" {
+		if err := c.Auth(smtp.PlainAuth("", user, pass, host)); err != nil {
+			return fmt.Errorf("smtp auth: %w", err)
+		}
+	}
+	if err := c.Mail(from); err != nil {
+		return fmt.Errorf("smtp MAIL: %w", err)
+	}
+	if err := c.Rcpt(to); err != nil {
+		return fmt.Errorf("smtp RCPT: %w", err)
+	}
+	wc, err := c.Data()
+	if err != nil {
+		return fmt.Errorf("smtp DATA: %w", err)
+	}
+	if _, err := wc.Write([]byte(headers + body)); err != nil {
+		_ = wc.Close()
+		return fmt.Errorf("smtp write: %w", err)
+	}
+	if err := wc.Close(); err != nil {
+		return fmt.Errorf("smtp close data: %w", err)
+	}
+	return c.Quit()
 }
