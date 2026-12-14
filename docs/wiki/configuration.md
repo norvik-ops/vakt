@@ -392,7 +392,11 @@ Self-Hosted-Instanzen laufen standardmäßig als **Community Edition** (kostenlo
 > **Die Community Edition telefoniert in keinem Fall nach Hause.** Sie braucht keinen Schlüssel.
 >
 > Die vollständige Liste **aller** ausgehenden Verbindungen (auch derer, die nicht zu uns gehen) steht
-> in `SECURITY.md` — und du kannst sie im Quellcode nachprüfen.
+> in `SECURITY.md` — und du kannst sie im Quellcode nachprüfen. Dazu gehört der Download des
+> KI-Modells von `registry.ollama.ai` durch `ollama-init` (standardmäßig an, keine Kundendaten;
+> ohne Download starten: `docker compose up -d --scale ollama=0 --scale ollama-init=0`) und alle
+> Ziele, die du selbst einrichtest (SMTP, Webhooks, SIEM/Syslog, Evidence-Collectors, eigener
+> KI-Endpunkt).
 
 
 **Beispiel:**
@@ -404,7 +408,7 @@ VAKT_LICENSE_KEY=eyJ0aWVyIjoicHJvIn0.signatur...
 
 **Manuelle Aktivierung:** Key unter **Einstellungen → Lizenz → License Key eingeben → Aktivieren** eintragen. Nur Admin-Benutzer haben Zugriff.
 
-**Testphase:** Der Kauf über Polar startet mit einer 30-tägigen kostenlosen Testphase. Während des Trials ist der Key ~45 Tage gültig (30 Tage Trial + Puffer für die manuelle Aktivierung). Wandelt sich die Testphase in ein bezahltes Abo um, wird automatisch ein Key mit voller Laufzeit ausgestellt und per Mail zugeschickt; kündigst du vor Trial-Ende, läuft der Key einfach aus.
+**Kauf und vorläufiger Schlüssel:** Pro wird über das Bestellformular auf [vakt.norvikops.de/angebot](https://vakt.norvikops.de/angebot) auf Rechnung gekauft (Zahlung per Überweisung). Eine kostenlose Testphase gibt es nicht. Nach Prüfung der Bestellung kommen Rechnung und ein **vorläufiger Schlüssel** per Mail, in der Regel innerhalb eines Werktags. Der vorläufige Schlüssel gilt 45 Tage (Jahreslizenz) bzw. 14 Tage (Monatslizenz) und überbrückt das Zahlungsziel. Sobald die Zahlung eingegangen ist, kommt automatisch der Schlüssel für die volle gebuchte Laufzeit per Mail.
 
 **Laufzeit & Auto-Renewal:** Pro-Keys haben ein Ablaufdatum (35 Tage bei Monatsabo, 395 Tage bei Jahresabo). **Standard:** Die Instanz holt den nächsten Key selbst von `api.norvikops.de`, nur im letzten Viertel der Laufzeit (höchstens im letzten Monat) — eine ausgehende Verbindung, siehe Datenschutz-Hinweis unten. **Mit `VAKT_LICENSE_AUTORENEW=false`:** Nach jeder Verlängerung kommt der Key per Mail — unter **Einstellungen → Lizenz** eintragen, keine ausgehende Verbindung nötig.
 

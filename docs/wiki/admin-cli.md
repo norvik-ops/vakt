@@ -6,17 +6,11 @@ Das `vakt-admin`-Binary läuft direkt gegen die PostgreSQL-DB einer Vakt-Instanz
 
 ## Installation
 
-Das Binary ist Teil des Backend-Builds:
-
-```bash
-cd backend && go build -o vakt-admin ./cmd/admin
-```
-
-Im Docker-Image liegt es unter `/usr/local/bin/vakt-admin` und kann via `docker compose exec` aufgerufen werden:
-
-```bash
-docker compose exec api vakt-admin health-check
-```
+> **Hinweis (2026-12-13): Das Werkzeug wird derzeit nicht ausgeliefert.** Das Docker-Image enthält
+> nur `api`, `worker`, `migrate` und `healthcheck` (siehe `backend/Dockerfile`), und der Quellcode
+> von `cmd/admin` ist nicht im öffentlichen Repository enthalten. In einer Self-Hosted-Installation
+> gibt es `vakt-admin` also nicht; die Befehle unten beschreiben das interne Werkzeug. Benutzer
+> verwalten Sie in der Web-Oberfläche unter **Einstellungen → Team** (`/settings/team`) (Admin-Rolle).
 
 ## Konfiguration
 

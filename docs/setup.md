@@ -329,27 +329,12 @@ Ab diesem Zeitpunkt läuft `migrate` bei jedem `docker compose up -d` automatisc
 
 ## 8. Admin-CLI
 
-Der API-Container enthält ein Admin-Werkzeug für Wartungsaufgaben.
-
-```bash
-# Health-Check
-docker compose exec api /admin health-check
-
-# Alle Organisationen auflisten
-docker compose exec api /admin list-orgs
-
-# Benutzer einer Organisation auflisten
-docker compose exec api /admin list-users --org meine-firma
-
-# Passwort zurücksetzen
-docker compose exec api /admin reset-password user@example.com neues-passwort
-```
-
-Mit lokaler Go-Installation alternativ:
-
-```bash
-cd backend && go run ./cmd/admin --help
-```
+> **Hinweis (2026-12-13):** Ein Admin-Werkzeug (`cmd/admin`) ist derzeit **nicht** Teil der
+> Auslieferung: Das Docker-Image enthält nur `api`, `worker`, `migrate` und `healthcheck`, und der
+> Quellcode des Werkzeugs liegt nicht im öffentlichen Repository. Die früher hier genannten Befehle
+> (`docker compose exec api /admin …`, `go run ./cmd/admin`) funktionieren in einer
+> Self-Hosted-Installation deshalb nicht. Benutzer verwalten Sie in der Web-Oberfläche
+> unter **Einstellungen → Team** (`/settings/team`) (Admin-Rolle).
 
 ---
 

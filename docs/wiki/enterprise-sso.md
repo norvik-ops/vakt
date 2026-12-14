@@ -159,7 +159,7 @@ Limit: 512 KB · Timeout: 10 s · Nur öffentliche IP-Adressen (SSRF-Schutz).
 
 ### 1.8 JIT-Provisioning (ab v0.18.0)
 
-**Just-in-Time Provisioning** legt Nutzer automatisch an, wenn sie sich zum ersten Mal via SAML einloggen (Email aus der Assertion, Rolle `member`, kein Passwort). Kein manuelles Voranlegen per Invite nötig.
+**Just-in-Time Provisioning** legt Nutzer automatisch an, wenn sie sich zum ersten Mal via SAML einloggen (Email aus der Assertion, Rolle `Viewer` (nur lesen), kein Passwort; höhere Rechte vergibt ein Admin danach). Kein manuelles Voranlegen per Invite nötig.
 
 - Standard: **an**
 - Toggle: Admin → Einstellungen → Zugang → SAML 2.0 → „Neue Nutzer bei SAML-Login automatisch anlegen"

@@ -7,6 +7,10 @@ zuständigen Behörde dokumentieren.
 **Zielnutzer:** Informationssicherheitsbeauftragte:r (ISB), Incident-Verantwortliche:r
 **Dauer:** Erstmeldung in < 30 Minuten (die 24h-Frist ist knapp — Vorbereitung zählt)
 **Modul:** Vakt Comply → Vorfälle (Incident Register)
+**Edition:** Das Vorfallregister und die CAPAs gibt es in der Community Edition. Die
+NIS2-Meldefunktionen (Meldepflicht-Bewertung, Fristen-Countdown, Meldestufen), das
+Behördenverzeichnis und das Incident-PDF sind **Pro-Funktionen**. Ohne Pro dokumentieren Sie
+Fristen und Meldungen als Freitext am Vorfall.
 
 > ⚖️ **Hinweis:** Vakt unterstützt die *Dokumentation* der Meldepflicht. Die rechtliche
 > Beurteilung, ob ein Vorfall meldepflichtig ist, und die tatsächliche Behördenmeldung
@@ -35,14 +39,14 @@ zuständigen Behörde dokumentieren.
 
 1. Nutzen Sie den **NIS2-Assistenten** (`/vaktcomply/nis2-assistant`), um zu prüfen, ob
    Ihr Sektor und die Schwere des Vorfalls eine Meldepflicht auslösen.
-2. Ist der Vorfall meldepflichtig, zeigt das Vorfall-Detail die drei Fristen
+2. **(Pro)** Ist der Vorfall meldepflichtig, zeigt das Vorfall-Detail die drei Fristen
    (T+24h / T+72h / T+30d) mit Countdown.
 
 ## Schritt 3 — Behörde wählen und Meldungen dokumentieren
 
-1. Hinterlegen Sie unter **Behörden** (`/vaktcomply/authorities`) die zuständige Stelle
+1. **(Pro)** Hinterlegen Sie unter **Behörden** (`/vaktcomply/authorities`) die zuständige Stelle
    (in DE i. d. R. das BSI über die Meldeplattform).
-2. Dokumentieren Sie je Stufe (Frühwarnung / Vorfallmeldung / Abschlussmeldung) den
+2. **(Pro)** Dokumentieren Sie je Stufe (Frühwarnung / Vorfallmeldung / Abschlussmeldung) den
    gemeldeten Inhalt und das Meldedatum am Vorfall.
 3. Verknüpfen Sie ergriffene **Maßnahmen/CAPAs** — daraus entsteht automatisch der
    Abschlussbericht-Entwurf.
@@ -55,8 +59,9 @@ festhalten.
 
 ## Ergebnis
 
-- Ein lückenlos dokumentierter Vorfall mit Fristnachweis für alle drei NIS2-Meldestufen.
-- Audit-fester Nachweis (Zeitstempel, Behörde, Meldeinhalte, Maßnahmen) im Incident-PDF.
+- Ein dokumentierter Vorfall mit Zeitstempeln und Maßnahmen; mit Pro zusätzlich der
+  Fristnachweis für alle drei NIS2-Meldestufen.
+- **(Pro)** Nachweis (Zeitstempel, Behörde, Meldeinhalte, Maßnahmen) als Incident-PDF.
 
 ## Nächste Schritte
 

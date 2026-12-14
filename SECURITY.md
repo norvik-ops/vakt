@@ -4,9 +4,11 @@
 
 | Version | Supported |
 |---------|-----------|
-| Latest  | ✅        |
-| < 6 months old | ✅ |
-| Older   | ❌        |
+| Latest release | ✅ |
+| Older releases | ❌ — please update to the latest release |
+
+Security patches are published for the **current release only**; older versions are not patched
+retroactively. This matches section 5 of the [Vakt Pro SLA](https://vakt.norvikops.de/sla).
 
 ## Reporting a Vulnerability
 
@@ -20,7 +22,7 @@ Include:
 - Potential impact
 - (Optional) Suggested fix
 
-We will acknowledge receipt within 48 hours and provide an initial assessment within 5 business days.
+We aim to acknowledge receipt within **3 business days** (Monday to Friday, excluding public holidays in Germany). The binding targets are in the [Vakt Pro SLA](https://vakt.norvikops.de/sla), section 4; the table below follows it.
 
 ## Scope
 
@@ -50,14 +52,18 @@ The following are **not** in scope:
 - Self-XSS (requires the attacker to already have account access)
 - Findings from automated scanners without manual validation and demonstrated impact
 
-## Response SLA
+## Response targets
 
-| Severity | Acknowledge | Fix Target |
+NorvikOps is a one-person company. The targets below are sized so that one person can keep them
+reliably. They are **targets, not guarantees** — exactly as in the [Vakt Pro SLA](https://vakt.norvikops.de/sla)
+(sections 2 and 4), which is the authoritative source if the two ever differ.
+
+| Severity | Acknowledge | Fix target |
 |----------|-------------|------------|
-| Critical (auth bypass, RCE, cross-org data) | 48 hours | 7 days |
-| High (data leak, privilege escalation) | 48 hours | 30 days |
-| Medium | 48 hours | 90 days |
-| Low / Informational | 5 business days | Best effort |
+| High and critical (CVSS ≥ 7.0) | 3 business days | Patch within **14 calendar days** after confirmation; actively exploited issues as fast as possible |
+| Medium / Low / Informational (CVSS < 7.0) | 3 business days | No fixed deadline; fixed in a regular release |
+
+Confirmed vulnerabilities take priority over all other work.
 
 **No bug bounty program is offered.** We credit researchers in release notes unless they prefer to remain anonymous.
 
@@ -85,13 +91,26 @@ procedure lives in the internal incident-response runbook (CRA Art. 14 section).
 
 Vakt is a self-hosted platform. Key security properties:
 
-- All data remains on your infrastructure — no telemetry, no usage tracking. Complete list of optional outbound connections (the BSI CERT-Bund feed, `endoflife.date` and EPSS lookups belonged to Vakt Scan and ended with its archiving on 2026-10-18):
+- All data remains on your infrastructure — no telemetry, no usage tracking. Outbound connections fall into two groups (the BSI CERT-Bund feed, `endoflife.date` and EPSS lookups belonged to Vakt Scan and ended with its archiving on 2026-10-18).
 
-| Destination | Purpose | Opt-in variable | Data sent |
+**Connections the default stack makes by itself:**
+
+| Destination | Purpose | Default / how to switch off | Data sent |
 |---|---|---|---|
-| `api.norvikops.de` | Fetching the **next licence key** when the current one is running out | on for Pro; `VAKT_LICENSE_AUTORENEW=false` | The licence's renewal token, nothing else. **Only inside the last quarter of the key's life** — on a yearly plan that is roughly **one call per year**, and none at all in between. No instance identifier, no user count, no usage data, no compliance content. Switch it off and we mail you the key instead; your instance then never contacts us. **The Community Edition has no key and never calls at all.** |
-| `api.github.com` | Update availability check | `VAKT_UPDATE_CHECK=true` | None (GET request) |
-| Operator-configured LLM provider | AI features | `VAKT_AI_PROVIDER=openai` + `VAKT_AI_BASE_URL` | Compliance document excerpts — **data leaves your instance!** Ensure a DSGVO-compliant AVV with the provider. |
+| `registry.ollama.ai` | Downloading the local AI model (`VAKT_AI_MODEL`, default `qwen2.5:7b`) | **On by default:** the `ollama-init` container pulls the model on `docker compose up` (a no-op download once the model is present, but it still checks the registry). `VAKT_AI_PROVIDER=disabled` turns the AI features off; to stop the download as well, start the stack without the two Ollama services: `docker compose up -d --scale ollama=0 --scale ollama-init=0`. | None of your data — a plain model download. |
+| `api.norvikops.de` | Fetching the **next licence key** when the current one is running out | On for **Pro**; `VAKT_LICENSE_AUTORENEW=false` | The licence's renewal token, nothing else. **Only inside the last quarter of the key's life** (capped at the last month): your instance then asks daily until the new key arrives — usually **one call a year** on a yearly plan, none at all in between. No instance identifier, no user count, no usage data, no compliance content. Switch it off and we mail you the key instead; your instance then never contacts us. **The Community Edition has no key and never calls at all.** |
+| `api.github.com` | Update availability check | **Off by default**; `VAKT_UPDATE_CHECK=true` to enable | None (GET request) |
+
+**Connections to destinations you configure yourself** — none of these exist until an operator sets them up:
+
+| Destination | Purpose | Data sent |
+|---|---|---|
+| Your own LLM endpoint (`VAKT_AI_PROVIDER=openai` + `VAKT_AI_BASE_URL`, or a per-organisation AI override) | AI features | Compliance excerpts (e.g. control and risk titles) — **data leaves your instance!** Conclude a GDPR-compliant AVV (Art. 28) with the provider. |
+| Your SMTP server (`VAKT_SMTP_*`) | Invitations, notifications, reports | The e-mail content |
+| Outgoing webhooks (e.g. Slack, Teams, generic HTTP) | Notifications | Event metadata |
+| SIEM export, audit syslog (`VAKT_AUDIT_SYSLOG_ADDR`), OpenTelemetry (`OTEL_EXPORTER_OTLP_ENDPOINT`) | Log and audit forwarding to your own systems | Audit and log events |
+| Evidence collectors and integrations (AWS, Azure, Entra ID, Intune, GitLab, GitHub, Hetzner, IONOS, Keycloak, SonarQube, Prometheus, Wazuh, LDAP) | Pulling evidence from your own accounts and systems | Your API credentials for that system; Vakt reads, it does not push compliance data |
+| Your identity provider (OIDC/SAML) | Single sign-on | Standard SSO protocol messages |
 
 **Licence lifecycle.** A paid Pro key is valid **through the period you paid for, plus a grace
 window** (30 days on a yearly plan, 5 on a monthly one). It is never shorter and never longer, and
