@@ -128,6 +128,8 @@ Caddy will automatically fetch a Let's Encrypt certificate for your domain (port
 VAKT_DEMO=true docker compose up -d
 ```
 
+This needs the `.env` from the standard setup above (secrets generated). The variable only applies to this start; to keep demo mode across restarts, put `VAKT_DEMO=true` into `.env` instead. Demo mode is for a local try-out only, never for an instance with real compliance data.
+
 The login screen will show ready-to-use credentials automatically. When you're ready to set up your real instance, stop the demo (`docker compose down`) and run the standard setup above.
 
 > **Migrations** run automatically on every `docker compose up -d` — a dedicated `migrate` container applies all pending migrations before the API and worker start.
