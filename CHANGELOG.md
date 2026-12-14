@@ -7,6 +7,66 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ---
+## [0.46.20] — 2026-12-14
+
+> **Upgrade-Hinweis für Bestandskunden:** Der Dienst `vakt-scanners` entfällt. Kommst du von v0.46.19
+> oder älter, kann der **erste** Lauf von `./scripts/update.sh` einmal mit
+> „No such service: vakt-scanners“ abbrechen: Das alte Skript läuft dann noch gegen die schon
+> aktualisierte Compose-Datei. Es wurde nichts migriert und nichts neu gestartet. Ein zweiter Lauf
+> geht durch. Details und der gezielte Befehl ohne `--remove-orphans`: `docs/UPGRADE.md`, Abschnitt
+> „Dienst `vakt-scanners` entfällt“.
+
+### Kunden-Stack
+- **Dienst `vakt-scanners` entfernt.** Er kopierte Trivy, Nuclei und Syft für das archivierte Vakt
+  Scan in ein Volume; kein Teil von Vakt nutzt sie noch. Mit ihm entfallen das Volume `scanner_bins`,
+  die Wartebedingung von API und Worker und die nicht mehr gelesenen `VAKT_OPENVAS_*` in
+  `.env.example`. Beim Start wird ein Image weniger geladen.
+- **`scripts/update.sh` entfernt den alten Scanner-Container gezielt** über die Compose-Labels für
+  Projekt und Dienst. Bewusst ohne `--remove-orphans`: Das hätte einen Backup-Dienst aus
+  `docker-compose.backup.yml` als verwaist gelöscht.
+
+### Billing (intern; berührt Kernweg 1 — Freigabe)
+- **Anschrift ist Pflicht.** Straße, PLZ und Ort sind im Bestellformular, in der Anfrage
+  (`400 address_required`), bei „Neues Abo“ im Panel (außer Freilizenz) und vor der Freigabe Pflicht.
+  Ältere Anfragen ohne Anschrift lehnt die Freigabe ab, ohne Lexware zu rufen.
+- **Leistungszeitraum auf allen Rechnungen:** Erst-, Folge- und Umwandlungsrechnung gehen mit
+  `shippingType serviceperiod`, Beginn und letztem Tag des Lizenzzeitraums an Lexware.
+- **Mail-Outbox mit Nachholen (Migration 277, Tabellen `billing_mail_outbox` und `billing_alerts`).**
+  Rechnung mit vorläufigem Schlüssel, Folgerechnung und Vollschlüssel werden in derselben Transaktion
+  vorgemerkt und nach dem Commit verschickt. Der Zahlungs-Abgleich holt ausstehende Mails nach (höchstens
+  5 Versuche). „Schlüssel erneut schicken“ und die Zahlungserinnerung schließen nur die Mail, die sie
+  wirklich ersetzen.
+- **Rechnungs-Mails gehen nur mit angehängtem PDF raus.** Fehlt es, bleibt die Mail offen und wird
+  erneut versucht; nach 5 Versuchen gilt sie als gescheitert und löst einen Alarm aus. Vorher konnte
+  eine Mail mit „anbei“ ohne Anhang als zugestellt gelten.
+- **Alarm bei unklaren Lexware-Vorgängen:** Unklare oder hängende Freigaben, Umwandlungen und
+  Verlängerungen, fällige Abos ohne Folgerechnung und nicht zugestellte Kundenmails gehen per Mail an
+  `VAKT_BILLING_NOTIFY_EMAIL` (neu sofort, sonst einmal am Tag). Neue Messwerte:
+  `vakt_billing_claims_unclear`, `vakt_billing_renewals_overdue`, `vakt_billing_mails_undelivered`.
+  Die Zabbix-Items dafür fehlen noch.
+- **Panel-Aktion „Neue Rechnung zuordnen“ nach Storno:** Eine in Lexware neu gestellte Rechnung
+  (gleicher Kontakt, gleicher Bruttobetrag) lässt sich der stornierten zuordnen, danach läuft der
+  normale Zahlungsabgleich. Eine zweite Nachfolgerin für dieselbe Rechnung wird abgelehnt.
+
+### Billing (Betrieb)
+- **Echte Besucher-IP auf billing-nano aktiv** (am 2026-12-14 von Hand, Code seit v0.46.19): neues
+  Caddyfile eingespielt, danach `VAKT_BILLING_REAL_IP_PROXIES` gesetzt; die vierte Anfrage aus
+  derselben Quelle bekommt 429.
+
+### Website und Doku
+- Werbeaussagen auf belegbare Angaben zurückgeführt: kein „in unter 5 Minuten“, ISO-Lead-Magnet als
+  Plan für die ersten 13 Wochen statt „audit-ready in 90 Tagen“, keine Wettbewerber namentlich beim
+  CLOUD Act, Preise aus `plans.go`, BSI-Grundschutz mit Pro gekennzeichnet (#322).
+- Wiki, Guides und SECURITY.md korrigiert: KI-Agent als Pro, 8 GB RAM mit Ollama, Dienstnamen
+  `api`/`worker`/`postgres`/`caddy`, Asynq liefert mindestens einmal, Demo-Datensatz ohne archivierte
+  Module (#322).
+- ISO-90-Tage-Plan (PDF neu erzeugt) mit realistischer Dauer und Kosten bis zum Zertifikat; `llms.txt`
+  mit Startzeiten, Exporten nach Community und Pro und Preisen wie auf der Website (#324).
+
+### CI
+- Der Kernweg-Prüfer baut `vakt-scanners` nur noch, solange `docker-compose.yml` den Dienst führt (#325).
+
+---
 ## [0.46.19] — 2026-12-14
 
 > **Deploy-Reihenfolge billing-nano:** Erst das neue Caddyfile einspielen (vertraut nur den
