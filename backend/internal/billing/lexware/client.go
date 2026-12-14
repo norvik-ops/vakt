@@ -88,10 +88,6 @@ func (c *Client) WithSmallBusiness(b bool) *Client {
 	return c
 }
 
-// vatIDMatters sagt, ob die USt-IdNr. eines Kunden die Steuer beeinflussen kann. Unter
-// § 19 UStG nie: Jede Rechnung ist „vatfree", egal welches Land, egal welche Nummer.
-func (c *Client) vatIDMatters() bool { return c != nil && !c.smallBusiness }
-
 // VerifyTaxStatus vergleicht unsere Konfiguration mit dem, was Lexware über den
 // Mandanten weiß, und gibt eine Abweichung als Fehler zurück.
 //
