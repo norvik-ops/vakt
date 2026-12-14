@@ -251,10 +251,13 @@ func (h *Handler) SendReminder(ctx context.Context, invoiceID, by string) error 
 		return fmt.Errorf("es wurde heute bereits erinnert (%s)", reminded.Format("15:04"))
 	}
 
-	pdf, err := h.client.InvoicePDF(ctx, invoiceID)
+	// Ohne PDF keine Erinnerung: Der Text sagt „Anbei noch einmal die Rechnung“, und
+	// reminded_at gilt für ResendKey als „Rechnung nachgeschickt“. Eine Erinnerung ohne
+	// Anhang würde beides falsch behaupten und die offene Erstrechnungs-Mail schließen.
+	pdf, err := h.invoicePDFForMail(ctx, invoiceID)
 	if err != nil {
-		log.Warn().Err(err).Str("invoice_id", invoiceID).Msg("billing: reminder without PDF")
-		pdf = nil
+		log.Warn().Err(err).Str("invoice_id", invoiceID).Msg("billing: reminder not sent, invoice pdf missing")
+		return fmt.Errorf("das Rechnungs-PDF ist gerade nicht abrufbar, bitte später erneut versuchen")
 	}
 
 	body := fmt.Sprintf(`Hallo,
@@ -284,12 +287,11 @@ Norvik Ops
 		`UPDATE billing_invoices SET reminded_at = NOW() WHERE lexware_invoice_id = $1`, invoiceID); err != nil {
 		log.Error().Err(err).Str("invoice_id", invoiceID).Msg("billing: reminder sent but not recorded")
 	}
-	// Die Erinnerung trägt die Rechnung — aber nur, wenn das PDF mitkam. Dann ist eine
-	// nicht zugestellte Folgerechnung beim Kunden. Die Erstrechnungs-Mail trägt zusätzlich
-	// den vorläufigen Schlüssel und bleibt offen, bis auch der nachgesendet ist (ResendKey).
-	if pdf != nil {
-		h.markHandSent(ctx, "i.lexware_invoice_id = $1", invoiceID, mailRenewalInvoice)
-	}
+	// Die Erinnerung trägt die Rechnung (sie geht nur mit PDF raus, siehe oben). Damit ist
+	// eine nicht zugestellte Folgerechnung beim Kunden. Die Erstrechnungs-Mail trägt
+	// zusätzlich den vorläufigen Schlüssel und bleibt offen, bis auch der nachgesendet ist
+	// (ResendKey).
+	h.markHandSent(ctx, "i.lexware_invoice_id = $1", invoiceID, mailRenewalInvoice)
 	log.Info().Str("invoice_id", invoiceID).Str("by", by).
 		Str("email_redacted", logsafe.RedactEmail(email)).Msg("billing: payment reminder sent")
 	return nil
@@ -345,7 +347,7 @@ Norvik Ops
 	// Organisation) oder eine andere Empfängeradresse schließt nichts. Die
 	// Erstrechnungs-Mail bleibt offen, solange die Rechnung selbst nicht nachgeschickt
 	// wurde: Sie gilt nur dann als erledigt, wenn seit ihrer Vormerkung schon eine
-	// Zahlungserinnerung mit PDF rausging (reminded_at) — die Erinnerung trägt die
+	// Zahlungserinnerung rausging (reminded_at; SendReminder setzt es nur mit PDF) — die Erinnerung trägt die
 	// Rechnung, dieses Nachsenden den Schlüssel.
 	if strings.EqualFold(strings.TrimSpace(sendTo), strings.TrimSpace(subEmail)) {
 		own := `i.subscription_id = (

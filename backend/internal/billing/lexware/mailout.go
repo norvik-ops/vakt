@@ -31,7 +31,8 @@ import (
 //	          (alerts.go); nach mailAbandonAfter gilt der Versand als abgebrochen und
 //	          die Zeile geht zurück auf pending (bzw. failed, wenn die Versuche aufgebraucht
 //	          sind).
-//	sent      verschickt — automatisch, oder ein Mensch hat im Panel nachgesendet
+//	sent      verschickt — automatisch (eine Rechnungs-Mail nur MIT PDF, siehe
+//	          invoicePDFForMail), oder ein Mensch hat im Panel nachgesendet
 //	          („Schlüssel erneut schicken", „Zahlungserinnerung"; markHandSent)
 //	failed    maxMailAttempts Fehlversuche — Alarm, ein Mensch übernimmt
 //
@@ -186,7 +187,10 @@ func (h *Handler) sendQueued(ctx context.Context, invoiceRowID, kind string) err
 
 	switch kind {
 	case mailRenewalInvoice:
-		pdf := h.invoicePDFOrNil(ctx, lexwareID)
+		pdf, err := h.invoicePDFForMail(ctx, lexwareID)
+		if err != nil {
+			return err
+		}
 		return h.issuer.Send(email, "Deine Vakt-Rechnung für den nächsten Zeitraum",
 			renewalInvoiceMail(periodStart, periodEnd), pdf, "Rechnung-Vakt.pdf")
 
@@ -211,8 +215,11 @@ func (h *Handler) sendQueued(ctx context.Context, invoiceRowID, kind string) err
 		if licKind == "trial" {
 			l = l.AsTrial()
 		}
-		return h.issuer.SendLicenceWithInvoice(l, key, expires,
-			h.invoicePDFOrNil(ctx, lexwareID), "Rechnung-Vakt-Pro.pdf")
+		pdf, err := h.invoicePDFForMail(ctx, lexwareID)
+		if err != nil {
+			return err
+		}
+		return h.issuer.SendLicenceWithInvoice(l, key, expires, pdf, "Rechnung-Vakt-Pro.pdf")
 	}
 	return fmt.Errorf("billing: unknown mail kind %q", kind)
 }
@@ -232,18 +239,29 @@ func (h *Handler) markHandSent(ctx context.Context, where, arg string, kinds ...
 	}
 }
 
-// invoicePDFOrNil: Ohne PDF ist die Mail besser als keine Mail — die Rechnung steht in
-// Lexware so oder so.
-func (h *Handler) invoicePDFOrNil(ctx context.Context, lexwareID string) []byte {
+// errNoInvoicePDF: Die Rechnung ist (noch) nicht als PDF abrufbar.
+var errNoInvoicePDF = errors.New("billing: invoice pdf not available")
+
+// invoicePDFForMail holt das PDF für eine Mail mit Rechnungsbezug. Ohne PDF gibt es
+// einen Fehler, und die Mail geht NICHT raus: Ihr Text sagt „anbei die Rechnung“, und
+// als sent markiert gälte sie als zugestellt, obwohl der Kunde nie eine Rechnung bekam.
+// Der Fehler läuft durch den normalen Fehlerweg von deliverMail — die Zeile bleibt
+// pending, der Abgleich versucht es erneut (Lexware rendert das PDF oft erst nach
+// einigen Sekunden, oder die API ist kurz weg), nach maxMailAttempts wird sie failed und
+// löst den Alarm aus. Das kostet bei der Erstrechnung den vorläufigen Schlüssel um bis zu
+// zwei Stunden; eine Mail ohne Rechnung, die als erledigt gilt, kostet die Zahlung.
+func (h *Handler) invoicePDFForMail(ctx context.Context, lexwareID string) ([]byte, error) {
 	if !h.client.Enabled() {
-		return nil
+		return nil, errNoInvoicePDF
 	}
 	pdf, err := h.client.InvoicePDF(ctx, lexwareID)
 	if err != nil {
-		log.Error().Err(err).Str("invoice_id", lexwareID).Msg("billing: invoice pdf for mail")
-		return nil
+		return nil, fmt.Errorf("%w: %w", errNoInvoicePDF, err)
 	}
-	return pdf
+	if len(pdf) == 0 {
+		return nil, errNoInvoicePDF
+	}
+	return pdf, nil
 }
 
 // renewalInvoiceMail ist der Text der Folgerechnung. Rein, damit Erstversand und

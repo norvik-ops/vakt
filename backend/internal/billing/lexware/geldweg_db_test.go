@@ -38,6 +38,7 @@ type recordingLexware struct {
 	calls    atomic.Int32
 	paid     bool
 	vouchers string // JSON-Array für /v1/voucherlist
+	pdf      bool   // liefert /v1/invoices/{id}/file ein PDF (sonst 404)
 }
 
 func (f *recordingLexware) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -60,6 +61,12 @@ func (f *recordingLexware) RoundTrip(r *http.Request) (*http.Response, error) {
 			return resp(r, http.StatusOK, `{"openAmount":0,"currency":"EUR","paymentStatus":"balanced","voucherStatus":"paid"}`), nil
 		}
 		return resp(r, http.StatusOK, `{"openAmount":1,"currency":"EUR","paymentStatus":"openRevenue","voucherStatus":"open"}`), nil
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/invoices/") &&
+		strings.HasSuffix(r.URL.Path, "/file"):
+		if f.pdf {
+			return resp(r, http.StatusOK, "%PDF-1.4 test"), nil
+		}
+		return resp(r, http.StatusNotFound, `{"message":"kein PDF"}`), nil
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/voucherlist":
 		v := f.vouchers
 		if v == "" {
@@ -157,7 +164,7 @@ func TestGeldwegDB_InvoicesCarryServicePeriod(t *testing.T) {
 	db := linkDB(t)
 	ctx := context.Background()
 	sink := newSMTPSink(t)
-	lx := &recordingLexware{}
+	lx := &recordingLexware{pdf: true} // die Erstrechnungs-Mail geht nur mit PDF raus
 	h := geldwegHandler(t, db, lx, sink.addr)
 
 	// Erstrechnung
@@ -556,4 +563,83 @@ func TestGeldwegDB_ResendSeatKeyKeepsOwnKeyMailOpen(t *testing.T) {
 	// Der eigene Schlüssel an eine andere Adresse schließt ebenfalls nichts.
 	require.NoError(t, h.ResendKey(ctx, ownToken, "jemand-anders@example.invalid", "test"))
 	require.Equal(t, "failed", outboxStatus(t, db, outboxID))
+}
+
+// ── Rechnungs-Mail nur mit Rechnung ──────────────────────────────────────────
+
+// (a) Eine Zahlungserinnerung ohne PDF trägt keine Rechnung: Sie geht nicht raus, setzt
+// kein reminded_at, und ein späteres „Schlüssel erneut schicken" lässt die
+// Erstrechnungs-Mail offen. Mit PDF schließt dieselbe Folge sie.
+func TestGeldwegDB_ReminderWithoutPDFKeepsFirstInvoiceMailOpen(t *testing.T) {
+	db := linkDB(t)
+	ctx := context.Background()
+	_, token, outboxID := newMailedSub(t, db, "failed", time.Hour, maxMailAttempts)
+	var lexID string
+	require.NoError(t, db.QueryRow(ctx, `
+		UPDATE billing_invoices SET status = 'open', paid_at = NULL
+		 WHERE id = (SELECT invoice_id FROM billing_mail_outbox WHERE id = $1::uuid)
+		RETURNING lexware_invoice_id`, outboxID).Scan(&lexID))
+	_, err := db.Exec(ctx, `UPDATE billing_mail_outbox SET kind = 'first_invoice' WHERE id = $1::uuid`, outboxID)
+	require.NoError(t, err)
+
+	sink := newSMTPSink(t)
+	h := geldwegHandler(t, db, &recordingLexware{}, sink.addr)
+	require.Error(t, h.SendReminder(ctx, lexID, "test"), "ohne PDF keine Erinnerung mit „Anbei die Rechnung“")
+	require.Zero(t, sink.count(), "die Erinnerung darf ohne Rechnung nicht rausgehen")
+	var reminded *time.Time
+	require.NoError(t, db.QueryRow(ctx,
+		`SELECT reminded_at FROM billing_invoices WHERE lexware_invoice_id = $1`, lexID).Scan(&reminded))
+	require.Nil(t, reminded, "ohne PDF ist die Rechnung nicht nachgegangen")
+
+	require.NoError(t, h.ResendKey(ctx, token, "", "test"))
+	require.Equal(t, "failed", outboxStatus(t, db, outboxID),
+		"Schlüssel nachgesendet, Rechnung nicht — die Erstrechnungs-Mail bleibt offen")
+
+	withPDF := geldwegHandler(t, db, &recordingLexware{pdf: true}, sink.addr)
+	require.NoError(t, withPDF.SendReminder(ctx, lexID, "test"))
+	require.NoError(t, withPDF.ResendKey(ctx, token, "", "test"))
+	require.Equal(t, "sent", outboxStatus(t, db, outboxID))
+}
+
+// (b) deliverMail ohne PDF verschickt keine Rechnungs-Mail: Sie bleibt offen, der
+// Versuchszähler steigt, und nach maxMailAttempts geht sie auf failed (Alarm). Kommt
+// das PDF wieder, geht sie mit Anhang raus.
+func TestGeldwegDB_InvoiceMailWithoutPDFIsNotSent(t *testing.T) {
+	db := linkDB(t)
+	ctx := context.Background()
+	for _, kind := range []string{mailFirstInvoice, mailRenewalInvoice} {
+		t.Run(kind, func(t *testing.T) {
+			_, _, outboxID := newMailedSub(t, db, "pending", 0, 0)
+			_, err := db.Exec(ctx, `UPDATE billing_mail_outbox SET kind = $2 WHERE id = $1::uuid`, outboxID, kind)
+			require.NoError(t, err)
+			attempts := func() int {
+				t.Helper()
+				var n int
+				require.NoError(t, db.QueryRow(ctx,
+					`SELECT attempts FROM billing_mail_outbox WHERE id = $1::uuid`, outboxID).Scan(&n))
+				return n
+			}
+
+			sink := newSMTPSink(t)
+			noPDF := geldwegHandler(t, db, &recordingLexware{}, sink.addr)
+			require.Error(t, noPDF.deliverMail(ctx, outboxID))
+			require.Equal(t, "pending", outboxStatus(t, db, outboxID), "ohne Rechnung nicht zugestellt")
+			require.Equal(t, 1, attempts())
+			require.Zero(t, sink.count(), "keine Mail mit „anbei die Rechnung“ ohne Rechnung")
+
+			_, err = db.Exec(ctx, `UPDATE billing_mail_outbox SET attempts = $2 WHERE id = $1::uuid`,
+				outboxID, maxMailAttempts-1)
+			require.NoError(t, err)
+			require.Error(t, noPDF.deliverMail(ctx, outboxID))
+			require.Equal(t, "failed", outboxStatus(t, db, outboxID))
+			require.Equal(t, maxMailAttempts, attempts())
+
+			_, err = db.Exec(ctx, `UPDATE billing_mail_outbox SET status = 'pending', attempts = 0 WHERE id = $1::uuid`, outboxID)
+			require.NoError(t, err)
+			require.NoError(t, geldwegHandler(t, db, &recordingLexware{pdf: true}, sink.addr).deliverMail(ctx, outboxID))
+			require.Equal(t, "sent", outboxStatus(t, db, outboxID))
+			require.Equal(t, 1, sink.count())
+			require.Contains(t, sink.last(), "Rechnung-Vakt", "die Rechnung hängt an")
+		})
+	}
 }
