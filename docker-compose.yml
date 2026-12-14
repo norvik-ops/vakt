@@ -145,18 +145,6 @@ services:
           memory: 64m
           cpus: '0.25'
 
-  # Copies scanner binaries (Trivy, Nuclei) into the shared scanner_bins volume
-  # before the API/worker start. Runs on every compose-up so updates are picked up.
-  vakt-scanners:
-    image: ghcr.io/norvik-ops/vakt-scanners:${VAKT_TAG:-latest}
-    build:
-      context: ./backend
-      dockerfile: Dockerfile.scanners
-    network_mode: "none"
-    volumes:
-      - scanner_bins:/target
-    restart: "no"
-
   migrate:
     image: ghcr.io/norvik-ops/vakt-api:${VAKT_TAG:-latest}
     build:
@@ -228,7 +216,6 @@ services:
     stop_grace_period: 15s
     logging: *default-logging
     volumes:
-      - scanner_bins:/usr/local/bin:ro
       - uploads_data:/data/uploads
     depends_on:
       postgres:
@@ -238,8 +225,6 @@ services:
       pgbouncer:
         condition: service_healthy
       migrate:
-        condition: service_completed_successfully
-      vakt-scanners:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "/healthcheck"]
@@ -261,14 +246,15 @@ services:
       dockerfile: Dockerfile
     entrypoint: ["/worker"]
     user: "65532:65532"
-    # ponytail: no read_only rootfs — trivy/nuclei write caches under $HOME.
+    # ponytail: no read_only rootfs — historically for scanner caches (Vakt Scan,
+    # archived); switching to read_only has not been re-verified.
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
     networks:
       - app-net
       - db-net
-      - egress   # EPSS/CERT-Bund enrichment, scanner DB updates, campaign SMTP (S131-A4)
+      - egress   # EPSS/CERT-Bund enrichment, campaign SMTP (S131-A4)
     env_file: .env
     secrets:
       - vakt_secret_key
@@ -285,16 +271,12 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     logging: *default-logging
-    volumes:
-      - scanner_bins:/usr/local/bin:ro
     depends_on:
       redis:
         condition: service_healthy
       pgbouncer:
         condition: service_healthy
       migrate:
-        condition: service_completed_successfully
-      vakt-scanners:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "/healthcheck", "http://localhost:9090/health"]
@@ -307,8 +289,8 @@ services:
       replicas: ${WORKER_REPLICAS:-1}
       resources:
         limits:
-          # 768m: scanner subprocesses (trivy/nuclei/syft) buffer full output
-          # in memory; concurrency is capped by VAKT_SCAN_CONCURRENCY (default 2).
+          # 768m: originally sized for the scanner subprocesses of the archived
+          # Vakt Scan; kept as is, not re-measured since.
           memory: 768m
           cpus: '0.5'
 
@@ -516,7 +498,6 @@ volumes:
   postgres_data:
   redis_data:
   ollama_models:
-  scanner_bins:
   uploads_data:
   caddy_data:
   caddy_config:

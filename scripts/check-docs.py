@@ -271,7 +271,6 @@ _DOC_EXCL = (
 ENV_DOC_EXEMPT = {
     "VAKT_TAG", "OLLAMA_TAG", "VAKT_STAGING",    # Docker-Image-Pins / Staging-Ops
     "VAKT_PROMOTE_URL", "VAKT_PROMOTE_SECRET",   # internes Promote-Deploy
-    "VAKT_OPENVAS_URL", "VAKT_OPENVAS_USER", "VAKT_OPENVAS_PASS",  # → scanner-setup.md
     "VAKT_DB_URL_FILE", "VAKT_SECRET_KEY_FILE",  # → ADR-0049 / architecture.md
 }
 # (B) Im Backend gelesen, aber bewusst nirgends dokumentiert (intern/Dev/PoC).
@@ -414,7 +413,6 @@ _BACKUP_DOC = "docs/operations/backup-restore.md"
 _VOLUME_BACKUP_EXEMPT = {
     "postgres_data",   # Inhalt via pg_dump gesichert, nicht als Volume-Export
     "redis_data",      # Session-State — explizit als kein Backup nötig dokumentiert
-    "scanner_bins",    # Scanner-Binaries werden beim Start neu geladen
     "ollama_models",   # KI-Modell-Download — kein Kundendaten, re-downloadbar
     "caddy_data",      # Let's-Encrypt-Certs — werden von Caddy automatisch neu geholt
     "caddy_config",    # Caddy-Autosave-Config — regenerierbar, keine Kundendaten
