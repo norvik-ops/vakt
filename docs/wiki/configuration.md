@@ -10,7 +10,7 @@ Alle Konfigurationswerte werden über Umgebungsvariablen gesetzt. In Docker-Depl
 |----------|---------|----------|--------------|
 | `VAKT_DB_URL` | Ja | — | PostgreSQL-Verbindungsstring. Format: `postgres://user:pass@host:5432/db?sslmode=disable` |
 | `VAKT_DB_MAX_CONNS` | — | `25` | Maximale Größe des PostgreSQL-Connection-Pools. Bei mehreren API-/Worker-Replikas ggf. anheben (PgBouncer-Limits beachten). |
-| `POSTGRES_PASSWORD` | — | `vakt` | Passwort für den PostgreSQL-Container (wird von `docker-compose.yml` ausgelesen). Muss mit dem Passwort in `VAKT_DB_URL` übereinstimmen. |
+| `POSTGRES_PASSWORD` | Ja | — | Passwort für den PostgreSQL-Container. `docker-compose.yml` reicht es als Docker-Secret (`/run/secrets/postgres_password`) weiter, es gibt keinen Standardwert. `scripts/install.sh` erzeugt es, wenn der Platzhalter aus `.env.example` noch drinsteht. Muss mit dem Passwort in `VAKT_DB_URL` übereinstimmen, falls du `VAKT_DB_URL` setzt. |
 
 ### DSN aus Komponenten (Secret-Mount statt Klartext)
 
@@ -22,7 +22,7 @@ Ist `VAKT_DB_URL` gesetzt, gewinnt sie; die Komponenten werden dann ignoriert.
 
 | Variable | Pflicht | Default | Beschreibung |
 |----------|---------|---------|--------------|
-| `VAKT_DB_HOST` | — | `postgres` | Hostname des PostgreSQL-Servers. |
+| `VAKT_DB_HOST` | — | `localhost` | Hostname des PostgreSQL-Servers. `docker-compose.yml` setzt `postgres` (Dienstname). |
 | `VAKT_DB_PORT` | — | `5432` | Port. |
 | `VAKT_DB_USER` | — | `vakt` | Benutzername. |
 | `VAKT_DB_NAME` | — | `vakt` | Datenbankname. |
@@ -142,7 +142,7 @@ VAKT_FORCE_SECURE_COOKIES=true            # Produktion hinter HTTPS-Proxy
 | `VAKT_UPLOAD_DIR` | — | `/data/uploads` | Verzeichnis für hochgeladene Dateien (Evidence-Anhänge). Im Docker-Compose-Stack als Volume `uploads_data` gemountet — nicht als Host-Pfad ändern. |
 | `VAKT_WORKER_CONCURRENCY` | — | `8` | Anzahl paralleler Asynq-Hintergrund-Jobs im Worker-Container. Bei vielen gleichzeitigen Reports ggf. erhöhen, auf kleinen VMs senken. |
 | `WORKER_HEALTH_PORT` | — | `9090` | Port des Worker-internen Health-Endpoints (`/health`, `/health/ready`, `/metrics`). Nur im Docker-Netzwerk erreichbar — nicht extern exponiert. |
-| `WORKER_REPLICAS` | — | `1` | Anzahl Worker-Replicas für horizontale Skalierung (`deploy.replicas` in docker-compose.yml). Jede Replica benötigt ~200 MB RAM. Redis `maxclients` muss ≥ `VAKT_WORKER_CONCURRENCY` × `WORKER_REPLICAS` sein. Asynq stellt sicher, dass Tasks exakt einmal ausgeführt werden. |
+| `WORKER_REPLICAS` | — | `1` | Anzahl Worker-Replicas für horizontale Skalierung (`deploy.replicas` in docker-compose.yml). Jede Replica benötigt ~200 MB RAM. Redis `maxclients` muss ≥ `VAKT_WORKER_CONCURRENCY` × `WORKER_REPLICAS` sein. Asynq gibt jeden Task gleichzeitig nur an einen Worker; nach Abbruch oder Zeitüberschreitung wird er erneut zugestellt (mindestens einmal, nicht genau einmal). |
 
 **Beispiel:**
 

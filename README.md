@@ -1,6 +1,6 @@
 # Vakt
 
-**Self-hosted Security & Compliance Platform — NIS2, ISO 27001, BSI-Grundschutz, EU AI Act. Deploy in 5 minutes. Local AI by default — your data stays on your server.**
+**Self-hosted Security & Compliance Platform — NIS2 and ISO 27001, plus BSI-Grundschutz and EU AI Act with Pro. Containers up in a few minutes. Local AI by default — your data stays on your server unless you configure otherwise.**
 
 ![License: ELv2](https://img.shields.io/badge/license-Elastic_License_2.0-blue)
 ![Go](https://img.shields.io/badge/go-1.26%2B-blue)
@@ -22,7 +22,7 @@ Vakt is a **self-hosted, source-available** compliance documentation platform fo
 
 **Why source-available?** Business continuity. An ISMS platform is critical infrastructure. With ELv2, the full source code is auditable and you can keep running Vakt independently if we ever disappear — no data held hostage, no vendor lock-in.
 
-Free-to-self-host alternative to Vanta, Drata, or DataGuard. Those vendors don't publish pricing (contact-sales only); aggregated real-contract data ([Vendr](https://www.vendr.com/marketplace/vanta), July 2026) puts the median at ~$20,000/year for Vanta and ~$24,900/year for Drata. Deploy Vakt with a single `docker compose up` — **ready in under 5 minutes**. The bundled local AI advisor takes a bit longer on first start (downloads the ~4.5 GB `qwen2.5:7b` model on first launch — 3–30 minutes depending on bandwidth). The platform itself is ready immediately.
+Free-to-self-host alternative to compliance platforms such as Vanta, Drata, or DataGuard. Feature sets differ (e.g. continuous automated monitoring, SOC 2), so compare before you switch. Those vendors don't publish pricing (contact-sales only); aggregated real-contract data ([Vendr](https://www.vendr.com/marketplace/vanta), July 2026) puts the median at ~$20,000/year for Vanta and ~$24,900/year for Drata. Deploy Vakt with a single `docker compose up`: the containers are up **within a few minutes**, depending on bandwidth and hardware (image download included). The bundled local AI advisor takes longer on first start (downloads the ~4.5 GB `qwen2.5:7b` model — 3–30 minutes depending on bandwidth); the platform is usable meanwhile. Initial configuration (domain, `.env`, first admin account) takes longer than the container start.
 
 ---
 

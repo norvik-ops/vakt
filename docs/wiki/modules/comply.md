@@ -1,6 +1,6 @@
 # Vakt Comply
 
-Vakt Comply ist das zentrale Modul der Plattform. Es führt durch die Implementierung von Compliance-Frameworks, verfolgt den Status einzelner Controls, verwaltet Nachweise mit Reviewer-Workflow und produziert auditreife Dokumentation. Alle anderen Module liefern ihre Ergebnisse automatisch als Compliance-Evidenz in Vakt Comply ein.
+Vakt Comply ist das zentrale Modul der Plattform. Es führt durch die Implementierung von Compliance-Frameworks, verfolgt den Status einzelner Controls, verwaltet Nachweise mit Reviewer-Workflow und produziert auditreife Dokumentation. Asset-Inventar, Risiken, Vorfälle, Richtlinien und interne Audits sind Teil von Vakt Comply, es gibt kein weiteres Modul.
 
 ![Vakt Comply – Kontrollen eines Frameworks](https://raw.githubusercontent.com/norvik-ops/vakt/main/docs/wiki/assets/screenshots/vakt-03-kontrollen.webp)
 

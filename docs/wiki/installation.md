@@ -275,7 +275,7 @@ helm install vakt ./helm/vakt \
 
 ## Erste Schritte nach dem Setup
 
-1. **Organisation konfigurieren** — Sector und Bundesland setzen (wichtig für automatische Behördenauswahl in Vakt Comply).
+1. **Organisation konfigurieren** — Sector und Bundesland setzen. Die automatische Behördenauswahl, die darauf aufbaut, gibt es nur mit Pro.
 2. **Frameworks aktivieren** — In Vakt Comply die relevanten Standards aktivieren (NIS2, ISO 27001, BSI-Grundschutz o. a.).
 3. **Benutzer einladen** — Über Einstellungen → Benutzerverwaltung weitere Teammitglieder einladen.
 4. **2FA aktivieren** — Für Admin-Accounts TOTP einrichten (Einstellungen → Sicherheit).

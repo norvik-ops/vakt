@@ -62,8 +62,8 @@ redis-cli KEYS 'login_fail_ip_email:*' | xargs redis-cli DEL
 
 1. **API-Container läuft?**
    ```bash
-   docker compose ps vakt-api
-   docker compose logs vakt-api --tail=50
+   docker compose ps api
+   docker compose logs api --tail=50
    ```
    Restart-Loop (Status `Restarting`) deutet auf fehlende Env-Vars oder DB-Connection-Fehler.
 
@@ -83,8 +83,8 @@ redis-cli KEYS 'login_fail_ip_email:*' | xargs redis-cli DEL
 4. **Migrations-Status:**
    ```bash
    docker compose logs migrate --tail=20
-   # oder:
-   docker compose run --rm -e AUTO_MIGRATE=true vakt-api
+   # Migrationen erneut anstoßen:
+   docker compose run --rm migrate
    ```
 
 **Häufigste Ursachen:**
@@ -110,8 +110,8 @@ redis-cli KEYS 'login_fail_ip_email:*' | xargs redis-cli DEL
 **Dirty-Flag zurücksetzen:**
 ```bash
 # ACHTUNG: Nur wenn sicher gestellt ist, dass die fehlgeschlagene Migration vollständig zurückgerollt wurde
-docker compose run --rm -e VAKT_DB_URL=$VAKT_DB_URL vakt-api \
-    golang-migrate -database "$VAKT_DB_URL" -path /app/migrations force VERSION
+docker compose exec postgres psql -U vakt -d vakt \
+  -c "UPDATE schema_migrations SET dirty = false WHERE version = <VERSIONSNUMMER>;"
 ```
 
 Vollständiges Rollback-Verfahren: [`docs/operations/migrations-rollback.md`](../operations/migrations-rollback.md).
@@ -143,7 +143,7 @@ Vollständiges Rollback-Verfahren: [`docs/operations/migrations-rollback.md`](..
 **Erst prüfen, bevor eskaliert wird — ein Zeitsprung erzeugt denselben Fehlalarm.**
 Die Reihenfolge der Kette richtet sich nach `created_at`, und dieser Wert kommt aus der **Uhr der Anwendung**, nicht aus der Datenbank. Zwei Konstellationen erzeugen ein `broken`, obwohl niemand etwas manipuliert hat:
 
-- **Mehrere API-Instanzen hinter einem Load-Balancer mit auseinanderlaufenden Uhren.** Läuft die Uhr von Container A vor, kann ein *später* geschriebener Eintrag von Container B einen *früheren* Zeitstempel tragen. Prüfen: `docker compose exec vakt-api date -u` auf jedem API-Container; die Werte müssen bis auf Sekunden übereinstimmen. Abhilfe: NTP/chrony auf allen Hosts aktivieren.
+- **Mehrere API-Instanzen hinter einem Load-Balancer mit auseinanderlaufenden Uhren.** Läuft die Uhr von Container A vor, kann ein *später* geschriebener Eintrag von Container B einen *früheren* Zeitstempel tragen. Prüfen: `docker compose exec api date -u` auf jedem API-Container; die Werte müssen bis auf Sekunden übereinstimmen. Abhilfe: NTP/chrony auf allen Hosts aktivieren.
 - **Ein rückwärts gerichteter Zeitsprung** (NTP-Korrektur, VM-Snapshot-Restore, manuelles Stellen der Uhr) — das trifft auch eine **einzelne** Instanz.
 
 Fällt der Fehler zeitlich mit einem Uhrensprung oder dem Hochskalieren der API zusammen, ist ein Fehlalarm wahrscheinlicher als ein Angriff. Der Verdacht entlastet aber nicht: **den Snapshot trotzdem ziehen**, bevor weiter untersucht wird.
@@ -156,8 +156,8 @@ Für Kubernetes steht derselbe Hinweis an `api.replicaCount` in `helm/vakt/value
 
 **Log-Analyse:**
 ```bash
-docker compose logs vakt-api --tail=100
-docker compose logs vakt-worker --tail=100
+docker compose logs api --tail=100
+docker compose logs worker --tail=100
 ```
 
 **Häufige Ursachen:**
@@ -165,11 +165,11 @@ docker compose logs vakt-worker --tail=100
 | Symptom im Log | Ursache | Lösung |
 |---------------|---------|--------|
 | `VAKT_SECRET_KEY: invalid value` | Key fehlt, ist kein 32-Byte-Hex, oder hat wiederholte Bytes | Key neu generieren: `openssl rand -hex 32` |
-| `failed to connect to database` | DB noch nicht bereit, oder `VAKT_DB_URL` falsch | `docker compose logs vakt-db` prüfen; DB zuerst starten |
+| `failed to connect to database` | DB noch nicht bereit, oder `VAKT_DB_URL` falsch | `docker compose logs postgres` prüfen; DB zuerst starten |
 | `permission denied: /data/uploads` | Upload-Volume falsche Berechtigung | `docker volume rm vakt_uploads && docker compose up -d` |
 | `address already in use :8080` | Port belegt von anderem Prozess | `lsof -i :8080` → Prozess beenden oder `VAKT_API_PORT` ändern |
 | `bind: cannot assign requested address` | `VAKT_API_PORT` / Netzwerk-Konflikt | Port-Konfiguration prüfen |
-| `migrate: no migration files found` | Migrations-Pfad fehlt im Image | Image neu bauen: `docker compose build vakt-api` |
+| `migrate: no migration files found` | Migrations-Pfad fehlt im Image | Image neu bauen: `docker compose build api` |
 
 **Health-Check:**
 ```bash
@@ -179,9 +179,9 @@ curl -s http://localhost/health | jq .
 
 **Container crasht sofort (Restart-Loop):**
 ```bash
-docker inspect $(docker compose ps -q vakt-api) | jq '.[0].State'
+docker inspect $(docker compose ps -q api) | jq '.[0].State'
 # ExitCode != 0 → Fehler beim Start
-docker compose logs vakt-api 2>&1 | grep -E "FATAL|ERROR|panic"
+docker compose logs api 2>&1 | grep -E "FATAL|ERROR|panic"
 ```
 
 ---

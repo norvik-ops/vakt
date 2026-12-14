@@ -246,7 +246,7 @@ the API and Worker are stateless and can be restarted freely.
 | Redis | 64–256 MB | Queue + session store; persistence optional |
 | Ollama (AI, opt-in) | 5–8 GB | `qwen2.5:7b` default (~4.5 GB live RAM, needs 8 GB; `qwen2.5:3b` ~1.9 GB on small VMs); disable with `VAKT_AI_PROVIDER=disabled` |
 | **Total (without Ollama)** | **~1 GB** | Fits on a 2 GB VPS |
-| **Total (with Ollama)** | **~4 GB** | Hetzner CX22 minimum; CX32 (8 GB) recommended |
+| **Total (with Ollama)** | **~6–9 GB** | 8 GB RAM minimum for `qwen2.5:7b` (e.g. Hetzner CX32); below 8 GB use `qwen2.5:3b` or `VAKT_AI_PROVIDER=disabled` |
 
 ### pgbouncer
 
@@ -259,7 +259,7 @@ or tune `VAKT_DB_MAX_CONNS` to match your PostgreSQL `max_connections`.
 | Component | HA Strategy |
 |---|---|
 | API | Multiple replicas (stateless, Redis-backed) |
-| Worker | Horizontal scaling via `WORKER_REPLICAS`. Asynq (Redis-backed) ensures tasks run exactly once. See "Worker skalieren" below. |
+| Worker | Horizontal scaling via `WORKER_REPLICAS`. Asynq (Redis-backed) hands each task to one worker at a time; after a crash or timeout it is delivered again (at-least-once, not exactly-once). See "Worker skalieren" below. |
 | PostgreSQL | Streaming replication or managed DB (RDS, Hetzner Managed PostgreSQL) |
 | Redis | Redis Sentinel or managed Redis |
 
@@ -268,8 +268,9 @@ or tune `VAKT_DB_MAX_CONNS` to match your PostgreSQL `max_connections`.
 ## Worker skalieren
 
 Der Worker ist zustandslos — alle Jobs werden über Redis/Asynq koordiniert.
-Asynq garantiert, dass ein Task **exakt einmal** ausgeführt wird, auch wenn mehrere
-Worker-Replicas gleichzeitig laufen.
+Asynq gibt jeden Task gleichzeitig nur an einen Worker, auch wenn mehrere Replicas laufen.
+Bricht ein Worker ab oder läuft ein Task in eine Zeitüberschreitung, wird er erneut zugestellt:
+Die Zusage ist **mindestens einmal**, nicht „genau einmal“.
 
 ### Schnellstart
 
