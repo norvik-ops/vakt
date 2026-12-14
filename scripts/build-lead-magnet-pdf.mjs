@@ -44,6 +44,13 @@ if (!slug) {
   process.exit(1)
 }
 
+// Fußzeile je Lead-Magnet. Bis 2026-12-14 stand hier fest „NIS2-Checkliste“, auch im
+// ISO-Plan. Kundentext ohne Gedankenstriche (Redaktionsregel der Lead-Magneten).
+const FOOTER_LABEL = {
+  'nis2-checkliste': 'NIS2-Checkliste',
+  'iso-90-tage-plan': 'ISO 27001, 90-Tage-Plan',
+}
+
 const src = resolve(ROOT, `docs/marketing/lead-magnets/${slug}.md`)
 const out = resolve(ROOT, `sites/vakt/public/downloads/${slug}.pdf`)
 mkdirSync(dirname(out), { recursive: true })
@@ -145,7 +152,7 @@ const page = `
 ${html.join('\n')}
 
 <div class="foot">
-  Norvik Ops UG · vakt.norvikops.de · hello@norvikops.de — Diese Checkliste ist frei
+  Norvik Ops UG · vakt.norvikops.de · hello@norvikops.de · Dieses Dokument ist frei
   weitergebbar. Keine Anmeldung, keine E-Mail-Adresse nötig.
 </div>
 `
@@ -161,7 +168,7 @@ await p.pdf({
   headerTemplate: '<div></div>',
   footerTemplate:
     '<div style="width:100%;font-size:7pt;color:#94a3b8;padding:0 16mm;text-align:right;">' +
-    'Vakt — NIS2-Checkliste · Seite <span class="pageNumber"></span>/<span class="totalPages"></span></div>',
+    `Vakt · ${esc(FOOTER_LABEL[slug] ?? slug)} · Seite <span class="pageNumber"></span>/<span class="totalPages"></span></div>`,
   margin: { top: '20mm', bottom: '18mm', left: '16mm', right: '16mm' },
 })
 await browser.close()
