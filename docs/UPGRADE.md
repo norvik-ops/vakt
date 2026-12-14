@@ -192,7 +192,7 @@ Was beim Update passiert:
 Wer eines der Module braucht: Es liegt vollständig im Git-Tag `archiv/module-vollstaendig` und lässt
 sich von dort einzeln zurückholen.
 
-### Dienst `vakt-scanners` entfällt (nächstes Release nach v0.46.19)
+### Dienst `vakt-scanners` entfällt (ab v0.46.20)
 
 Der Dienst `vakt-scanners` hat die Scanner-Programme (Trivy, Nuclei, Syft) für das archivierte Vakt Scan
 in ein Volume kopiert. Kein Teil von Vakt nutzt sie noch. Mit diesem Release fehlen in
