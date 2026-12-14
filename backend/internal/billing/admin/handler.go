@@ -80,6 +80,7 @@ func Register(e *echo.Echo, h *Handler, cfg Config) {
 	g.POST("/subscriptions/:id/convert", h.ConvertToPaid)
 	g.POST("/subscriptions/:id/resend", h.ResendKey)
 	g.POST("/invoices/:id/remind", h.SendReminder)
+	g.POST("/lexware/reissue", h.AssignReissuedInvoice)
 	g.POST("/subscriptions/:id/cancel", h.CancelSubscription)
 	g.POST("/subscriptions/:id/seat", h.IssueSeat)
 	g.POST("/subscriptions/:id/portal", h.CreatePortalLink)
@@ -1035,6 +1036,24 @@ func (h *Handler) LexwareCheck(c echo.Context) error {
 		}
 	}
 	return c.Render(http.StatusOK, "lexware.html", d)
+}
+
+// AssignReissuedInvoice ordnet eine in Lexware neu gestellte Rechnung (Storno mit
+// Neuausstellung) dem Abo der stornierten zu. Die Prüfungen stehen in
+// lexware.AssignReissuedInvoice; hier nur Eingabe und Rückmeldung.
+func (h *Handler) AssignReissuedInvoice(c echo.Context) error {
+	if h.billing == nil {
+		return c.Redirect(http.StatusSeeOther, "/lexware?flash="+urlq("Lexware ist auf dieser Instanz nicht konfiguriert."))
+	}
+	voided := strings.TrimSpace(c.FormValue("voided"))
+	number := strings.TrimSpace(c.FormValue("number"))
+	msg, err := h.billing.AssignReissuedInvoice(c.Request().Context(), voided, number, requestEmail(c))
+	if err != nil {
+		// Die Meldungen aus AssignReissuedInvoice sind für Menschen geschrieben und tragen
+		// keine internen Fehlertexte (die gehen ins Log).
+		msg = "Nicht zugeordnet: " + err.Error() + "."
+	}
+	return c.Redirect(http.StatusSeeOther, "/lexware?flash="+urlq(msg))
 }
 
 // ── Freigeben ────────────────────────────────────────────────────────────────

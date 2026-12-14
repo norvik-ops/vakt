@@ -72,7 +72,7 @@ func TestLinkDB_QuoteRequestBecomesLead(t *testing.T) {
 	post := func() {
 		t.Helper()
 		e := echo.New()
-		body := `{"company_name":"ZZZ Link ` + tag + `","email":"` + mail + `","country_code":"DE"}`
+		body := `{"company_name":"ZZZ Link ` + tag + `","email":"` + mail + `","country_code":"DE","street":"Teststr. 1","zip":"12345","city":"Teststadt"}`
 		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 		rec := httptest.NewRecorder()

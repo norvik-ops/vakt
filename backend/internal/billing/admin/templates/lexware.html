@@ -1,6 +1,7 @@
 {{define "content"}}
 <h1>Abgleich mit Lexware</h1>
 <p class="lede">Was Vakt glaubt — und was Lexware wirklich sagt.</p>
+{{if .Flash}}<div class="notice info" role="status" aria-live="polite"><b>›</b><span>{{.Flash}}</span></div>{{end}}
 
 {{if .Err}}
   <div class="notice warn"><b>⚠</b><span>{{.Err}}</span></div>
@@ -32,7 +33,18 @@
           </td>
           <td data-l="Firma">{{.Company}}</td>
           <td data-l="Betrag" class="num name">{{.Amount}}</td>
-          <td data-l="Was los ist" class="dim" style="font-size:13px;line-height:1.65;max-width:420px">{{.Detail}}</td>
+          <td data-l="Was los ist" class="dim" style="font-size:13px;line-height:1.65;max-width:420px">{{.Detail}}
+            {{if or (eq .Kind "storniert-mit-key") (eq .Kind "storniert")}}
+            <form method="post" action="/lexware/reissue" style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center"
+                  onsubmit="return confirm('Die neue Rechnung diesem Abo zuordnen?\n\nZeitraum und Beträge werden von der stornierten übernommen. Ist sie schon bezahlt, geht der Vollschlüssel sofort raus.')">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <input type="hidden" name="voided" value="{{.InvoiceID}}">
+              <label class="sr-only" for="reissue-{{.InvoiceID}}">Rechnungsnummer der neuen Rechnung</label>
+              <input id="reissue-{{.InvoiceID}}" type="text" name="number" required maxlength="40" placeholder="Neue Rechnung, z. B. RE0042" style="max-width:220px">
+              <button type="submit" class="ghost sm">Neue Rechnung zuordnen</button>
+            </form>
+            {{end}}
+          </td>
         </tr>
       {{end}}
       </tbody>

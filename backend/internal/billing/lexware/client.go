@@ -592,6 +592,35 @@ type InvoiceInput struct {
 	// und die Nachforderung landet bei uns.
 	CountryCode   string
 	VATIDVerified bool
+
+	// ServiceFrom/ServiceTo: der Lizenzzeitraum [from, to), wie Plan.Period ihn liefert
+	// (to = Beginn des nächsten Zeitraums). Gesetzt geht er als Leistungszeitraum auf
+	// die Rechnung (shippingType "serviceperiod", § 14 Abs. 4 Nr. 6 UStG). Leer =
+	// Leistungsdatum ist das Rechnungsdatum (shippingType "service").
+	ServiceFrom time.Time
+	ServiceTo   time.Time
+}
+
+// shippingFor baut die Lieferbedingungen. Feldnamen und Werte nach der
+// Lexware-Office-API-Doku (developers.lexware.io, Invoices → Shipping Conditions):
+// shippingType "serviceperiod" verlangt shippingDate und shippingEndDate, und das Ende
+// darf nicht vor dem Beginn liegen.
+//
+// Das Ende ist der LETZTE Tag des Zeitraums, nicht der erste des nächsten: Ein
+// Jahresabo ab 14.12.2026 läuft bis 13.12.2027.
+func shippingFor(in InvoiceInput, now time.Time) shippingConditions {
+	if in.ServiceFrom.IsZero() || in.ServiceTo.IsZero() {
+		return shippingConditions{ShippingType: "service", ShippingDate: now.Format(lexwareTime)}
+	}
+	end := in.ServiceTo.AddDate(0, 0, -1)
+	if end.Before(in.ServiceFrom) {
+		end = in.ServiceFrom
+	}
+	return shippingConditions{
+		ShippingType:    "serviceperiod",
+		ShippingDate:    in.ServiceFrom.Format(lexwareTime),
+		ShippingEndDate: end.Format(lexwareTime),
+	}
 }
 
 // CreateInvoice creates a FINALIZED invoice (status "open") and returns its ID.
@@ -632,7 +661,8 @@ func (c *Client) CreateInvoice(ctx context.Context, in InvoiceInput) (string, er
 		return "", notCreated(err)
 	}
 
-	now := time.Now().Format(lexwareTime)
+	nowT := time.Now()
+	now := nowT.Format(lexwareTime)
 
 	req := invoiceRequest{
 		VoucherDate: now,
@@ -660,7 +690,7 @@ func (c *Client) CreateInvoice(ctx context.Context, in InvoiceInput) (string, er
 			PaymentTermLabel:    fmt.Sprintf("Zahlbar innerhalb von %d Tagen ohne Abzug.", in.DueInDays),
 			PaymentTermDuration: in.DueInDays,
 		},
-		ShippingConditions: shippingConditions{ShippingType: "service", ShippingDate: now},
+		ShippingConditions: shippingFor(in, nowT),
 		Title:              "Rechnung",
 		Introduction:       in.Intro,
 	}
@@ -826,6 +856,7 @@ type Voucher struct {
 	TotalAmount   float64 `json:"totalAmount"`
 	Currency      string  `json:"currency"`
 	ContactName   string  `json:"contactName"`
+	ContactID     string  `json:"contactId"` // laut Doku in der voucherlist enthalten; null bei Sammelkontakt
 	VoucherDate   string  `json:"voucherDate"`
 }
 

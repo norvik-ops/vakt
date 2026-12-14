@@ -54,8 +54,9 @@ func newClaimRequest(t *testing.T, db *pgxpool.Pool) string {
 	tag := linkTag(t)
 	var id string
 	if err := db.QueryRow(context.Background(), `
-		INSERT INTO billing_quote_requests (company_name, email, approval_token_hash, country_code, product, interval)
-		VALUES ('ZZZ Claim', $1, 'not-a-real-hash', 'DE', 'pro', 'year') RETURNING id::text`,
+		INSERT INTO billing_quote_requests (company_name, email, approval_token_hash, country_code, product, interval,
+		                                    street, zip, city)
+		VALUES ('ZZZ Claim', $1, 'not-a-real-hash', 'DE', 'pro', 'year', 'Teststr. 1', '12345', 'Teststadt') RETURNING id::text`,
 		"zzz-claim-"+tag+"@example.invalid").Scan(&id); err != nil {
 		t.Fatal(err)
 	}

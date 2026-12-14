@@ -14,10 +14,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/mail"
-	"net/smtp"
 	"strings"
 	"time"
 
+	"github.com/go-playground/validator/v10"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -26,8 +26,8 @@ import (
 
 	"github.com/matharnica/vakt/internal/billing/licensing"
 	"github.com/matharnica/vakt/internal/license"
+	shareddb "github.com/matharnica/vakt/internal/shared/db"
 	"github.com/matharnica/vakt/internal/shared/logsafe"
-	"github.com/matharnica/vakt/internal/shared/mailhdr"
 )
 
 // Handler serves the direct-sale flow: quote request -> human approval ->
@@ -88,14 +88,21 @@ func NewHandler(db *pgxpool.Pool, c *Client, iss *licensing.Issuer, smtpCfg lice
 
 // ── 1. Public: request a quote ───────────────────────────────────────────────
 
+// quoteValidate prüft die Pflichtfelder des Bestellformulars (Tags an quoteRequestInput).
+var quoteValidate = validator.New()
+
 type quoteRequestInput struct {
 	CompanyName string `json:"company_name"`
 	ContactName string `json:"contact_name"`
 	Email       string `json:"email"`
 	VATID       string `json:"vat_id"`
-	Street      string `json:"street"`
-	Zip         string `json:"zip"`
-	City        string `json:"city"`
+	// Anschrift: Pflicht. Eine Rechnung über 250 € braucht die vollständige Anschrift
+	// des Empfängers (§ 14 Abs. 4 Nr. 1 UStG), sonst verliert der Kunde den
+	// Vorsteuerabzug. Bis 2026-12 waren die drei Felder optional, und nur der Blick des
+	// Verkäufers in die Mail schützte vor einer Rechnung ohne Adresse.
+	Street      string `json:"street" validate:"required,max=160"`
+	Zip         string `json:"zip" validate:"required,max=12"`
+	City        string `json:"city" validate:"required,max=120"`
 	CountryCode string `json:"country_code"`
 	Note        string `json:"note"`
 	Product     string `json:"product"`  // pro (managed, msp planned) — empty means pro
@@ -126,6 +133,14 @@ func (h *Handler) RequestQuote(c echo.Context) error {
 	in.Email = strings.TrimSpace(in.Email)
 	if in.CompanyName == "" || in.Email == "" {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "company_name and email are required"})
+	}
+	in.Street = strings.TrimSpace(in.Street)
+	in.Zip = strings.TrimSpace(in.Zip)
+	in.City = strings.TrimSpace(in.City)
+	if err := quoteValidate.Struct(in); err != nil {
+		// Ein fester Code statt des Validator-Texts: Das Formular zeigt dazu eine
+		// deutsche Meldung, und interne Feldpfade gehören nicht an den Client.
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "address_required"})
 	}
 	if _, err := mail.ParseAddress(in.Email); err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid email"})
@@ -326,22 +341,39 @@ func isAlpha2(s string) bool {
 	return s[0] >= 'A' && s[0] <= 'Z' && s[1] >= 'A' && s[1] <= 'Z'
 }
 
+// missingAddressMessage sagt, ob die Anschrift für eine Rechnung reicht. Leer = ja.
+//
+// Die Meldung liest der Mensch, der gerade freigeben wollte: Grund, dass NICHTS
+// entstanden ist, und der nächste Schritt. Das Panel kann die Anschrift einer Anfrage
+// nicht bearbeiten — deshalb der Weg über eine neue Bestellung.
+func missingAddressMessage(street, zip, city string) string {
+	var missing []string
+	if strings.TrimSpace(street) == "" {
+		missing = append(missing, "Straße")
+	}
+	if strings.TrimSpace(zip) == "" {
+		missing = append(missing, "PLZ")
+	}
+	if strings.TrimSpace(city) == "" {
+		missing = append(missing, "Ort")
+	}
+	if len(missing) == 0 {
+		return ""
+	}
+	return "ABBRUCH: Die Anschrift ist unvollständig (es fehlt: " + strings.Join(missing, ", ") + ").\n\n" +
+		"Eine Rechnung braucht die vollständige Anschrift des Empfängers (§ 14 Abs. 4 Nr. 1 UStG). " +
+		"Es wurde NICHTS erstellt — kein Kontakt, keine Rechnung, keine Mail.\n\n" +
+		"Nächster Schritt: Anschrift beim Kunden erfragen und ihn bitten, die Bestellung mit " +
+		"Anschrift neu abzuschicken (oder sie im Panel unter „Neues Abo“ anlegen). Diese Anfrage " +
+		"danach löschen."
+}
+
 func (h *Handler) notifySeller(id, token string, in quoteRequestInput) error {
 	link := fmt.Sprintf("%s/api/v1/billing/quote-request/%s/approve?token=%s", h.baseURL, id, token)
 	subject, body := sellerNotification(link, in)
-
-	// Header fields carry form input -> sanitise. A "\r\nBcc:" in a company name
-	// would otherwise turn this notification into a relay.
-	msg := "From: " + mailhdr.Sanitize(h.smtp.From) + "\r\n" +
-		"To: " + mailhdr.Sanitize(h.notifyTo) + "\r\n" +
-		"Subject: " + mailhdr.Sanitize(subject) + "\r\n" +
-		"Content-Type: text/plain; charset=\"utf-8\"\r\n\r\n" + body
-
-	var auth smtp.Auth
-	if h.smtp.User != "" {
-		auth = smtp.PlainAuth("", h.smtp.User, h.smtp.Pass, h.smtp.Host)
-	}
-	return licensing.SendMail(h.smtp.Host+":"+h.smtp.Port, auth, h.smtp.From, []string{h.notifyTo}, []byte(msg))
+	// Header fields carry form input -> mailAdmin sanitises them. A "\r\nBcc:" in a
+	// company name would otherwise turn this notification into a relay.
+	return h.mailAdmin(subject, body)
 }
 
 // sellerNotification baut die Mail an den Verkäufer. Rein, damit der Text getestet
@@ -586,6 +618,14 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 		return res
 	}
 
+	// Ohne vollständige Anschrift keine Rechnung (§ 14 Abs. 4 Nr. 1 UStG). Geprüft wird
+	// hier und nicht nur im Formular: Ältere Anfragen und Anfragen aus dem Panel kamen
+	// ohne Pflichtfelder herein, und eine finalisierte Rechnung ist nicht zurückzunehmen.
+	if msg := missingAddressMessage(street, zip, city); msg != "" {
+		log.Warn().Str("request_id", id).Msg("billing: approval refused — address incomplete")
+		return ApproveResult{Company: company, Message: msg}
+	}
+
 	if !h.client.Enabled() || !h.issuer.Enabled() {
 		return ApproveResult{Company: company, Message: "Billing ist auf dieser Instanz nicht konfiguriert."}
 	}
@@ -648,6 +688,10 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 			Msg("billing: lexware contact resolved")
 	}
 
+	// Der Leistungszeitraum steht auf der Rechnung (serviceperiod) und in der
+	// Rechnungszeile — EIN Aufruf von Period für beide.
+	from, to := plan.Period(time.Now())
+
 	invoiceID, err := h.client.CreateInvoice(ctx, InvoiceInput{
 		ContactID:     contactID,
 		Title:         plan.Title,
@@ -657,6 +701,8 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 		DueInDays:     plan.DueDays,
 		CountryCode:   country,
 		VATIDVerified: vatVerified,
+		ServiceFrom:   from,
+		ServiceTo:     to,
 	})
 	if err != nil {
 		log.Error().Err(err).Str("request_id", id).Bool("surely_not_created", NotCreated(err)).
@@ -684,17 +730,9 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 	ctx, cancelAfterInvoice := context.WithTimeout(context.WithoutCancel(ctx), afterInvoiceTimeout)
 	defer cancelAfterInvoice()
 
-	pdf, err := h.client.InvoicePDF(ctx, invoiceID)
-	if err != nil {
-		// Non-fatal: the invoice exists in Lexware either way. Better to send the key
-		// without the PDF than to leave the customer with nothing.
-		log.Error().Err(err).Str("invoice_id", invoiceID).Msg("billing: fetch invoice pdf")
-		pdf = nil
-	}
-
-	// The licence row goes in BEFORE the key is signed, because the mail has to carry
-	// that licence's renewal token — a key mailed without one leaves the customer unable
-	// to auto-renew, and there is no fixing it after the fact.
+	// The licence row goes in BEFORE the key is signed, because the key has to carry
+	// that licence's renewal token — a key without one leaves the customer unable to
+	// auto-renew, and there is no fixing it after the fact.
 	//
 	// One TrialExpiry() for the row AND the key: computing it twice put the row and the
 	// key a few microseconds apart for no reason. The lifetime comes from the plan
@@ -717,29 +755,29 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 	// The customer gets a provisional key straight away. Making a B2B buyer wait days for a
 	// bank transfer to clear before they can even start would be a strange way to sell
 	// software.
-	// The trial expiry is passed in rather than derived a second time inside the
-	// issuer: the row above was created with plan.TrialExpiry() already, and two
-	// calls to it are two different instants. IssueUntil also means every path with a
-	// licence row behind it goes through LicenceRequest — Issue is left to the admin
-	// CLI, which is the only caller that legitimately has no row and no token.
-	key, mailErr := h.issuer.IssueUntil(
-		licensing.ForLicence(renewalToken, company, email, interval).AsTrial(),
-		trialExpires, pdf, "Rechnung-Vakt-Pro.pdf")
-
-	if _, err := h.db.Exec(ctx,
-		`UPDATE billing_licenses SET license_key = $2 WHERE renewal_token = $1::uuid`,
-		renewalToken, key); err != nil {
-		log.Error().Err(err).Str("request_id", id).Msg("billing: store trial key")
+	//
+	// Signed here, MAILED only after the commit below (mailout.go): Before, the key went
+	// out first and was stored afterwards — a failed store left the customer with a key
+	// we did not have, and a crash after the commit left a stored key nobody had sent.
+	key, err := h.issuer.SignUntil(
+		licensing.ForLicence(renewalToken, company, email, interval).AsTrial(), trialExpires)
+	if err != nil || key == "" {
+		log.Error().Err(err).Str("request_id", id).Msg("billing: sign trial key")
+		h.markApprovalUnclear(id, claimedAt)
+		return ApproveResult{InvoiceID: invoiceID, Company: company, Amounts: amounts,
+			Message: "FEHLER: Der vorläufige Schlüssel konnte nicht signiert werden.\n\nDie Rechnung " +
+				invoiceID + " IST in Lexware, es wurde NICHTS an den Kunden geschickt. Bitte manuell prüfen."}
 	}
 
 	// The quote request becomes the subscription here, and the invoice gets its own row:
 	// from now on there will be many invoices against this one subscription, and settle()
 	// has to know which period a payment belongs to.
 	//
-	// Both writes in one transaction. An invoice row without its subscription update (or
-	// the reverse) would either orphan the payment webhook — customer pays, no key — or
-	// bill someone twice.
-	from, to := plan.Period(time.Now())
+	// All writes in one transaction: subscription, key, invoice row and the pending mail.
+	// An invoice row without its subscription update (or the reverse) would either
+	// orphan the payment webhook — customer pays, no key — or bill someone twice; a key
+	// without its mail row would be a key nobody ever sends.
+	var outboxID string
 	tx, dbErr := h.db.Begin(ctx)
 	if dbErr == nil {
 		var tag pgconn.CommandTag
@@ -752,15 +790,27 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 			dbErr = errors.New("Anfrage steht nicht mehr auf „approving“")
 		}
 		if dbErr == nil {
-			_, dbErr = tx.Exec(ctx, `
+			// Genau die eben angelegte Lizenzzeile — fehlt sie, darf die Freigabe nicht
+			// als abgeschlossen gelten.
+			dbErr = shareddb.MustAffect(tx.Exec(ctx,
+				`UPDATE billing_licenses SET license_key = $2 WHERE renewal_token = $1::uuid`,
+				renewalToken, key))
+		}
+		var invoiceRowID string
+		if dbErr == nil {
+			dbErr = tx.QueryRow(ctx, `
 				INSERT INTO billing_invoices
 					(subscription_id, lexware_invoice_id, period_start, period_end,
 					 net_amount_cents, list_amount_cents, discount_percent, status,
 					 gross_amount_cents, tax_amount_cents, tax_rate_pct, tax_type)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, 'open', $8, $9, $10, $11)`,
+				VALUES ($1, $2, $3, $4, $5, $6, $7, 'open', $8, $9, $10, $11)
+				RETURNING id::text`,
 				id, invoiceID, from, to,
 				charge.NetCents, charge.ListCents, charge.Percent,
-				amounts.GrossCents, amounts.TaxCents, amounts.TaxRatePct, amounts.TaxType)
+				amounts.GrossCents, amounts.TaxCents, amounts.TaxRatePct, amounts.TaxType).Scan(&invoiceRowID)
+		}
+		if dbErr == nil {
+			outboxID, dbErr = enqueueMail(ctx, tx, invoiceRowID, mailFirstInvoice)
 		}
 		if dbErr == nil {
 			dbErr = tx.Commit(ctx)
@@ -775,21 +825,25 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 	}
 	if dbErr != nil {
 		// The invoice is out in Lexware and cannot be recalled — losing the link between
-		// it and this request would orphan the payment webhook. Loud failure.
+		// it and this request would orphan the payment webhook. Loud failure. Nothing was
+		// mailed: the key only goes out once it is stored.
 		log.Error().Err(dbErr).Str("request_id", id).Str("invoice_id", invoiceID).
 			Msg("billing: CRITICAL — invoice sent but request not updated")
 		h.markApprovalUnclear(id, claimedAt)
 		return ApproveResult{InvoiceID: invoiceID, Company: company, Amounts: amounts,
 			Message: "FEHLER: Rechnung " + invoiceID + " wurde in Lexware erstellt, aber die Anfrage " +
 				"konnte nicht aktualisiert werden.\n\n" + dbErr.Error() +
-				"\n\nBitte manuell prüfen — die Zahlung kann sonst nicht zugeordnet werden."}
+				"\n\nEs wurde NICHTS an den Kunden geschickt. Bitte manuell prüfen — die Zahlung kann " +
+				"sonst nicht zugeordnet werden."}
 	}
 
-	if mailErr != nil {
-		log.Error().Err(mailErr).Str("request_id", id).Msg("billing: license mail failed")
+	if mailErr := h.deliverMail(ctx, outboxID); mailErr != nil {
+		log.Error().Err(mailErr).Str("request_id", id).Msg("billing: license mail failed — retried by the next poll")
 		return ApproveResult{InvoiceID: invoiceID, Company: company, Amounts: amounts,
 			Message: "Rechnung " + invoiceID + " wurde erstellt, aber die E-Mail an den Kunden ist " +
-				"fehlgeschlagen. Bitte manuell versenden."}
+				"fehlgeschlagen. Vakt versucht den Versand automatisch erneut (alle 30 Minuten, " +
+				"höchstens " + fmt.Sprint(maxMailAttempts) + "-mal) und meldet sich per Alarm-Mail, " +
+				"wenn es nicht klappt."}
 	}
 
 	log.Info().Str("request_id", id).Str("invoice_id", invoiceID).Str("by", by).
@@ -893,14 +947,14 @@ func (h *Handler) settle(ctx context.Context, invoiceID string) {
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 
-	var subID string
+	var subID, invoiceRowID string
 	var periodEnd time.Time
 	err = tx.QueryRow(ctx, `
 		UPDATE billing_invoices
 		   SET status = 'paid', paid_at = NOW()
 		 WHERE lexware_invoice_id = $1 AND status = 'open'
-		RETURNING subscription_id, period_end`, invoiceID).
-		Scan(&subID, &periodEnd)
+		RETURNING subscription_id, period_end, id::text`, invoiceID).
+		Scan(&subID, &periodEnd, &invoiceRowID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// No row claimed: either already settled (webhook replay, poller overlap)
 		// or the invoice belongs to no subscription at all — someone paid a manual
@@ -954,8 +1008,7 @@ func (h *Handler) settle(ctx context.Context, invoiceID string) {
 	// staying up.
 	entitledTo := periodEnd.AddDate(0, 0, plan.GraceDays)
 
-	licence := licensing.ForLicence(renewalToken, company, email, interval)
-	key, err := h.issuer.SignUntil(licence, entitledTo)
+	key, err := h.issuer.SignUntil(licensing.ForLicence(renewalToken, company, email, interval), entitledTo)
 	if err != nil || key == "" {
 		abort(err, "payment settled but license key could not be signed")
 		return
@@ -984,47 +1037,23 @@ func (h *Handler) settle(ctx context.Context, invoiceID string) {
 		return
 	}
 
+	// Die Mail an den Kunden wird in DERSELBEN Transaktion vorgemerkt. Stirbt der Prozess
+	// nach dem Commit oder scheitert der Versand, holt der nächste Abgleich sie nach
+	// (mailout.go) — vorher gab es dafür nur eine Logzeile.
+	outboxID, err := enqueueMail(ctx, tx, invoiceRowID, mailFullKey)
+	if err != nil {
+		abort(err, "key mail could not be queued")
+		return
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		abort(err, "settle transaction could not be committed")
 		return
 	}
 
-	// Spur für den Fall, dass der Prozess zwischen Commit und Mail stirbt: Dann steht
-	// diese Zeile im Log, aber keine Erfolgs- oder Fehlerzeile danach. Der Schlüssel ist
-	// gespeichert (Panel „Schlüssel erneut senden", Autorenew holt ihn selbst).
-	log.Info().Str("invoice_id", invoiceID).Str("subscription_id", subID).
-		Msg("billing: Vollschluessel gespeichert, Mail wird jetzt versendet")
-	mailErr := h.issuer.SendLicence(licence, key, entitledTo)
-	if mailErr != nil {
-		log.Error().Err(mailErr).Str("invoice_id", invoiceID).
-			Msg("billing: CRITICAL — key issued but mail failed. Send it manually from the DB.")
-		return
-	}
-	// More than one seat means an MSP (or a group with several sites). They must not
-	// have to mail us for every client they onboard — they get a self-service link.
-	// Handing it out automatically, here, is the difference between a feature that
-	// exists and a feature anyone uses.
-	if h.portalLink != nil {
-		var quantity int
-		if err := h.db.QueryRow(ctx,
-			`SELECT quantity FROM billing_quote_requests WHERE id = $1`, subID).Scan(&quantity); err == nil && quantity > 1 {
-			if link, err := h.portalLink(ctx, subID); err != nil {
-				log.Error().Err(err).Str("subscription_id", subID).Msg("billing: could not create portal link")
-			} else {
-				body := "Hallo,\n\nihr habt " + fmt.Sprint(quantity) + " Vakt-Pro-Lizenzen gekauft.\n\n" +
-					"Unter diesem Link seht ihr, wie viele Plätze noch frei sind, und stellt euch die\n" +
-					"Schlüssel für eure Kunden selbst aus — ihr müsst uns dafür nicht schreiben:\n\n" +
-					link + "\n\n" +
-					"Der Link ist euer Zugang, bitte behandelt ihn wie ein Passwort. Braucht ihr einen\n" +
-					"neuen, sagt Bescheid — dann wird der alte ungültig.\n\n" +
-					"Wichtig: Der Name der Organisation wird in den Schlüssel signiert und erscheint in\n" +
-					"der Vakt-Instanz eures Kunden. Er lässt sich nachträglich nicht ändern.\n\n" +
-					"Viele Grüße\nStefan\nNorvik Ops\n"
-				if err := h.issuer.Send(email, "Eure Vakt-Lizenzverwaltung", body, nil, ""); err != nil {
-					log.Error().Err(err).Str("subscription_id", subID).Msg("billing: portal link mail failed")
-				}
-			}
-		}
+	if err := h.deliverMail(ctx, outboxID); err != nil {
+		log.Error().Err(err).Str("invoice_id", invoiceID).Str("subscription_id", subID).
+			Msg("billing: key issued but mail failed — the next poll retries it")
 	}
 
 	log.Info().
@@ -1096,6 +1125,10 @@ func (h *Handler) pollOnce(ctx context.Context) {
 		// atomically, so running it here is safe even while a webhook fires.
 		h.settle(ctx, id)
 	}
+
+	// Mails, die nach einem Commit nicht rausgingen (Versandfehler, Neustart), holt
+	// derselbe Lauf nach — höchstens maxMailAttempts-mal, nie doppelt (mailout.go).
+	h.retryPendingMails(ctx)
 }
 
 // GetLicense hands a customer's instance its current licence key.
@@ -1162,8 +1195,7 @@ func (h *Handler) GetLicense(c echo.Context) error {
 		//
 		// Note what this means: a licence is withdrawn simply by no longer answering
 		// here. No kill switch is needed, and none exists — the key the customer holds
-		// stays valid until it expires. That is the whole reason KeyLifetimeDays is 90
-		// and not 395.
+		// stays valid until it expires (end of the paid period plus grace).
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "not found"})
 	}
 

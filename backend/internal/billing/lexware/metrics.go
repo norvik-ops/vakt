@@ -33,6 +33,11 @@ type Metrics struct {
 	lastReconcile  atomic.Int64 // unix seconds; 0 = never
 	reconcileError atomic.Int64 // 1 = the last reconciliation failed
 	corsRejected   atomic.Int64 // Aufrufe mit nicht freigegebenem Ursprung
+
+	// Geldweg-Alarme (alerts.go), je Lauf neu gezählt.
+	claimsUnclear    atomic.Int64
+	renewalsOverdue  atomic.Int64
+	mailsUndelivered atomic.Int64
 }
 
 var billingMetrics Metrics
@@ -75,6 +80,16 @@ func WriteMetrics(w io.Writer) {
 	g("vakt_billing_reconcile_error",
 		"1 = der letzte Lexware-Abgleich ist fehlgeschlagen. Dann sind ALLE anderen Zahlen hier veraltet — ein stiller Abgleich ist gefaehrlicher als gar keiner.",
 		m.reconcileError.Load())
+
+	g("vakt_billing_claims_unclear",
+		"Lexware-Vorgaenge (Freigabe, Umwandeln, Verlaengern), deren Ausgang unklar ist oder die seit ueber 10 Minuten haengen. >0: in Lexware nachsehen, dann im Panel zuruecksetzen.",
+		m.claimsUnclear.Load())
+	g("vakt_billing_renewals_overdue",
+		"Bezahlte Abos, die seit ueber einem Tag faellig sind und keine Folgerechnung bekommen haben. >0: der Schluessel des Kunden laeuft sonst aus.",
+		m.renewalsOverdue.Load())
+	g("vakt_billing_mails_undelivered",
+		"Kundenmails im Geldweg (Rechnung, Schluessel), die nach mehreren Versuchen gescheitert sind oder mitten im Versand haengen.",
+		m.mailsUndelivered.Load())
 
 	// Age, not a timestamp. A Zabbix trigger asks "is this older than X", and doing
 	// that arithmetic on the trigger side means every consumer repeats it — and one of

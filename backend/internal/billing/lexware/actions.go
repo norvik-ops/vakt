@@ -52,6 +52,14 @@ func (h *Handler) CreateSubscription(ctx context.Context, in NewSubscription, by
 	if in.CompanyName == "" || in.Email == "" {
 		return "", fmt.Errorf("Firma und E-Mail sind Pflicht")
 	}
+	in.Street, in.Zip, in.City = strings.TrimSpace(in.Street), strings.TrimSpace(in.Zip), strings.TrimSpace(in.City)
+	// Ein zahlendes Abo braucht die Anschrift für die Rechnung (§ 14 Abs. 4 Nr. 1 UStG) —
+	// dieselbe Regel wie im Bestellformular und bei der Freigabe. Die Freilizenz hat keine
+	// Rechnung; beim Umwandeln in ein zahlendes Abo wird die Anschrift dort verlangt.
+	if !in.IsFree && (in.Street == "" || in.Zip == "" || in.City == "") {
+		return "", fmt.Errorf("Straße, PLZ und Ort sind Pflicht — sie stehen auf der Rechnung " +
+			"(§ 14 UStG). Nur eine Freilizenz kommt ohne Anschrift aus")
+	}
 	if in.Quantity < 1 {
 		in.Quantity = 1
 	}
@@ -271,9 +279,16 @@ Norvik Ops
 		return fmt.Errorf("Mail konnte nicht verschickt werden: %w", err)
 	}
 
+	//idempotent: Zeitstempel an einer eben gelesenen Zeile, kein Fehlerfall bei 0 Zeilen
 	if _, err := h.db.Exec(ctx,
 		`UPDATE billing_invoices SET reminded_at = NOW() WHERE lexware_invoice_id = $1`, invoiceID); err != nil {
 		log.Error().Err(err).Str("invoice_id", invoiceID).Msg("billing: reminder sent but not recorded")
+	}
+	// Die Erinnerung trägt die Rechnung — aber nur, wenn das PDF mitkam. Dann ist eine
+	// nicht zugestellte Folgerechnung beim Kunden. Die Erstrechnungs-Mail trägt zusätzlich
+	// den vorläufigen Schlüssel und bleibt offen, bis auch der nachgesendet ist (ResendKey).
+	if pdf != nil {
+		h.markHandSent(ctx, "i.lexware_invoice_id = $1", invoiceID, mailRenewalInvoice)
 	}
 	log.Info().Str("invoice_id", invoiceID).Str("by", by).
 		Str("email_redacted", logsafe.RedactEmail(email)).Msg("billing: payment reminder sent")
@@ -323,6 +338,25 @@ Norvik Ops
 
 	if err := h.issuer.Send(sendTo, "Dein Vakt-Lizenzschlüssel", body, nil, ""); err != nil {
 		return fmt.Errorf("Mail konnte nicht verschickt werden: %w", err)
+	}
+	// Erledigt ist damit NUR die Vollschlüssel-Mail, und nur, wenn genau der Schlüssel
+	// nachgesendet wurde, den sie trägt: die eigene Lizenzzeile des Abos (dieselbe, die
+	// sendQueued liest), an die Adresse des Abos. Ein MSP-Platzschlüssel (andere
+	// Organisation) oder eine andere Empfängeradresse schließt nichts. Die
+	// Erstrechnungs-Mail bleibt offen, solange die Rechnung selbst nicht nachgeschickt
+	// wurde: Sie gilt nur dann als erledigt, wenn seit ihrer Vormerkung schon eine
+	// Zahlungserinnerung mit PDF rausging (reminded_at) — die Erinnerung trägt die
+	// Rechnung, dieses Nachsenden den Schlüssel.
+	if strings.EqualFold(strings.TrimSpace(sendTo), strings.TrimSpace(subEmail)) {
+		own := `i.subscription_id = (
+			SELECT l.subscription_id FROM billing_licenses l
+			  JOIN billing_quote_requests s ON s.id = l.subscription_id
+			 WHERE l.renewal_token = $1::uuid
+			   AND l.renewal_token = (SELECT o.renewal_token FROM billing_licenses o
+			                           WHERE o.subscription_id = s.id AND o.org_name = s.company_name
+			                           ORDER BY o.created_at ASC LIMIT 1))`
+		h.markHandSent(ctx, own, renewalToken, mailFullKey)
+		h.markHandSent(ctx, own+` AND i.reminded_at > o.created_at`, renewalToken, mailFirstInvoice)
 	}
 	log.Info().Str("org", orgName).Str("by", by).
 		Str("email_redacted", logsafe.RedactEmail(sendTo)).Msg("billing: licence key re-sent")
