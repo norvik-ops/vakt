@@ -14,6 +14,7 @@ import (
 
 	"github.com/matharnica/vakt/internal/billing/licensing"
 	"github.com/matharnica/vakt/internal/license"
+	shareddb "github.com/matharnica/vakt/internal/shared/db"
 	"github.com/matharnica/vakt/internal/shared/logsafe"
 )
 
@@ -268,6 +269,12 @@ func (h *Handler) renewInvoice(ctx context.Context, d dueSubscription) (created 
 
 		// Ergebnis der VIES-Prüfung oben: true nur bei qualifiziert gültiger Nummer.
 		VATIDVerified: vatVerified,
+
+		// Leistungszeitraum auf der Rechnung. Vorher stand dort shippingType "service"
+		// mit dem Rechnungsdatum — und die Folgerechnung entsteht 21 bzw. 10 Tage VOR
+		// dem Zeitraum, das Leistungsdatum lag also vor der Leistung.
+		ServiceFrom: from,
+		ServiceTo:   to,
 	})
 	if err != nil {
 		return false, fmt.Errorf("create invoice: %w", err)
@@ -277,55 +284,24 @@ func (h *Handler) renewInvoice(ctx context.Context, d dueSubscription) (created 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), afterInvoiceTimeout)
 	defer cancel()
 
-	// Record it BEFORE mailing. If the mail fails we can resend by hand; if the row
-	// is missing, the payment webhook has nothing to match against and a paying
-	// customer would never get their key.
-	if _, err := h.db.Exec(ctx, `
-		INSERT INTO billing_invoices
-			(subscription_id, lexware_invoice_id, period_start, period_end,
-			 net_amount_cents, list_amount_cents, discount_percent, status,
-			 gross_amount_cents, tax_amount_cents, tax_rate_pct, tax_type)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, 'open', $8, $9, $10, $11)`,
-		d.id, invoiceID, from, to,
-		charge.NetCents, charge.ListCents, charge.Percent,
-		amounts.GrossCents, amounts.TaxCents, amounts.TaxRatePct, amounts.TaxType); err != nil {
+	// Record it BEFORE mailing, in one transaction with the pending mail: if the row is
+	// missing, the payment webhook has nothing to match against and a paying customer
+	// would never get their key; if the mail row is missing, nobody notices the customer
+	// never got the invoice.
+	//
+	// next_invoice_at goes back to NULL in the same transaction: the cycle only continues
+	// if this invoice is paid. settle() sets the next date. An unpaid customer quietly
+	// falls out.
+	outboxID, err := h.recordRenewalInvoice(ctx, d, invoiceID, from, to, charge, amounts)
+	if err != nil {
 		return true, fmt.Errorf("persist invoice %s: %w", invoiceID, err)
 	}
 
-	// next_invoice_at goes back to NULL: the cycle only continues if this invoice is
-	// paid. settle() sets the next date. An unpaid customer quietly falls out.
-	if _, err := h.db.Exec(ctx,
-		`UPDATE billing_quote_requests SET next_invoice_at = NULL WHERE id = $1`, d.id); err != nil {
-		return true, fmt.Errorf("clear next_invoice_at: %w", err)
-	}
-
-	pdf, err := h.client.InvoicePDF(ctx, invoiceID)
-	if err != nil {
-		log.Error().Err(err).Str("invoice_id", invoiceID).Msg("billing: renewal pdf")
-		pdf = nil
-	}
-
-	body := fmt.Sprintf(`Hallo,
-
-anbei die Rechnung für den nächsten Abrechnungszeitraum (%s – %s).
-
-Dein aktueller Lizenzschlüssel bleibt bis zum Zahlungseingang gültig — du musst
-nichts tun und es geht nichts aus. Sobald die Zahlung da ist, verlängert sich die
-Lizenz automatisch.
-
-Du möchtest nicht verlängern? Antworte einfach auf diese Mail, dann beenden wir
-das Abo zum Ende des laufenden Zeitraums.
-
-Viele Grüße
-Stefan
-Norvik Ops
-`, from.Format("02.01.2006"), to.Format("02.01.2006"))
-
-	if err := h.issuer.Send(d.email, "Deine Vakt-Rechnung für den nächsten Zeitraum", body, pdf, "Rechnung-Vakt.pdf"); err != nil {
-		// The invoice exists and is recorded; only the mail is missing. Recoverable
-		// by hand, so warn rather than fail the whole renewal.
+	if err := h.deliverMail(ctx, outboxID); err != nil {
+		// The invoice exists and is recorded; only the mail is missing. The next poll
+		// retries it (mailout.go), so warn rather than fail the whole renewal.
 		log.Error().Err(err).Str("invoice_id", invoiceID).
-			Msg("billing: renewal invoice created but mail failed — send it manually")
+			Msg("billing: renewal invoice created but mail failed — the next poll retries it")
 	}
 
 	log.Info().
@@ -334,6 +310,41 @@ Norvik Ops
 		Str("period", from.Format("2006-01-02")+"→"+to.Format("2006-01-02")).
 		Msg("billing: renewal invoice sent")
 	return true, nil
+}
+
+// recordRenewalInvoice speichert Rechnungszeile, Zyklusende und vorgemerkte Mail in EINER
+// Transaktion.
+func (h *Handler) recordRenewalInvoice(ctx context.Context, d dueSubscription, invoiceID string,
+	from, to time.Time, charge Charge, amounts InvoiceAmounts) (string, error) {
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	var rowID string
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO billing_invoices
+			(subscription_id, lexware_invoice_id, period_start, period_end,
+			 net_amount_cents, list_amount_cents, discount_percent, status,
+			 gross_amount_cents, tax_amount_cents, tax_rate_pct, tax_type)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'open', $8, $9, $10, $11)
+		RETURNING id::text`,
+		d.id, invoiceID, from, to,
+		charge.NetCents, charge.ListCents, charge.Percent,
+		amounts.GrossCents, amounts.TaxCents, amounts.TaxRatePct, amounts.TaxType).Scan(&rowID); err != nil {
+		return "", err
+	}
+	// Genau das Abo dieser Rechnung — fehlt es, rollt alles zurück.
+	if err := shareddb.MustAffect(tx.Exec(ctx,
+		`UPDATE billing_quote_requests SET next_invoice_at = NULL WHERE id = $1`, d.id)); err != nil {
+		return "", fmt.Errorf("clear next_invoice_at: %w", err)
+	}
+	outboxID, err := enqueueMail(ctx, tx, rowID, mailRenewalInvoice)
+	if err != nil {
+		return "", fmt.Errorf("queue mail: %w", err)
+	}
+	return outboxID, tx.Commit(ctx)
 }
 
 // Cancel ends a subscription at the end of the period the customer already paid

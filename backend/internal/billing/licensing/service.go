@@ -215,6 +215,14 @@ func (i *Issuer) SendLicence(l LicenceRequest, key string, expires time.Time) er
 	return i.sendMail(l.r, key, expires, nil, "")
 }
 
+// SendLicenceWithInvoice mails a stored key together with its invoice PDF — the first
+// mail of a sale (invoice + provisional key). Split from IssueUntil for the same reason
+// as SendLicence: the key is stored before it goes out, and a failed send can be retried
+// with the very same key.
+func (i *Issuer) SendLicenceWithInvoice(l LicenceRequest, key string, expires time.Time, invoicePDF []byte, invoiceName string) error {
+	return i.sendMail(l.r, key, expires, invoicePDF, invoiceName)
+}
+
 // Issue signs a key and mails it to the customer. If invoicePDF is non-empty it
 // is attached — so the invoice and the key that unlocks the product arrive in
 // one message, from us, rather than the customer chasing two senders.

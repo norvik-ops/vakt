@@ -133,9 +133,11 @@ func (h *Handler) Reconcile(ctx context.Context) ([]Drift, error) {
 				Detail: "In Lexware storniert — aber der Kunde hat bereits einen gültigen " +
 					"Lizenzschlüssel, und es gibt keine andere bezahlte Rechnung, die den Zeitraum " +
 					"abdeckt. Ein Schlüssel lässt sich nicht zurückholen (kein Phone-Home). " +
-					"Entscheide: War es eine Korrektur? Dann neue Rechnung stellen — diese Meldung " +
-					"verschwindet, sobald sie bezahlt ist. War es eine echte Stornierung? Dann die " +
-					"Lizenz sperren — sie läuft dann zum Ablaufdatum aus.",
+					"Entscheide: War es eine Korrektur? Dann die neue Rechnung in Lexware stellen " +
+					"und hier mit ihrer Rechnungsnummer zuordnen (gleicher Kontakt, gleicher Betrag) — " +
+					"diese Meldung verschwindet, sobald sie bezahlt ist. Ohne Zuordnung kennt Vakt die " +
+					"neue Rechnung nicht und stellt keinen Schlüssel aus. War es eine echte " +
+					"Stornierung? Dann die Lizenz sperren — sie läuft dann zum Ablaufdatum aus.",
 			})
 			continue
 		}

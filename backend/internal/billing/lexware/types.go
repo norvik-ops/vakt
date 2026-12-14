@@ -128,8 +128,9 @@ type paymentConditions struct {
 }
 
 type shippingConditions struct {
-	ShippingType string `json:"shippingType"` // "service"
-	ShippingDate string `json:"shippingDate"`
+	ShippingType    string `json:"shippingType"` // "service" | "serviceperiod"
+	ShippingDate    string `json:"shippingDate"`
+	ShippingEndDate string `json:"shippingEndDate,omitempty"` // nur bei "serviceperiod"
 }
 
 type invoiceAddress struct {
