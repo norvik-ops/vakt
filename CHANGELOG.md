@@ -32,7 +32,27 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Lucide-Icons inline; Platzhalter deutlich dunkler als Eingaben, alle Texte WCAG AA. Felder,
   Feldnamen, Validierung und Absende-Ziel unverändert.
 
+### Billing (intern; berührt Kernweg 1 — Freigabe)
+- **Freigabe-Link aus der Verkäufer-Mail zeigt erst eine Bestätigungsseite.** Der Link (GET)
+  ändert nichts mehr; erst „Jetzt freigeben“ (POST, Token im Formular-Body) erstellt Rechnung und
+  Schlüssel. Linkscanner im Postfach lösen damit keine finalisierte Rechnung mehr aus.
+- **MSP-Portal vergibt nie mehr Plätze als bezahlt:** Zählen und Anlegen laufen unter einer
+  Zeilensperre auf dem Abo. Vorher ergaben parallele Anfragen mehr signierte Schlüssel als Plätze.
+- **Folgerechnung für EU-Auslandskunden** prüft die USt-IdNr. erneut über VIES und geht mit
+  Reverse Charge raus. Vorher scheiterte jede solche Verlängerung, der Schlüssel lief still aus.
+- **Zahlungseingang ist atomar:** Rechnung „bezahlt“, Vollschlüssel und nächster Rechnungstermin
+  landen in einer Transaktion. Bricht etwas dazwischen ab, bleibt die Rechnung offen und der nächste
+  Abgleich (alle 30 Minuten) holt nach.
+
 ---
+### Security
+- **Passwort-Reset verrät nicht mehr über die Antwortzeit, ob ein Konto existiert.** Bisher wartete
+  `POST /api/v1/auth/password-reset/request` bei einem bekannten Konto auf Token und Mailversand
+  (gemessen 0,80 s), bei einem unbekannten antwortete es sofort (0,002 s). Jetzt läuft die Arbeit im
+  Hintergrund; Status, Antworttext und Antwortzeit sind für beide Fälle gleich. Die Reset-Mail kommt
+  weiter, das IP-Limit und das Limit von 3 Mails je Adresse und Stunde bleiben. Der Mailversand bricht
+  nach 30 s hart ab, ein hängender Mailserver blockiert die Resets also nicht mehr dauerhaft.
+
 ## [0.46.18] — 2026-12-11
 
 ### Billing-Panel (intern; berührt Kernweg 1 — Freigabe)

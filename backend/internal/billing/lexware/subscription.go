@@ -217,10 +217,41 @@ func (h *Handler) renewInvoice(ctx context.Context, d dueSubscription) (created 
 
 	from, to := plan.Period(d.periodEnd)
 
+	// USt-IdNr. eines EU-Auslandskunden HIER erneut über VIES prüfen, nicht aus der
+	// Erstbestellung kopieren: Reverse Charge verlangt eine zum Zeitpunkt DES UMSATZES
+	// gültige Nummer, eine ein Jahr alte Bestätigung belegt das nicht. Derselbe Weg wie
+	// bei der Freigabe (verifyVATID, fail-closed, Nachweis in billing_vat_checks).
+	//
+	// Vorher stand hier fest false. Unter Regelbesteuerung warf damit jede Folgerechnung
+	// eines EU-Auslandskunden ErrVATIDRequired — der Sweep versuchte es alle 6 h ohne
+	// Erfolg, und der Schlüssel des Kunden lief nach Periodenende still aus.
+	//
+	// Kein EU-Ausland: (false, "") — die Steuerbehandlung hängt dann nicht an der Nummer.
+	// VIES nicht erreichbar oder Nummer ungültig: nichts erstellt, der nächste Sweep
+	// versucht es wieder.
+	//
+	// Nur unter Regelbesteuerung: Unter § 19 UStG hängt die Steuer nicht an der Nummer
+	// (taxTreatmentFor kürzt vorher ab). Dort zu prüfen hieße, eine Rechnung, die ohne
+	// Prüfung korrekt wäre, an einem VIES-Ausfall oder einer fehlenden Nummer scheitern
+	// zu lassen — und den Schlüssel des Kunden still auslaufen.
+	vatVerified := false
+	if h.client.vatIDMatters() {
+		var vatMsg string
+		vatVerified, vatMsg = h.verifyVATID(ctx, d.id, d.country, d.vatID)
+		if vatMsg != "" {
+			// Sichtbar machen, ohne Kundendaten: nur die Abo-ID. Der Anspruch wird
+			// freigegeben (notCreated), next_invoice_at bleibt — der nächste Sweep
+			// (alle 6 h) versucht es erneut.
+			log.Warn().Str("subscription_id", d.id).
+				Msg("billing: Rechnung zurueckgestellt — USt-IdNr. nicht bestaetigt (VIES nicht erreichbar, ungueltig oder fehlt); naechster Lauf versucht es erneut")
+			return false, notCreated(fmt.Errorf("USt-IdNr.-Prüfung für Abo %s: %s", d.id, vatMsg))
+		}
+	}
+
 	// Betraege aus derselben Funktion wie die Rechnung selbst. Scheitert die Einordnung,
 	// wird KEINE Rechnung gestellt — eine Verlaengerung mit falscher Steuerbehandlung
 	// waere schlimmer als eine, die auffaellt und nachgeholt wird.
-	amounts, err := h.client.InvoiceAmountsFor(charge.NetCents, d.country, false)
+	amounts, err := h.client.InvoiceAmountsFor(charge.NetCents, d.country, vatVerified)
 	if err != nil {
 		return false, notCreated(fmt.Errorf("steuerliche Einordnung fuer Abo %s: %w", d.id, err))
 	}
@@ -235,16 +266,8 @@ func (h *Handler) renewInvoice(ctx context.Context, d dueSubscription) (created 
 		DueInDays:   plan.DueDays,
 		CountryCode: d.country,
 
-		// VATIDVerified bleibt false, bis AP2 (VIES) steht — und das ist die richtige
-		// Richtung: Ohne Prüfung KEIN Reverse Charge. Unter § 19 UStG ist der Wert
-		// ohnehin bedeutungslos (taxTreatmentFor kürzt vorher ab), mit Regelbesteuerung
-		// schlägt eine EU-Auslandsverlängerung damit hörbar fehl, statt still eine
-		// falsche Rechnung zu erzeugen.
-		//
-		// Wichtig für AP2: Die Prüfung gehört HIER erneut ausgeführt, nicht aus der
-		// Erstbestellung kopiert. Reverse Charge verlangt eine zum Zeitpunkt DES
-		// UMSATZES gültige USt-IdNr.; eine ein Jahr alte Bestätigung belegt das nicht.
-		VATIDVerified: false,
+		// Ergebnis der VIES-Prüfung oben: true nur bei qualifiziert gültiger Nummer.
+		VATIDVerified: vatVerified,
 	})
 	if err != nil {
 		return false, fmt.Errorf("create invoice: %w", err)
