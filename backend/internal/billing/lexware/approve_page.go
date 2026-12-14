@@ -36,6 +36,7 @@ const (
 	pageAlready pageKind = "already"
 	pagePartial pageKind = "partial"
 	pageError   pageKind = "error"
+	pageConfirm pageKind = "confirm"
 )
 
 type pageRow struct {
@@ -50,6 +51,49 @@ type approvePage struct {
 	Lead     string
 	Rows     []pageRow
 	NextStep string
+
+	// Token ist nur auf der Bestätigungsseite gesetzt: Er geht als verstecktes Feld im
+	// Formular-Body an ApproveConfirm (POST). Sichtbar wird er nicht — dieselbe Regel
+	// wie oben, die Seite kann in einem Screenshot landen.
+	Token string
+}
+
+// confirmPageFor ist die Seite hinter dem Mail-Link (GET): Sie zeigt, was freigegeben
+// würde, und erst der Knopf darauf führt die Freigabe aus. Beträge netto aus dem Tarif;
+// die Steuer hängt an der VIES-Prüfung, die erst bei der Freigabe läuft.
+func confirmPageFor(token, company, email, product, interval string, quantity, discount int, isFree bool) approvePage {
+	p := approvePage{
+		Kind:  pageConfirm,
+		Title: "Bestellung freigeben?",
+		Token: token,
+	}
+	if isFree {
+		p.Lead = "Freilizenz: Es wird keine Rechnung erstellt. Der Schlüssel geht an die E-Mail unten."
+		p.NextStep = "Erst „Jetzt freigeben“ stellt die Freilizenz aus. Dieses Fenster nur zu schließen löst nichts aus."
+	} else {
+		p.Lead = "Mit der Freigabe entsteht eine finalisierte Lexware-Rechnung, und der Kunde bekommt sie mit einem vorläufigen Lizenzschlüssel. Das lässt sich nicht zurücknehmen."
+		p.NextStep = "Firma prüfen, dann „Jetzt freigeben“. Dieses Fenster nur zu schließen löst nichts aus."
+	}
+	add := func(label, value string) {
+		if value != "" {
+			p.Rows = append(p.Rows, pageRow{Label: label, Value: value})
+		}
+	}
+	add("Firma", company)
+	add("E-Mail", email)
+	add("Laufzeit", intervalLabel(interval))
+	add("Menge", fmt.Sprintf("%d", quantity))
+	if !isFree {
+		if plan, err := PlanFor(product, interval); err == nil {
+			if ch, err := plan.Charge(quantity, discount); err == nil {
+				add("Betrag", fmtEUR(float64(ch.NetCents)/100)+" netto")
+				if ch.Percent > 0 {
+					add("Rabatt", fmt.Sprintf("%d %% auf %s (dauerhaft)", ch.Percent, fmtEUR(float64(ch.ListCents)/100)))
+				}
+			}
+		}
+	}
+	return p
 }
 
 // approvePageFor übersetzt das Ergebnis in die Seite — ohne res.Message zu übernehmen.
@@ -148,7 +192,12 @@ func renderApprovePage(c echo.Context, status int, p approvePage) error {
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	// form-action nur auf der Bestätigungsseite offen, und nur zum eigenen Ursprung.
+	formAction := "'none'"
+	if p.Token != "" {
+		formAction = "'self'"
+	}
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action "+formAction+"; frame-ancestors 'none'")
 	return c.HTMLBlob(status, buf.Bytes())
 }
 
@@ -172,7 +221,7 @@ var approveTmpl = template.Must(template.New("approve").Parse(`<!doctype html>
 <title>{{.Title}} – Vakt Billing</title>
 <style>
 :root{--bg:#0f1117;--surface:#1a1d27;--border:#2d3148;--text:#f1f5f9;--text2:#94a3b8;
---ok:#22c55e;--already:#60a5fa;--partial:#f59e0b;--error:#f87171}
+--ok:#22c55e;--already:#60a5fa;--partial:#f59e0b;--error:#f87171;--confirm:#60a5fa}
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
 padding:24px 16px;background:var(--bg);color:var(--text);
@@ -182,7 +231,11 @@ border-radius:12px;padding:28px}
 .head{display:flex;align-items:center;gap:12px;margin-bottom:8px}
 .head svg{flex:none;width:28px;height:28px}
 .ok svg{color:var(--ok)} .already svg{color:var(--already)}
-.partial svg{color:var(--partial)} .error svg{color:var(--error)}
+.partial svg{color:var(--partial)} .error svg{color:var(--error)} .confirm svg{color:var(--confirm)}
+form{margin:0 0 20px}
+button{font:inherit;font-weight:600;color:#0f1117;background:var(--confirm);border:0;border-radius:8px;
+padding:10px 18px;cursor:pointer}
+button:focus-visible{outline:2px solid var(--text);outline-offset:2px}
 h1{font-size:20px;margin:0}
 .lead{color:var(--text2);margin:0 0 20px}
 dl{display:grid;grid-template-columns:180px minmax(0,1fr);gap:8px 16px;margin:0 0 20px;
@@ -200,7 +253,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal;p
 <main class="card {{.Kind}}">
 <div class="head">
 {{- if eq .Kind "ok"}}<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
-{{- else if eq .Kind "already"}}<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+{{- else if or (eq .Kind "already") (eq .Kind "confirm")}}<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
 {{- else if eq .Kind "partial"}}<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
 {{- else}}<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>
 {{- end}}
@@ -213,6 +266,12 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal;p
 <dt>{{.Label}}</dt>{{if .Mono}}<dd class="mono" title="{{.Value}}">{{.Value}}</dd>{{else}}<dd>{{.Value}}</dd>{{end}}
 {{- end}}
 </dl>
+{{- end}}
+{{- if .Token}}
+<form method="post">
+<input type="hidden" name="token" value="{{.Token}}">
+<button type="submit">Jetzt freigeben</button>
+</form>
 {{- end}}
 {{- if .NextStep}}
 <p class="next"><b>Nächster Schritt</b>{{.NextStep}}</p>

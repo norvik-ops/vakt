@@ -177,4 +177,40 @@ grep -qxF "known_hosts: [sftp.invalid]:2222 $TEST_HOST_KEY" "$LOG" \
 	|| fail "sftp Port 2222: known_hosts-Zeile falsch ($(grep known_hosts "$LOG" | head -1))"
 pass "sftp mit anderem Port: known_hosts-Zeile [host]:port"
 
+# ── 6: Einstellungen aus der Oberfläche — richtiger Host, laute Warnung ──
+# Der Default-Host war vakt-api; den Dienst gibt es in docker-compose.yml nicht
+# (er heißt api, kein Alias). curl scheiterte still, die in der Oberfläche
+# gesetzte Aufbewahrung, Passphrase und das Off-Site-Ziel griffen nie.
+# a) statisch: der Host im Default ist ein Dienst aus docker-compose.yml.
+COMPOSE_MAIN="${SCRIPT_DIR}/../docker-compose.yml"
+DEFAULT_HOST="$(sed -n 's|.*VAKT_INTERNAL_API_URL:-http://\([^:/}]*\).*|\1|p' "$CRON_SH" | head -1)"
+[ -n "$DEFAULT_HOST" ] || fail "backup-cron.sh: Default von VAKT_INTERNAL_API_URL nicht gefunden"
+grep -qxE "  ${DEFAULT_HOST}:" "$COMPOSE_MAIN" \
+	|| fail "backup-cron.sh: Default-Host '$DEFAULT_HOST' ist kein Dienst in docker-compose.yml"
+pass "Default-Host '$DEFAULT_HOST' ist ein Dienst in docker-compose.yml"
+
+# b) Laufzeit: ohne gesetzte URL fragt das Skript http://api:8081 an, und ein
+# gescheiterter Abruf landet als WARNUNG im Log — der Lauf selbst geht weiter.
+APIBIN="$WORK/apibin"
+mkdir -p "$APIBIN"
+cat >"$APIBIN/curl" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >>"$API_LOG"
+exit 6
+STUB
+chmod +x "$APIBIN/curl"
+API_LOG="$WORK/api.log"
+: >"$API_LOG"
+(
+	cd "$WORK"
+	env -u VAKT_INTERNAL_API_URL PATH="$APIBIN:$PATH" API_LOG="$API_LOG" \
+	VAKT_SECRET_KEY=test-key VAKT_BACKUP_DIR="$WORK/out-api" \
+	bash "$CRON_SH" prune >"$WORK/api.out" 2>&1
+) || fail "gescheiterter Einstellungs-Abruf darf den Lauf nicht abbrechen: $(cat "$WORK/api.out")"
+grep -q "http://api:8081/api/v1/internal/backup-config" "$API_LOG" \
+	|| fail "Einstellungen nicht unter http://api:8081 angefragt ($(cat "$API_LOG"))"
+grep -q "WARNUNG: Backup-Einstellungen unter http://api:8081 nicht abrufbar" "$WORK/api.out" \
+	|| fail "gescheiterter Einstellungs-Abruf bleibt still ($(cat "$WORK/api.out"))"
+pass "Einstellungen werden unter http://api:8081 angefragt; Fehlschlag wird als WARNUNG geloggt"
+
 echo "ALL TESTS PASSED"

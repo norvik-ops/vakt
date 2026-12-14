@@ -17,7 +17,8 @@ set -euo pipefail
 #                                usually loaded from the API (settings); sftp needs
 #                                BACKUP_DEST_HOST_KEY (server public key) — see _run_offsite
 #   VAKT_BACKUP_NOTIFY_CMD       generic failure hook; runs with $MESSAGE set
-#   VAKT_INTERNAL_API_URL        URL of the vakt-api internal port  (default http://vakt-api:8081)
+#   VAKT_INTERNAL_API_URL        URL of the API's internal port      (default http://api:8081)
+#                                "api" is the service name in docker-compose.yml.
 #                                Override when backup-cron runs outside the Docker network.
 #
 # Subcommands:
@@ -30,15 +31,24 @@ RETENTION_DAYS="${VAKT_BACKUP_RETENTION_DAYS:-30}"
 
 # Load config overrides from the Vakt API (if available). Env vars take
 # precedence only when explicitly set; API values fill unset slots.
-# ponytail: best-effort curl, never blocks the backup cycle
+# ponytail: best-effort curl, never blocks the backup cycle — but a failed
+# fetch is logged loudly: until 2026-12 the default host (vakt-api) did not
+# exist in the compose stack, the fetch failed silently and every setting made
+# in the UI (retention, passphrase, off-site target) was ignored without a trace.
 _load_api_config() {
-	local api_url="${VAKT_INTERNAL_API_URL:-http://vakt-api:8081}"
+	local api_url="${VAKT_INTERNAL_API_URL:-http://api:8081}"
 	local secret="${VAKT_SECRET_KEY:-}"
-	[ -z "$secret" ] && return 0
+	if [ -z "$secret" ]; then
+		echo "→ [backup-cron] WARNUNG: VAKT_SECRET_KEY fehlt — Backup-Einstellungen aus der Oberfläche werden nicht geladen, es gelten nur die Werte aus der Umgebung (.env)" >&2
+		return 0
+	fi
 	local resp
-	resp=$(curl -fsS -m 5 \
+	if ! resp=$(curl -fsS -m 5 \
 		-H "Authorization: Bearer ${secret}" \
-		"${api_url}/api/v1/internal/backup-config" 2>/dev/null) || return 0
+		"${api_url}/api/v1/internal/backup-config" 2>/dev/null); then
+		echo "→ [backup-cron] WARNUNG: Backup-Einstellungen unter ${api_url} nicht abrufbar — Aufbewahrung, Passphrase und Off-Site-Ziel aus der Oberfläche greifen NICHT, es gelten nur die Werte aus der Umgebung (.env). VAKT_INTERNAL_API_URL prüfen." >&2
+		return 0
+	fi
 
 	_api_val() { printf '%s' "$resp" | grep -o "\"$1\":\"[^\"]*\"" | cut -d'"' -f4; }
 	_api_int() { printf '%s' "$resp" | grep -o "\"$1\":[0-9]*" | cut -d':' -f2; }
