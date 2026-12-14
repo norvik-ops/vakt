@@ -241,19 +241,19 @@ func (h *Handler) ConvertToPaid(ctx context.Context, subID string, in ConvertInp
 		return "", err
 	}
 
-	var company, email, product, interval, status string
+	var company, email, product, interval, status, storedVATID string
 	var quantity int
 	var isFree bool
 	var cancelled *time.Time
 	var periodEnd *time.Time
 	if err := h.db.QueryRow(ctx, `
 		SELECT s.company_name, s.email, s.product, s.interval, s.status, s.quantity,
-		       s.is_free, s.cancelled_at,
+		       s.is_free, s.cancelled_at, s.vat_id,
 		       (SELECT MAX(bi.period_end) FROM billing_invoices bi
 		         WHERE bi.subscription_id = s.id AND bi.status = 'paid')
 		  FROM billing_quote_requests s WHERE s.id = $1`, subID).
 		Scan(&company, &email, &product, &interval, &status, &quantity,
-			&isFree, &cancelled, &periodEnd); err != nil {
+			&isFree, &cancelled, &storedVATID, &periodEnd); err != nil {
 		return "", fmt.Errorf("Abo nicht gefunden")
 	}
 	if !isFree {
@@ -273,6 +273,11 @@ func (h *Handler) ConvertToPaid(ctx context.Context, subID string, in ConvertInp
 	}
 	if in.CountryCode == "" {
 		in.CountryCode = "DE"
+	}
+	// Dieselbe Regel wie das UPDATE in Schritt 2: leer = die gespeicherte Nummer bleibt.
+	effectiveVATID := in.VATID
+	if effectiveVATID == "" {
+		effectiveVATID = storedVATID
 	}
 
 	plan, err := PlanFor(product, interval)
@@ -375,6 +380,11 @@ func (h *Handler) ConvertToPaid(ctx context.Context, subID string, in ConvertInp
 		id: subID, company: company, email: email, product: product, interval: interval,
 		quantity: quantity, discount: in.DiscountPercent, isFree: false,
 		contactID: contactID, periodEnd: time.Now(),
+		// Land und USt-IdNr. wie in Schritt 2 gespeichert (leere Nummer im Formular =
+		// die schon hinterlegte). Ohne sie ordnete renewInvoice einen EU-Auslandskunden
+		// als Inland ein — deutsche USt. statt Reverse Charge. renewInvoice prüft die
+		// Nummer über VIES; ungültig oder VIES weg = keine Rechnung, Fehler unten.
+		country: in.CountryCode, vatID: effectiveVATID,
 	})
 	if err != nil && (created || !NotCreated(err)) {
 		// Die Rechnung kann entstanden sein. Gesperrt lassen, sonst stellt die nächste
