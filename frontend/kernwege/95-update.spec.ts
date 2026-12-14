@@ -63,8 +63,12 @@ test.describe('KW2 Update', () => {
     const oldEnv = { VAKT_TAG: FROM, KW_API_IMAGE: `ghcr.io/norvik-ops/vakt-api:${FROM}` }
     const newEnv = { VAKT_TAG: 'kernwege', KW_API_IMAGE: process.env.KW_API_IMAGE ?? 'vakt-kw-api:testkey' }
     try {
-      // 1. Alte Version installieren.
-      compose(oldCompose, ['pull', '--quiet', 'migrate', 'api', 'worker', 'frontend', 'vakt-scanners'], oldEnv)
+      // 1. Alte Version installieren. vakt-scanners (archiviertes Vakt Scan) gibt es nur bis
+      // v0.46.19 (#326) — gezogen wird er nur, wenn die alte Compose-Datei ihn noch fuehrt.
+      // So laeuft KW2 auch mit KW_FROM_TAG auf einer aelteren Version.
+      const oldServices = compose(oldCompose, ['config', '--services'], oldEnv).split('\n').map((s) => s.trim())
+      const scanners = oldServices.includes('vakt-scanners') ? ['vakt-scanners'] : []
+      compose(oldCompose, ['pull', '--quiet', 'migrate', 'api', 'worker', 'frontend', ...scanners], oldEnv)
       compose(oldCompose, ['up', '-d', '--no-build', 'caddy', 'worker'], oldEnv)
       await waitVersion(FROM)
 
