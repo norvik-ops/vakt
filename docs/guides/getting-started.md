@@ -56,9 +56,8 @@ On first visit, Vakt shows a setup wizard:
 
 1. Enter organisation name (e.g. "Acme GmbH")
 2. Create admin account with email and password (minimum 10 characters)
-3. Select your primary compliance framework (NIS2 / ISO 27001 / BSI-Grundschutz)
 
-The setup wizard completes in under 2 minutes.
+You choose and enable compliance frameworks afterwards in Vakt Comply (BSI-Grundschutz and further frameworks require Pro).
 
 ---
 
@@ -97,7 +96,7 @@ To attach evidence:
 2. The compliance score shows percentage of controls implemented per framework
 3. "Gap Analysis" shows which controls still need attention
 
-That's it — you have a running Vakt instance with audit-ready compliance documentation.
+That's it — you have a running Vakt instance and have started documenting your controls.
 
 ---
 
@@ -125,7 +124,7 @@ Schritt-für-Schritt-Anleitungen für die eigentliche ISMS-Arbeit:
 ## Common First-Day Questions
 
 **Q: Where are my data stored?**  
-A: All data stays in the PostgreSQL container on your server. Nothing leaves your infrastructure.
+A: All data stays in the PostgreSQL container on your server. Exceptions are only what you configure yourself (e.g. an external AI endpoint, SMTP, webhooks) and, on Pro, the licence renewal: in the last month of the key's life your instance asks `api.norvikops.de` for the next key and sends only the licence token (`VAKT_LICENSE_AUTORENEW=false` turns that off). The full list is in [`SECURITY.md`](../../SECURITY.md).
 
 **Q: Can I disable the AI advisor?**  
 A: Yes. Set `VAKT_AI_PROVIDER=disabled` in `.env` and restart. You can also remove the `ollama` and `ollama-init` services from `docker-compose.yml`.

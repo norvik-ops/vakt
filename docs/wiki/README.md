@@ -49,7 +49,7 @@ sed -i "s/^REDIS_PASSWORD=.*/REDIS_PASSWORD=$(openssl rand -hex 24)/" .env
 docker compose up -d
 ```
 
-Die einzelnen Schritte stehen in der [Installation](installation.md). Vakt ist in **unter 5 Minuten startbereit** — lokal unter `http://localhost`, auf dem Server unter deiner Domain; beim ersten Aufruf legst du unter `/setup` den ersten Admin an. Die mitgelieferte lokale KI braucht beim **ersten** Start zusätzlich Zeit, um das Default-Modell (`qwen2.5:7b`, ~4.5 GB, braucht 8 GB RAM; auf kleinen VMs `qwen2.5:3b`) zu laden — je nach Internet-Verbindung **3–30 Minuten extra**, bis die KI-Funktionen nutzbar sind. Die Plattform selbst funktioniert sofort, du musst nicht auf das Modell warten.
+Die einzelnen Schritte stehen in der [Installation](installation.md). Die Container laufen nach **wenigen Minuten** (je nach Bandbreite und Hardware) — lokal unter `http://localhost`, auf dem Server unter deiner Domain; beim ersten Aufruf legst du unter `/setup` den ersten Admin an. Die mitgelieferte lokale KI braucht beim **ersten** Start zusätzlich Zeit, um das Default-Modell (`qwen2.5:7b`, ~4.5 GB, braucht 8 GB RAM; auf kleinen VMs `qwen2.5:3b`) zu laden — je nach Internet-Verbindung **3–30 Minuten extra**, bis die KI-Funktionen nutzbar sind. Die Plattform selbst funktioniert sofort, du musst nicht auf das Modell warten.
 
 Datenbankmigrationen laufen automatisch beim Start.
 

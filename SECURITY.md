@@ -22,7 +22,7 @@ Include:
 - Potential impact
 - (Optional) Suggested fix
 
-We aim to acknowledge receipt within **3 business days** (Monday to Friday, excluding public holidays in Germany). The binding targets are in the [Vakt Pro SLA](https://vakt.norvikops.de/sla), section 4; the table below follows it.
+We aim to acknowledge receipt within **3 business days** (Monday to Friday, excluding public holidays at the provider's seat). The binding targets are in the [Vakt Pro SLA](https://vakt.norvikops.de/sla), section 4; the table below follows it.
 
 ## Scope
 
@@ -111,6 +111,7 @@ Vakt is a self-hosted platform. Key security properties:
 | SIEM export, audit syslog (`VAKT_AUDIT_SYSLOG_ADDR`), OpenTelemetry (`OTEL_EXPORTER_OTLP_ENDPOINT`) | Log and audit forwarding to your own systems | Audit and log events |
 | Evidence collectors and integrations (AWS, Azure, Entra ID, Intune, GitLab, GitHub, Hetzner, IONOS, Keycloak, SonarQube, Prometheus, Wazuh, LDAP) | Pulling evidence from your own accounts and systems | Your API credentials for that system; Vakt reads, it does not push compliance data |
 | Your identity provider (OIDC/SAML) | Single sign-on | Standard SSO protocol messages |
+| URLs in control-monitoring checks of type HTTP endpoint (`http_endpoint`) | Checking that a public URL you entered answers with HTTP 2xx (private and internal addresses are rejected) | A plain GET request to that URL; no compliance data |
 
 **Licence lifecycle.** A paid Pro key is valid **through the period you paid for, plus a grace
 window** (30 days on a yearly plan, 5 on a monthly one). It is never shorter and never longer, and

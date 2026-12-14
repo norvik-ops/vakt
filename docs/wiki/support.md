@@ -54,8 +54,8 @@ Compose-Installation greifst du sie pro Service ab:
 
 ```bash
 docker compose logs api        # HTTP-Server (Login, Requests, Auth, Rate-Limits)
-docker compose logs worker     # Hintergrund-Jobs (Scans, Reports, Scheduler)
-docker compose logs nginx      # Reverse Proxy (HTTP-Status, TLS)
+docker compose logs worker     # Hintergrund-Jobs (Reports, Benachrichtigungen, Scheduler)
+docker compose logs caddy      # Reverse Proxy (HTTP-Status, TLS)
 docker compose logs postgres   # Datenbank
 docker compose logs redis      # Cache / Queue
 docker compose logs ollama     # Lokale KI (nur falls KI-Features aktiv)

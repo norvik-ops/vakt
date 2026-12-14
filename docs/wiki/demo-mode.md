@@ -21,7 +21,7 @@ Vakt startet auf `http://localhost`. Beim Aufruf wird ein **ephemeres Demo-Konto
 
 - E-Mail: angezeigt im Startup-Log (z.B. `admin-demo-7b3e@vakt.local`)
 - Passwort: angezeigt im Startup-Log (zufällig generiert)
-- Organisation: Beispiel-Firma mit ~50 Findings, 20 Risks, 3 Frameworks (NIS2, ISO 27001, BSI), 12 VVT-Einträgen
+- Organisation: Beispiel-Firma mit Assets, Risiken, Vorfällen, Richtlinien, Audits und drei Frameworks (NIS2, ISO 27001, BSI)
 
 Die Login-Daten werden **nicht** persistent gespeichert — beim nächsten Container-Restart werden sie neu generiert.
 
@@ -55,14 +55,8 @@ Wenn du eine öffentlich zugängliche Demo betreiben willst (z.B. `demo.deine-fi
 
 ### Sandbox-Hinweis
 
-Setze `VAKT_DEMO_BANNER_TEXT` in der `.env`:
-
-```env
-VAKT_DEMO=true
-VAKT_DEMO_BANNER_TEXT=Demo-Modus — Daten werden täglich zurückgesetzt
-```
-
-Der Text wird oben in jeder Seite als Banner angezeigt.
+Einen konfigurierbaren Banner-Text gibt es nicht. Wenn Besucher wissen sollen, dass die Daten
+zurückgesetzt werden, schreib das auf die Seite, die zur Demo verlinkt.
 
 ---
 

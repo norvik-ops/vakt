@@ -39,7 +39,7 @@ Vakt benötigt **Docker Engine 24+** und **Docker Compose v2**.
 
 ---
 
-## 2. Schnellstart (5 Minuten)
+## 2. Schnellstart
 
 ```bash
 # 1. Docker installieren (Ubuntu / Debian)
@@ -386,7 +386,7 @@ Funktioniert auch mit OpenAI, Groq, LM Studio oder jedem anderen OpenAI-kompatib
 
 ## 10. Pro-Lizenz aktivieren
 
-Vakt Community ist kostenlos und für immer nutzbar. **Pro** schaltet spezialisierte Frameworks, erweiterte Module und Integrationen frei — Bestellung über [vakt.norvikops.de](https://vakt.norvikops.de/#preise): Kauf auf Rechnung, Zahlung per Überweisung, kein Zahlungsanbieter.
+Vakt Community ist kostenlos und für immer nutzbar. **Pro** schaltet spezialisierte Frameworks und weitere Funktionen frei (z. B. SSO, Prüfberichte als PDF, NIS2-Meldeassistent) — Bestellung über [vakt.norvikops.de](https://vakt.norvikops.de/#preise): Kauf auf Rechnung, Zahlung per Überweisung, kein Zahlungsanbieter.
 
 Nach dem Kauf bekommst du deinen License Key per E-Mail. Aktiviert wird er einmal von Hand:
 
