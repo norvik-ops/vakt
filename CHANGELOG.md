@@ -6,6 +6,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Billing und Formulare (Betrieb)
+- **Rate-Limits zählen die echte Besucher-IP statt der Cloudflare-Edge.** Beide Caddy-Instanzen
+  (norvikserver, billing-nano) vertrauen nur den offiziellen Cloudflare-Bereichen und lesen von dort
+  `CF-Connecting-IP`; sie reichen die ermittelte IP als `X-Real-IP` weiter. vakt-billing liest diesen
+  Header nur von Proxys aus der neuen Variable `VAKT_BILLING_REAL_IP_PROXIES` (ohne Default, wird auf
+  billing-nano erst nach dem neuen Caddyfile gesetzt; das nie gelesene `VAKT_TRUSTED_PROXIES` entfällt
+  im Billing-Compose), der form-handler nur aus privaten Netzen. Gefälschte Header von außen zählen nicht.
+- **form-handler baut mit fest gepinntem Go 1.26.12** (Tag + Digest wie im Backend) statt mit einem
+  gecachten `golang:1.26-alpine`.
+
 ### Website vakt.norvikops.de
 - **Bestellformular `/angebot` — Datenschutzhinweis am Absendeknopf.** Nennt Zweck (Bestellung,
   Rechnung, Kundenbetreuung mit Notizen und Wiedervorlagen), Rechtsgrundlage (Art. 6 Abs. 1 lit. b,
