@@ -19,7 +19,6 @@ set -euo pipefail
 SERVICE_API="api"
 SERVICE_WORKER="worker"
 SERVICE_FRONTEND="frontend"
-SERVICE_SCANNERS="vakt-scanners"
 HEALTH_URL="${VAKT_HEALTH_URL:-http://localhost/health/ready}"
 HEALTH_RETRIES=30
 HEALTH_WAIT=2
@@ -316,7 +315,7 @@ echo "==> Step 3/${TOTAL_STEPS}: Pulling new images (VAKT_TAG=${VAKT_TAG})..."
 # nicht ("no migration found for version …"), und die API kommt nicht hoch.
 # `set -e` haette hier zwar auch abgebrochen, aber wortlos — der Betreiber
 # braucht den Satz, was er jetzt tun soll und was er nicht tun darf.
-if ! $COMPOSE_CMD pull "$SERVICE_API" "$SERVICE_WORKER" "$SERVICE_FRONTEND" "$SERVICE_SCANNERS"; then
+if ! $COMPOSE_CMD pull "$SERVICE_API" "$SERVICE_WORKER" "$SERVICE_FRONTEND"; then
 	echo "" >&2
 	echo "ABBRUCH: 'docker compose pull' ist fehlgeschlagen (Netz, Registry, Tag '${VAKT_TAG}' unbekannt?)." >&2
 	echo "         Es wurde NICHT migriert und NICHTS neu gestartet — die laufenden Container" >&2
@@ -327,7 +326,7 @@ if ! $COMPOSE_CMD pull "$SERVICE_API" "$SERVICE_WORKER" "$SERVICE_FRONTEND" "$SE
 	exit 1
 fi
 echo "    Images pulled."
-# Bewusst nur die vier Vakt-Images: Fremd-Images (postgres, redis, caddy,
+# Bewusst nur die drei Vakt-Images: Fremd-Images (postgres, redis, caddy,
 # pgbouncer, ollama) zieht `up -d` in Schritt 5 selbst nach, falls die neue
 # Compose-Datei dort eine andere Version verlangt — ein pauschales `pull` wuerde
 # beim Kunden ohne Not mehrere GB neu laden.
@@ -347,8 +346,32 @@ echo "    Migrations complete."
 # bewirkt. `up -d` ueber die ganze Datei erzeugt genau die Dienste neu, deren
 # Konfiguration sich geaendert hat, und laesst die uebrigen laufen — es ist
 # derselbe Befehl, den docs/setup.md und docs/UPGRADE.md ohnehin nennen.
+#
+# Bewusst KEIN --remove-orphans: Der Backup-Dienst laeuft per zusaetzlichem
+# `-f docker-compose.backup.yml` im selben Compose-Projekt (docs/wiki/
+# configuration.md, Variante A). Ohne diese Datei haelt Compose ihn fuer
+# verwaist und loescht ihn — der Kunde haette danach still keine Backups mehr.
+#
+# Stattdessen gezielt: Der Einmal-Kopierer vakt-scanners des archivierten
+# Vakt Scan fehlt in der neuen Compose-Datei. `compose rm vakt-scanners`
+# scheitert dann mit "No such service", deshalb ueber die Compose-Labels.
+remove_archived_scanner_container() {
+	local project="${COMPOSE_PROJECT_NAME:-}"
+	if [[ -z "$project" ]]; then
+		project=$($COMPOSE_CMD config 2>/dev/null | sed -n 's/^name: *//p' | head -n1 || true)
+	fi
+	if [[ -z "$project" ]]; then
+		echo "    Hinweis: Compose-Projektname nicht ermittelbar — alter Container vakt-scanners (falls vorhanden) bleibt liegen."
+		return 0
+	fi
+	docker ps -aq \
+		--filter "label=com.docker.compose.project=${project}" \
+		--filter "label=com.docker.compose.service=vakt-scanners" |
+		xargs -r docker rm -f >/dev/null || true
+}
 echo ""
 echo "==> Step 5/${TOTAL_STEPS}: Restarting services (recreates every service whose config changed)..."
+remove_archived_scanner_container
 $COMPOSE_CMD up -d
 RUNTIME_TOUCHED=true
 echo "    Services restarting..."

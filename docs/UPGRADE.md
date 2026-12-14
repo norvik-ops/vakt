@@ -90,7 +90,7 @@ nicht hat. Wer die Schritte einzeln fahren will, findet sie hier:
 
 3. **Neue Images ziehen:**
    ```bash
-   docker compose pull api worker frontend vakt-scanners
+   docker compose pull api worker frontend
    ```
    > **Bricht `docker compose pull` ab** (Netz, Registry, unbekannter Tag): **nicht**
    > `docker compose up -d` ausführen, sondern den Pull wiederholen. `up -d` startet
@@ -108,6 +108,10 @@ nicht hat. Wer die Schritte einzeln fahren will, findet sie hier:
    ```bash
    docker compose up -d
    ```
+   **Nicht** mit `--remove-orphans`: Läuft der Backup-Dienst über
+   `-f docker-compose.backup.yml` im selben Projekt, hält Compose ihn sonst für
+   verwaist und löscht ihn. Einen entfallenen Dienst entfernst du gezielt (siehe
+   `vakt-scanners` unten).
    Ohne Dienstliste und ohne `--no-deps`: Compose erzeugt genau die Container
    neu, deren Konfiguration sich geändert hat. Eine Beschränkung auf
    `api worker frontend` würde die Änderungen an `caddy`, `postgres`, `redis`
@@ -187,6 +191,34 @@ Was beim Update passiert:
 
 Wer eines der Module braucht: Es liegt vollständig im Git-Tag `archiv/module-vollstaendig` und lässt
 sich von dort einzeln zurückholen.
+
+### Dienst `vakt-scanners` entfällt (nächstes Release nach v0.46.19)
+
+Der Dienst `vakt-scanners` hat die Scanner-Programme (Trivy, Nuclei, Syft) für das archivierte Vakt Scan
+in ein Volume kopiert. Kein Teil von Vakt nutzt sie noch. Mit diesem Release fehlen in
+`docker-compose.yml` der Dienst, das Volume `scanner_bins` und die Wartebedingung von API und Worker.
+Beim Start wird damit ein Image weniger geladen.
+
+Was du tun musst:
+- Mit `./scripts/update.sh`: nichts weiter. Das Skript entfernt den alten, beendeten Container
+  `vakt-scanners` gezielt (über die Compose-Labels für Projekt und Dienst) und lässt alle anderen stehen.
+  Kommst du von v0.46.19 oder älter, kann der **erste** Lauf in Schritt 3 mit
+  „No such service: vakt-scanners“ abbrechen. Das alte Skript läuft dann noch gegen die schon
+  aktualisierte Compose-Datei. Es wurde dabei nichts migriert und nichts neu gestartet.
+  Starte `./scripts/update.sh` einfach erneut, der zweite Lauf geht durch.
+- Von Hand: `docker compose pull api worker frontend`, dann `docker compose up -d`. Den alten
+  Container entfernst du gezielt; `<projekt>` ist der Compose-Projektname (meist der Ordnername):
+  ```bash
+  docker ps -aq --filter label=com.docker.compose.project=<projekt> \
+    --filter label=com.docker.compose.service=vakt-scanners | xargs -r docker rm -f
+  ```
+  Nicht `docker compose up -d --remove-orphans` verwenden: Das löscht auch einen Backup-Dienst aus
+  `docker-compose.backup.yml`, wenn diese Datei beim Aufruf nicht mit angegeben ist.
+- Optional das nicht mehr genutzte Volume löschen. Es enthält nur Programmdateien, keine Daten:
+  ```bash
+  docker volume ls | grep scanner_bins      # Name lautet <projekt>_scanner_bins
+  docker volume rm <projekt>_scanner_bins
+  ```
 
 ### MFA wird zum echten zweiten Faktor (ab v0.42.35)
 

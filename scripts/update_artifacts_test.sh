@@ -93,9 +93,16 @@ if [ "${1:-}" = "compose" ]; then
 	fi
 	case "${args[0]:-}" in
 	version) echo "Docker Compose version v2.99.0" ;;
+	config) echo "name: vakt-kwtest" ;;
 	images) echo '[{"Repository":"ghcr.io/norvik-ops/vakt-api","Tag":"v0.0.1-alt"}]' ;;
 	*) echo "compose ${args[*]}: ok" ;;
 	esac
+fi
+# Fall 12: ein beendeter Container des archivierten Dienstes vakt-scanners —
+# aber nur, wenn update.sh nach Projekt UND Dienst filtert.
+if [ "${1:-}" = "ps" ] && [[ "$*" == *"com.docker.compose.project=vakt-kwtest"* ]] &&
+	[[ "$*" == *"com.docker.compose.service=vakt-scanners"* ]]; then
+	echo "scan0ld1d"
 fi
 exit 0
 SHIM
@@ -438,6 +445,23 @@ if grep -E '^docker compose ' "$WORK/t1/install/docker.log" | grep -qE ' -f '; t
 	fail "10: update.sh ruft compose mit -f auf — docker-compose.override.yml faellt weg" "$WORK/t1/install/docker.log"
 else
 	pass "10: update.sh ruft compose ohne -f auf (Override-Datei und COMPOSE_FILE greifen)"
+fi
+
+# ── 12: kein --remove-orphans, der alte Scanner-Container geht gezielt ──────
+# `up -d --remove-orphans` ohne `-f docker-compose.backup.yml` loescht den
+# Backup-Dienst (gleiches Compose-Projekt, Variante A in docs/wiki/
+# configuration.md) — der Kunde haette still keine Backups mehr. update.sh
+# entfernt deshalb nur den Container des archivierten Dienstes vakt-scanners,
+# gefiltert nach Projekt- und Dienst-Label.
+if grep -q -- '--remove-orphans' "$WORK/t1/install/docker.log"; then
+	fail "12: update.sh ruft --remove-orphans auf (loescht den Backup-Dienst)" "$WORK/t1/install/docker.log"
+elif ! grep -qx 'docker rm -f scan0ld1d' "$WORK/t1/install/docker.log"; then
+	fail "12: der alte vakt-scanners-Container wird nicht gezielt entfernt" "$WORK/t1/install/docker.log"
+elif [ "$(grep -n 'docker rm -f scan0ld1d' "$WORK/t1/install/docker.log" | cut -d: -f1)" -gt \
+	"$(grep -nE '^docker compose (.* )?up -d' "$WORK/t1/install/docker.log" | head -n1 | cut -d: -f1)" ]; then
+	fail "12: der Scanner-Container wird erst NACH up -d entfernt" "$WORK/t1/install/docker.log"
+else
+	pass "12: kein --remove-orphans; vakt-scanners gezielt per Projekt-/Dienst-Label entfernt"
 fi
 
 # ── 7: neue Pflichtvariable in .env.example wird gemeldet ────────────────────
