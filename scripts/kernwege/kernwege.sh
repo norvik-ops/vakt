@@ -157,8 +157,12 @@ build_images() {
     log "KW_SKIP_BUILD=1 — vorhandene Images werden wiederverwendet"
     return
   fi
-  log "Images aus dem Arbeitsbaum bauen (backend/Dockerfile, frontend/Dockerfile, Dockerfile.scanners)"
-  compose build migrate vakt-scanners
+  # vakt-scanners (archiviertes Vakt Scan) wird nur gebaut, solange die Compose-Datei
+  # den Dienst noch fuehrt — so laeuft der Pruefer vor und nach dessen Entfernen.
+  local extra=()
+  if compose config --services | grep -x vakt-scanners >/dev/null; then extra=(vakt-scanners); fi
+  log "Images aus dem Arbeitsbaum bauen (backend/Dockerfile, frontend/Dockerfile${extra:+, Dockerfile.scanners})"
+  compose build migrate "${extra[@]}"
   # Frontend ohne node_modules/Testartefakte im Build-Kontext: frontend/ hat keine
   # .dockerignore, `COPY . .` wuerde lokale node_modules (oder einen Symlink darauf)
   # ueber die im Image installierten legen. Der Kontext ist ein tar des Arbeitsbaums —
