@@ -212,6 +212,11 @@ services:
       # Caddy sits in front of the API — without this, all IP rate limits and
       # the secondary login lockout collapse onto the Caddy container IP.
       VAKT_TRUSTED_PROXIES: "${VAKT_TRUSTED_PROXIES:-172.16.0.0/12}"
+      # Demo mode for a local try-out. Interpolated so that both
+      # `VAKT_DEMO=true docker compose up -d` (shell) and VAKT_DEMO=true in
+      # .env reach the container; env_file alone ignores the shell. Default
+      # false = the app's own default, so nothing changes without it.
+      VAKT_DEMO: "${VAKT_DEMO:-false}"
     restart: unless-stopped
     stop_grace_period: 15s
     logging: *default-logging
@@ -268,6 +273,8 @@ services:
       VAKT_DB_HOST: pgbouncer
       VAKT_DB_PASSWORD_FILE: /run/secrets/postgres_password
       VAKT_REDIS_URL: "redis://:${REDIS_PASSWORD:?}@redis:6379"
+      # Same as api (see there): shell or .env, default false.
+      VAKT_DEMO: "${VAKT_DEMO:-false}"
     restart: unless-stopped
     stop_grace_period: 30s
     logging: *default-logging
