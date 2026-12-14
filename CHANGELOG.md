@@ -6,6 +6,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+---
+## [0.46.19] — 2026-12-14
+
+> **Deploy-Reihenfolge billing-nano:** Erst das neue Caddyfile einspielen (vertraut nur den
+> Cloudflare-Bereichen und setzt `X-Real-IP`, siehe `docs/dev/norvikops-betrieb.md`), danach
+> `VAKT_BILLING_REAL_IP_PROXIES` setzen. Ohne die Variable verhält sich Billing wie bisher (zählt die
+> Proxy-IP). Wird die Variable vor dem Caddyfile gesetzt, kann ein Client `X-Real-IP` selbst
+> mitschicken.
+
 ### Billing und Formulare (Betrieb)
 - **Rate-Limits zählen die echte Besucher-IP statt der Cloudflare-Edge.** Beide Caddy-Instanzen
   (norvikserver, billing-nano) vertrauen nur den offiziellen Cloudflare-Bereichen und lesen von dort
@@ -43,8 +52,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Zahlungseingang ist atomar:** Rechnung „bezahlt“, Vollschlüssel und nächster Rechnungstermin
   landen in einer Transaktion. Bricht etwas dazwischen ab, bleibt die Rechnung offen und der nächste
   Abgleich (alle 30 Minuten) holt nach.
+- **Umwandeln von Frei zu Bezahlt rechnet EU-Auslandskunden mit Reverse Charge ab:** Land und
+  USt-IdNr. gehen an die Rechnung mit und werden über VIES geprüft. Vorher wäre ein Kunde aus
+  Österreich als Inland mit deutscher USt. abgerechnet worden. Ungültige Nummer oder VIES nicht
+  erreichbar: keine Rechnung, sichtbarer Fehler im Panel.
 
----
 ### Security
 - **Passwort-Reset verrät nicht mehr über die Antwortzeit, ob ein Konto existiert.** Bisher wartete
   `POST /api/v1/auth/password-reset/request` bei einem bekannten Konto auf Token und Mailversand
@@ -53,6 +65,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   weiter, das IP-Limit und das Limit von 3 Mails je Adresse und Stunde bleiben. Der Mailversand bricht
   nach 30 s hart ab, ein hängender Mailserver blockiert die Resets also nicht mehr dauerhaft.
 
+### Backup
+- **Der Backup-Container findet die API unter ihrem Dienstnamen** (`http://api:8081` statt
+  `http://vakt-api:8081`). Bisher scheiterte der Abruf der Backup-Einstellungen still; Aufbewahrung,
+  Passphrase und Off-Site-Ziel aus der Oberfläche griffen nie, es galten nur die `.env`-Werte.
+  Scheitert der Abruf oder fehlt `VAKT_SECRET_KEY`, steht jetzt eine WARNUNG im Log.
+
+### Doku und Website
+- Website und Doku: unbelegte Wettbewerber- und Werbeaussagen korrigiert (Vanta-Vergleich,
+  Word-Export ist Pro, Lizenzschlüssel „nach Prüfung, in der Regel innerhalb eines Werktags“),
+  SECURITY.md an die SLA angeglichen, Liste ausgehender Verbindungen vervollständigt
+  (Modell-Download, Lizenz-Verlängerung, Update-Check), Pro-Kennzeichnungen im Wiki.
+- Verarbeitungsverzeichnis (`docs/security/vvt.md`) um Teil B ergänzt: Bestellung,
+  Vertragsabwicklung und Kundenpflege beim Verkauf von Vakt Pro.
+- Sichtbare Website-Texte ohne Gedankenstriche; Seitentitel einheitlich mit „ | “.
+
+---
 ## [0.46.18] — 2026-12-11
 
 ### Billing-Panel (intern; berührt Kernweg 1 — Freigabe)
