@@ -7,6 +7,39 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ---
+## [0.46.21] — 2026-12-15
+
+Keine Migration in diesem Release.
+
+### Kunden-Stack
+- **Demo-Modus per Shell-Variable wirkt.** `VAKT_DEMO=true docker compose up -d`, wie im README
+  beschrieben, kommt jetzt bei `api` und `worker` an; vorher wirkte nur `VAKT_DEMO=true` in der `.env`.
+  Ohne die Variable bleibt der Demo-Modus aus (Standard `false`), an einer normalen Installation ändert
+  sich nichts (#329).
+
+### Billing (intern; berührt Kernweg 1 — Kauf & Lizenz)
+- **Eine Gutschrift ist keine Zahlung.** Eine Rechnung gilt nur noch als bezahlt, wenn echtes Geld
+  sie ausgleicht (Lexware-Zahlungsposten Überweisung, Kasse oder Einlage). Vorher löste eine per
+  Gutschrift stornierte Rechnung den Vollschlüssel, die Schlüssel-Mail und den nächsten
+  Rechnungszyklus aus, ohne dass Geld floss — aufgefallen beim Testkauf am 2026-12-15 (#335).
+  - Nur Gutschrift oder in Lexware storniert: Die Rechnung wird als storniert geführt, es gibt keinen
+    Schlüssel und keinen neuen Zyklus; „Neue Rechnung zuordnen“ greift wie bisher. Eine Alarm-Mail
+    meldet nie bezahlte Stornos eines weiterlaufenden Abos, bis zugeordnet oder gekündigt ist.
+  - Gemischte, unbekannte oder fehlende Zahlungsposten: Status „Zahlung unklar“, ebenfalls kein
+    Schlüssel, dazu eine Alarm-Mail.
+  - Neue Panel-Aktion **„Zahlung erneut prüfen“** für Rechnungen mit „Zahlung unklar“: setzt sie nach
+    korrigierter Buchung in Lexware zurück auf offen und prüft sofort.
+
+### Betrieb
+- **Testkauf über den neuen Geldweg bestanden** (2026-12-15, Produktion): Bestätigungsseite,
+  doppeltes Absenden ergibt eine Rechnung, Leistungszeitraum auf der Rechnung, Rechnungs-Mail mit
+  PDF-Anhang und vorläufigem Schlüssel kam im Postfach an (Empfang vom Betreiber bestätigt).
+
+### CI
+- Der Kernweg-Prüfer für Updates zieht `vakt-scanners` nur noch, wenn die Ausgangsversion den
+  Dienst kennt (#331).
+
+---
 ## [0.46.20] — 2026-12-14
 
 > **Upgrade-Hinweis für Bestandskunden:** Der Dienst `vakt-scanners` entfällt. Kommst du von v0.46.19

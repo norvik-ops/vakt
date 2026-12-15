@@ -220,6 +220,15 @@ Was du tun musst:
   docker volume rm <projekt>_scanner_bins
   ```
 
+### `VAKT_DEMO` wirkt auch aus der Shell (ab v0.46.21)
+
+`docker-compose.yml` reicht `VAKT_DEMO` jetzt an `api` und `worker` durch (`${VAKT_DEMO:-false}`).
+Bisher wirkte nur ein Eintrag in der `.env`, eine Shell-Variable kam im Container nie an.
+
+Was du tun musst: nichts, solange du den Demo-Modus nicht nutzt. Prüfe auf einer Instanz mit echten
+Daten nur, dass weder die `.env` noch die Shell, aus der du `docker compose` oder `./scripts/update.sh`
+startest, `VAKT_DEMO=true` setzt (`env | grep VAKT_DEMO`). Ohne die Variable bleibt der Demo-Modus aus.
+
 ### MFA wird zum echten zweiten Faktor (ab v0.42.35)
 
 Bis v0.42.34 war MFA **enrollment-only**: ein korrektes Passwort stellte sofort
