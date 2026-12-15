@@ -26,12 +26,17 @@ import (
 // Der Abbruch wird über einen Signierschlüssel simuliert, der nicht signieren kann:
 // genau der Schritt zwischen „Rechnung beansprucht" und „Schlüssel gespeichert".
 
+// paidByTransfer: vollständig per Überweisung bezahlt — so meldet Lexware echtes Geld.
+// Ein Ausgleich ohne Zahlungsposten gilt nicht als bezahlt (settlement_test.go).
+const paidByTransfer = `{"openAmount":0,"currency":"EUR","paymentStatus":"balanced","voucherStatus":"paid",` +
+	`"paymentItems":[{"paymentItemType":"partPaymentFinancialTransaction","amount":355.81,"currency":"EUR"}]}`
+
 // paidLexware meldet jede Rechnung als vollständig bezahlt.
 type paidLexware struct{}
 
 func (paidLexware) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/payments/") {
-		return resp(r, http.StatusOK, `{"openAmount":0,"currency":"EUR","paymentStatus":"balanced","voucherStatus":"paid"}`), nil
+		return resp(r, http.StatusOK, paidByTransfer), nil
 	}
 	return resp(r, http.StatusNotFound, `{}`), nil
 }

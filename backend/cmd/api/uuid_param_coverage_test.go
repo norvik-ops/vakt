@@ -288,6 +288,7 @@ var knownBillingParamRoutes = map[string]string{
 	"POST /subscriptions/:id/convert":         billingAdminPanel,
 	"POST /subscriptions/:id/resend":          billingAdminPanel,
 	"POST /invoices/:id/remind":               billingAdminPanel,
+	"POST /invoices/:id/recheck":              billingAdminPanel,
 	"POST /subscriptions/:id/cancel":          billingAdminPanel,
 	"POST /subscriptions/:id/seat":            billingAdminPanel,
 	"POST /subscriptions/:id/portal":          billingAdminPanel,

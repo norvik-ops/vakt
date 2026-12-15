@@ -263,6 +263,7 @@ func (s customerStore) invoices(ctx context.Context, customerID string) ([]invoi
 		r.Period, r.Amount = day(from)+" – "+day(to), eur(cents)
 		r.Paid, r.PaidOn = status == "paid", dayp(paid)
 		r.Voided = status == "voided"
+		r.Unclear = status == "payment_unclear"
 		r.Reminded = dayp(reminded)
 		r.Overdue = !r.Paid && !r.Voided && time.Since(created) > 14*24*time.Hour
 		out = append(out, r)

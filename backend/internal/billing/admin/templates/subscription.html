@@ -346,12 +346,20 @@
         <td data-l="Status">
           {{if .Voided}}<span class="pill bad">storniert</span>
           {{else if .Paid}}<span class="pill ok">bezahlt</span>
+          {{else if .Unclear}}<span class="pill bad">Zahlung unklar</span>
           {{else if .Overdue}}<span class="pill bad">überfällig</span>
           {{else}}<span class="pill warn">offen</span>{{end}}
         </td>
         <td data-l="Bezahlt am" class="num">{{.PaidOn}}</td>
         <td>
-          {{if and (not .Paid) (not .Voided)}}
+          {{if .Unclear}}
+          <form method="post" action="/invoices/{{.LexwareID}}/recheck" style="margin:0"
+                onsubmit="return confirm('Buchung in Lexware korrigiert? Zahlung jetzt erneut prüfen.')">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <input type="hidden" name="sub" value="{{$.Sub.ID}}">
+            <button type="submit" class="ghost sm">Zahlung erneut prüfen</button>
+          </form>
+          {{else if and (not .Paid) (not .Voided)}}
           <form method="post" action="/invoices/{{.LexwareID}}/remind" style="margin:0"
                 onsubmit="return confirm('Zahlungserinnerung schicken?')">
             <input type="hidden" name="csrf" value="{{$.CSRF}}">
