@@ -32,17 +32,27 @@
         <td data-l="Zeitraum" class="num dim">{{.Period}}</td>
         <td data-l="Betrag" class="num name">{{.Amount}}</td>
         <td data-l="Status">
-          {{if .Overdue}}<span class="pill bad">überfällig</span>
+          {{if .Unclear}}<span class="pill bad">Zahlung unklar</span>
+          {{else if .Overdue}}<span class="pill bad">überfällig</span>
           {{else}}<span class="pill warn">offen</span>{{end}}
         </td>
         <td data-l="Erinnert" class="num muted">{{.Reminded}}</td>
         <td>
+          {{if .Unclear}}
+          <form method="post" action="/invoices/{{.LexwareID}}/recheck" style="margin:0"
+                onsubmit="return confirm('Buchung in Lexware korrigiert? Zahlung jetzt erneut prüfen.')">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <input type="hidden" name="sub" value="{{.SubID}}">
+            <button type="submit" class="ghost sm">Zahlung erneut prüfen</button>
+          </form>
+          {{else}}
           <form method="post" action="/invoices/{{.LexwareID}}/remind" style="margin:0"
                 onsubmit="return confirm('Zahlungserinnerung an {{.Company}} schicken?')">
             <input type="hidden" name="csrf" value="{{$.CSRF}}">
             <input type="hidden" name="sub" value="{{.SubID}}">
             <button type="submit" class="ghost sm">Erinnern</button>
           </form>
+          {{end}}
         </td>
       </tr>
     {{end}}

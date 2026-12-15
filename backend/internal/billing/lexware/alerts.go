@@ -36,6 +36,9 @@ import (
 // einmal je alertRemindAfter an alles, was noch offen ist. Ohne das käme bei jedem Lauf
 // dieselbe Mail — und eine Mail, die jede Stunde kommt, liest niemand mehr.
 //
+// Stornierte Rechnungen eines weiterlaufenden Abos ohne Ersatzrechnung und Rechnungen,
+// die ohne Geld ausgeglichen sind (Gutschrift), stehen seit 2026-12-15 ebenfalls hier.
+//
 // Was hier NICHT geprüft wird: Stornos mit ausgestelltem Schlüssel (das meldet der
 // Lexware-Abgleich als vakt_billing_drift_severe), offene oder überfällige Rechnungen
 // (vakt_billing_invoices_overdue) und ob die Alarm-Mail selbst ankommt.
@@ -54,7 +57,7 @@ const (
 // billingAlert ist ein offener Befund. Key ist stabil, solange der Befund besteht.
 type billingAlert struct {
 	Key  string
-	Kind string // unclear | renewal | mail
+	Kind string // unclear | renewal | mail | unpaid
 	Text string
 }
 
@@ -161,6 +164,54 @@ func (h *Handler) collectAlerts(ctx context.Context) ([]billingAlert, alertCount
 		out = append(out, billingAlert{Key: "mail:" + id, Kind: "mail",
 			Text: mailKindLabel(kind) + " nicht zugestellt — " + company + " (Rechnung " + invoice + "), " +
 				why + ". Im Panel „Schlüssel erneut schicken“ bzw. die Rechnung von Hand senden."})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, n, err
+	}
+
+	// 4. Rechnungen, die ausgeglichen sind, ohne dass Geld kam (settle, Payment.Settlement),
+	//    solange das Abo weiterläuft:
+	//    - 'voided': storniert — in Lexware oder per Gutschrift. Ohne Ersatzrechnung läuft
+	//      das Abo ohne Rechnung weiter. Erledigt durch Kündigen oder durch Zuordnen einer
+	//      neuen Rechnung (reissue.go legt sie später an).
+	//    - 'payment_unclear': teils Geld, teils Gutschrift oder ein unbekannter Posten.
+	//      Erledigt durch Kündigen.
+	rows, err = h.db.Query(ctx, `
+		SELECT i.lexware_invoice_id, i.status, s.id::text, s.company_name
+		  FROM billing_invoices i
+		  JOIN billing_quote_requests s ON s.id = i.subscription_id
+		 WHERE s.cancelled_at IS NULL AND NOT s.is_free
+		   AND (i.status = '`+invoicePaymentUnclear+`'
+		        -- paid_at IS NULL: nur was nie bezahlt war. Bezahlt und danach storniert
+		        -- (Schlüssel liegt beim Kunden) meldet der Abgleich als storniert-mit-key
+		        -- (vakt_billing_drift_severe) — hier wäre „kein Vollschlüssel" falsch.
+		        OR (i.status = 'voided' AND i.paid_at IS NULL AND NOT EXISTS (
+		              SELECT 1 FROM billing_invoices o
+		               WHERE o.subscription_id = i.subscription_id AND o.id <> i.id
+		                 AND o.created_at > i.created_at)))
+		 ORDER BY i.created_at`)
+	if err != nil {
+		return nil, n, fmt.Errorf("unpaid balanced invoices: %w", err)
+	}
+	for rows.Next() {
+		var invoice, status, subID, company string
+		if err := rows.Scan(&invoice, &status, &subID, &company); err != nil {
+			rows.Close()
+			return nil, n, err
+		}
+		text := "Rechnung " + invoice + " storniert (in Lexware oder per Gutschrift ausgeglichen) — " +
+			company + " (Abo " + subID + ") läuft weiter, ohne dass eine Rechnung offen oder bezahlt ist. " +
+			"Kein Vollschlüssel ausgestellt. War es eine Korrektur: die neue Rechnung im Panel zuordnen. " +
+			"Sonst: Abo im Panel kündigen."
+		if status == invoicePaymentUnclear {
+			text = "Zahlung unklar — Rechnung " + invoice + ", " + company + " (Abo " + subID + "): " +
+				"In Lexware ausgeglichen, aber nicht nur durch Geld (Gutschrift, Forderungsausfall oder " +
+				"unbekannter Posten, Grund im Log). Kein Vollschlüssel ausgestellt. Hat der Kunde bezahlt: " +
+				"Buchung in Lexware korrigieren, dann im Panel „Zahlung erneut prüfen“. " +
+				"Ist es eine Stornierung: Abo im Panel kündigen."
+		}
+		out = append(out, billingAlert{Key: "unpaid:" + invoice, Kind: "unpaid", Text: text})
 	}
 	rows.Close()
 	return out, n, rows.Err()

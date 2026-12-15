@@ -160,7 +160,7 @@
         <td data-l="Zeitraum" class="num">{{.Period}}</td>
         <td data-l="Betrag" class="num">{{.Amount}}</td>
         <td data-l="Lexware"><a href="/invoices/{{.LexwareID}}/pdf"><code>{{.LexwareID}}</code></a></td>
-        <td data-l="Status">{{if .Voided}}<span class="pill bad">storniert</span>{{else if .Paid}}<span class="pill ok">bezahlt</span>{{else if .Overdue}}<span class="pill bad">überfällig</span>{{else}}<span class="pill warn">offen</span>{{end}}</td>
+        <td data-l="Status">{{if .Voided}}<span class="pill bad">storniert</span>{{else if .Paid}}<span class="pill ok">bezahlt</span>{{else if .Unclear}}<span class="pill bad">Zahlung unklar</span>{{else if .Overdue}}<span class="pill bad">überfällig</span>{{else}}<span class="pill warn">offen</span>{{end}}</td>
         <td data-l="Bezahlt am" class="num">{{.PaidOn}}</td>
       </tr>
     {{end}}

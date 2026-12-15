@@ -746,19 +746,92 @@ func (c *Client) InvoicePDF(ctx context.Context, invoiceID string) ([]byte, erro
 // ── Payments ─────────────────────────────────────────────────────────────────
 
 type Payment struct {
-	OpenAmount    json.Number `json:"openAmount"`
-	Currency      string      `json:"currency"`
-	PaymentStatus string      `json:"paymentStatus"` // balanced | openRevenue | openExpense
-	VoucherStatus string      `json:"voucherStatus"` // open | paid | paidoff | voided | ...
+	OpenAmount    json.Number   `json:"openAmount"`
+	Currency      string        `json:"currency"`
+	PaymentStatus string        `json:"paymentStatus"` // balanced | openRevenue | openExpense
+	VoucherStatus string        `json:"voucherStatus"` // open | paid | paidoff | voided | ...
+	PaymentItems  []PaymentItem `json:"paymentItems"`
 }
 
-// Paid reports whether the invoice is settled in full.
+// PaymentItem is one booking that reduced the open amount.
+type PaymentItem struct {
+	Type   string      `json:"paymentItemType"`
+	Amount json.Number `json:"amount"`
+}
+
+// settlement is what a Lexware payment state means for us.
+type settlement int
+
+const (
+	settlementOpen    settlement = iota // not balanced yet — wait
+	settlementPaid                      // balanced by real money: issue the key
+	settlementVoided                    // voided, or balanced by credit notes only: a storno
+	settlementUnclear                   // balanced, but not by money alone: a human decides
+)
+
+// Payment item types as documented for GET /v1/payments (developers.lexware.io,
+// "Payment Items Details"). Real money moved:
+var moneyItemTypes = map[string]bool{
+	"partPaymentFinancialTransaction": true, // bank account
+	"partPaymentCashBox":              true, // cash box
+	"manualPayment":                   true, // private deposit
+}
+
+// Adjustments that legitimately close the gap NEXT TO a real payment (Skonto, a
+// dunning fee, a currency difference). Alone they never mean "paid".
+var adjustmentItemTypes = map[string]bool{
+	"cashDiscount":       true,
+	"dunningCosts":       true,
+	"currencyConversion": true,
+}
+
+const creditNoteItemType = "partPaymentCreditNote"
+
+// Settlement decides whether the invoice is paid — by MONEY, not merely balanced.
 //
-// Checking `paymentStatus == "balanced"` rather than trusting the webhook is the
-// whole point: payment.changed also fires on PARTIAL payments. Issuing a
-// 2.990 € license key because someone transferred 100 € would be a nasty way to
-// find that out.
-func (p *Payment) Paid() bool { return p != nil && p.PaymentStatus == "balanced" }
+// "balanced" alone is not enough, live-proven on 2026-12-15: an invoice cancelled by a
+// credit note (the documented storno route) comes back as balanced / paid / openAmount 0
+// with a single partPaymentCreditNote item. Treating that as paid issued the full key
+// and advanced the billing cycle for an invoice nobody paid. Lexware also documents
+// that VOIDED vouchers "behave as paid vouchers and are returned as balanced".
+//
+// And the partial-payment rule still holds: payment.changed also fires on PARTIAL
+// payments, so a 100 € transfer must not unlock a 2.990 € licence.
+//
+// Unknown item types (and irrecoverableReceivable, a write-off) are treated as "not
+// money" — conservatively unclear, so a human looks — and named in the reason.
+func (p *Payment) Settlement() (settlement, string) {
+	if p == nil || p.PaymentStatus != "balanced" {
+		return settlementOpen, ""
+	}
+	if p.VoucherStatus == "voided" {
+		return settlementVoided, "in Lexware storniert"
+	}
+	var money, credit int
+	var other []string
+	for _, it := range p.PaymentItems {
+		switch {
+		case moneyItemTypes[it.Type]:
+			money++
+		case adjustmentItemTypes[it.Type]:
+		case it.Type == creditNoteItemType:
+			credit++
+		default:
+			other = append(other, it.Type)
+		}
+	}
+	switch {
+	case len(other) > 0:
+		return settlementUnclear, "ausgeglichen mit Posten, die kein Geld sind: " + strings.Join(other, ", ")
+	case credit > 0 && money == 0:
+		return settlementVoided, "nur per Gutschrift ausgeglichen"
+	case credit > 0:
+		return settlementUnclear, "teils per Zahlung, teils per Gutschrift ausgeglichen"
+	case money == 0:
+		return settlementUnclear, "ausgeglichen ohne Zahlungsposten"
+	}
+	return settlementPaid, ""
+}
 
 // PaymentStatus reads the payment state of a voucher.
 //

@@ -33,12 +33,18 @@ import (
 // Bodies, meldet Zahlungen als „balanced", wenn paid gesetzt ist, und liefert eine
 // frei belegbare Rechnungsliste.
 type recordingLexware struct {
-	mu       sync.Mutex
-	bodies   []map[string]json.RawMessage
-	calls    atomic.Int32
-	paid     bool
-	vouchers string // JSON-Array für /v1/voucherlist
-	pdf      bool   // liefert /v1/invoices/{id}/file ein PDF (sonst 404)
+	mu     sync.Mutex
+	bodies []map[string]json.RawMessage
+	calls  atomic.Int32
+	// payments: feste Zahlungsantwort je Rechnungs-ID; paymentCalls zählt, wie oft
+	// danach gefragt wurde — der Poller darf eine ausgeglichene, aber nicht bezahlte
+	// Rechnung nicht endlos neu abfragen. Nur die eigenen IDs: Die Test-DB ist geteilt,
+	// fremde offene Rechnungen sehen weiter „offen".
+	payments     map[string]string
+	paymentCalls atomic.Int32
+	paid         bool
+	vouchers     string // JSON-Array für /v1/voucherlist
+	pdf          bool   // liefert /v1/invoices/{id}/file ein PDF (sonst 404)
 }
 
 func (f *recordingLexware) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -57,8 +63,12 @@ func (f *recordingLexware) RoundTrip(r *http.Request) (*http.Response, error) {
 		f.mu.Unlock()
 		return resp(r, http.StatusOK, fmt.Sprintf(`{"id":"zzz-geldweg-inv-%d"}`, time.Now().UnixNano())), nil
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/payments/"):
+		if body, ok := f.payments[strings.TrimPrefix(r.URL.Path, "/v1/payments/")]; ok {
+			f.paymentCalls.Add(1)
+			return resp(r, http.StatusOK, body), nil
+		}
 		if f.paid {
-			return resp(r, http.StatusOK, `{"openAmount":0,"currency":"EUR","paymentStatus":"balanced","voucherStatus":"paid"}`), nil
+			return resp(r, http.StatusOK, paidByTransfer), nil
 		}
 		return resp(r, http.StatusOK, `{"openAmount":1,"currency":"EUR","paymentStatus":"openRevenue","voucherStatus":"open"}`), nil
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/invoices/") &&

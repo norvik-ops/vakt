@@ -80,6 +80,7 @@ func Register(e *echo.Echo, h *Handler, cfg Config) {
 	g.POST("/subscriptions/:id/convert", h.ConvertToPaid)
 	g.POST("/subscriptions/:id/resend", h.ResendKey)
 	g.POST("/invoices/:id/remind", h.SendReminder)
+	g.POST("/invoices/:id/recheck", h.RecheckPayment)
 	g.POST("/lexware/reissue", h.AssignReissuedInvoice)
 	g.POST("/subscriptions/:id/cancel", h.CancelSubscription)
 	g.POST("/subscriptions/:id/seat", h.IssueSeat)
@@ -167,6 +168,7 @@ type invoiceRow struct {
 	PaidOn    string
 	Overdue   bool
 	Voided    bool // in Lexware storniert — sichtbar, nicht versteckt
+	Unclear   bool // ausgeglichen, aber nicht nur durch Geld (payment_unclear) — keine Erinnerung
 	Reminded  string
 }
 
@@ -484,6 +486,7 @@ func (h *Handler) Invoices(c echo.Context) error {
 		r.Amount = eur(cents)
 		r.Paid = status == "paid"
 		r.PaidOn = dayp(paid)
+		r.Unclear = status == "payment_unclear"
 		r.Reminded = dayp(reminded)
 
 		if d.Q != "" && !matches(d.Q, r.Company, r.LexwareID) {
@@ -715,6 +718,7 @@ func (h *Handler) renderSubscription(c echo.Context, flash string) error {
 		r.Period, r.Amount = day(from)+" – "+day(to), eur(cents)
 		r.Paid, r.PaidOn = status == "paid", dayp(paid)
 		r.Voided = status == "voided"
+		r.Unclear = status == "payment_unclear"
 		r.Reminded = dayp(reminded)
 		r.Overdue = !r.Paid && !r.Voided && time.Since(created) > 14*24*time.Hour
 		d.Invoices = append(d.Invoices, r)
@@ -1258,6 +1262,20 @@ func (h *Handler) SendReminder(c echo.Context) error {
 		return redirect(c, sub, "Erinnerung nicht verschickt: "+err.Error())
 	}
 	return redirect(c, sub, "Zahlungserinnerung verschickt.")
+}
+
+// RecheckPayment gibt eine Rechnung mit unklarer Zahlung (payment_unclear) zur
+// erneuten Prüfung frei — nachdem die Buchung in Lexware korrigiert wurde.
+func (h *Handler) RecheckPayment(c echo.Context) error {
+	sub := c.FormValue("sub")
+	if h.billing == nil {
+		return redirect(c, sub, "nicht konfiguriert")
+	}
+	msg, err := h.billing.RecheckPayment(c.Request().Context(), c.Param("id"), requestEmail(c))
+	if err != nil {
+		return redirect(c, sub, "Nicht erneut geprüft: "+err.Error())
+	}
+	return redirect(c, sub, msg)
 }
 
 // ResendKey mails an EXISTING key again — the customer deleted the mail. Nothing is

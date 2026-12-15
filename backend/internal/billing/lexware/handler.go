@@ -880,6 +880,8 @@ func (h *Handler) ApproveRequest(ctx context.Context, id, by, contactID string) 
 //   - A PARTIAL payment cannot mint a license: payment.changed fires for those
 //     too, so we require paymentStatus == "balanced" rather than assuming the
 //     event means "settled". A 100 € transfer must not unlock a 2.990 € licence.
+//   - A CREDIT NOTE cannot mint a license: a storno by credit note is "balanced"
+//     too, so the balance must come from real money (Payment.Settlement).
 //
 // Lexware retries on non-2xx, so transient failures are safe to surface.
 func (h *Handler) Webhook(c echo.Context) error {
@@ -911,9 +913,16 @@ func (h *Handler) settle(ctx context.Context, invoiceID string) {
 	if pay == nil {
 		return // 406: voucher is a draft. Nothing to do.
 	}
-	if !pay.Paid() {
+	switch outcome, why := pay.Settlement(); outcome {
+	case settlementOpen:
 		log.Info().Str("invoice_id", invoiceID).Str("payment_status", pay.PaymentStatus).
 			Msg("billing: payment changed but not settled — no key issued")
+		return
+	case settlementVoided:
+		h.markUnpaid(ctx, invoiceID, "voided", why)
+		return
+	case settlementUnclear:
+		h.markUnpaid(ctx, invoiceID, invoicePaymentUnclear, why)
 		return
 	}
 
@@ -1062,6 +1071,74 @@ func (h *Handler) settle(ctx context.Context, invoiceID string) {
 		Str("next_invoice_at", plan.NextInvoiceAt(periodEnd).Format("2006-01-02")).
 		Str("email_redacted", logsafe.RedactEmail(email)).
 		Msg("billing: payment settled, full license key issued, cycle advanced")
+}
+
+// invoicePaymentUnclear: Lexware nennt die Rechnung ausgeglichen, aber nicht (nur) durch
+// Geld — teils Gutschrift, Forderungsausfall oder ein unbekannter Posten. Kein Schlüssel,
+// der Poller fragt nicht mehr nach, ein Mensch entscheidet (Alarm in alerts.go).
+const invoicePaymentUnclear = "payment_unclear"
+
+// markUnpaid hält fest, dass eine ausgeglichene Rechnung NICHT bezahlt ist: storniert
+// ('voided', wie der Lexware-Abgleich) oder unklar. Danach ist sie nicht mehr 'open',
+// der Poller fragt sie nicht mehr ab, und der Alarm leitet sich aus dem Status ab.
+// Nur 'open' wird umgeschrieben: eine schon bezahlte Rechnung bleibt, wie sie ist.
+func (h *Handler) markUnpaid(ctx context.Context, invoiceID, status, why string) {
+	tag, err := h.db.Exec(ctx, `
+		UPDATE billing_invoices SET status = $2
+		 WHERE lexware_invoice_id = $1 AND status = 'open'`, invoiceID, status)
+	if err != nil {
+		log.Error().Err(err).Str("invoice_id", invoiceID).
+			Msg("billing: balanced but not paid — status could not be recorded, the next poll retries")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		return // nicht unsere Rechnung, oder schon erledigt (Webhook-Wiederholung)
+	}
+	log.Warn().Str("invoice_id", invoiceID).Str("status", status).Str("reason", why).
+		Msg("billing: invoice balanced without being paid — no key issued, alert raised")
+}
+
+// RecheckPayment gibt eine Rechnung mit unklarer Zahlung zur erneuten Prüfung frei.
+//
+// payment_unclear war sonst eine Sackgasse: Der Poller fragt nur offene Rechnungen,
+// „Neue Rechnung zuordnen" verlangt eine stornierte. Ein Kunde, der wirklich gezahlt
+// hat (Kulanz-Gutschrift neben der Überweisung, ein neuer Lexware-Posten-Typ), bekäme
+// nie einen Schlüssel. Der Weg: Buchung in Lexware korrigieren, dann hier zurück auf
+// 'open' — und sofort derselbe settle-Lauf wie bei Webhook und Poller. Es gibt bewusst
+// KEIN „trotzdem als bezahlt werten": Bezahlt ist, was Lexware als Geld meldet.
+//
+// Nur von payment_unclear aus, atomar: eine bezahlte oder stornierte Rechnung bleibt.
+// Die Rückgabe ist die Meldung fürs Panel.
+func (h *Handler) RecheckPayment(ctx context.Context, invoiceID, by string) (string, error) {
+	if err := shareddb.MustAffect(h.db.Exec(ctx, `
+		UPDATE billing_invoices SET status = 'open'
+		 WHERE lexware_invoice_id = $1 AND status = '`+invoicePaymentUnclear+`'`, invoiceID)); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", errors.New("keine Rechnung mit unklarer Zahlung unter dieser Nummer")
+		}
+		log.Error().Err(err).Str("invoice_id", invoiceID).Msg("billing: recheck payment")
+		return "", errors.New("konnte nicht zurückgesetzt werden")
+	}
+	log.Info().Str("invoice_id", invoiceID).Str("by", logsafe.RedactEmail(by)).
+		Msg("billing: unclear payment released for a new check")
+
+	if h.client.Enabled() && h.issuer.Enabled() {
+		h.settle(ctx, invoiceID)
+	}
+	var status string
+	if err := h.db.QueryRow(ctx,
+		`SELECT status FROM billing_invoices WHERE lexware_invoice_id = $1`, invoiceID).Scan(&status); err != nil {
+		return "Zur Prüfung freigegeben — der nächste Abgleich fragt Lexware erneut.", nil
+	}
+	switch status {
+	case "paid":
+		return "Zahlung bestätigt — Vollschlüssel ausgestellt.", nil
+	case invoicePaymentUnclear:
+		return "Weiterhin unklar: Lexware meldet den Ausgleich nicht nur als Geld. Buchung in Lexware prüfen.", nil
+	case "voided":
+		return "Nur per Gutschrift ausgeglichen — als storniert gebucht.", nil
+	}
+	return "Zur Prüfung freigegeben — noch nicht ausgeglichen, der Abgleich fragt weiter nach.", nil
 }
 
 // PollPayments periodically asks Lexware whether an approved-but-unpaid invoice
