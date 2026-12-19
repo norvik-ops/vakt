@@ -252,7 +252,7 @@ with tempfile.TemporaryDirectory() as td:
     code, out = run_gate(root)
     expect("A3b ALLOWLIST-Eintrag ohne Query in vorhandener Datei ist ROT",
            code, out, 1,
-           ["STALE ALLOWLIST", "vaktcomply.sql:MarkCKEvidenceExpiryNotified", "allowlist_stale=25"],
+           ["STALE ALLOWLIST", "vaktcomply.sql:MarkCKEvidenceExpiryNotified", "allowlist_stale=23"],
            # Der Eintrag, dessen Query existiert, ist nicht stale.
            must_not_contain=["STALE  vaktcomply.sql:GetCKOrgName"])
 
@@ -262,7 +262,7 @@ with tempfile.TemporaryDirectory() as td:
                            "SELECT 1 FROM ck_things WHERE org_id = $1;\n")
     code, out = run_gate(root)
     expect("A3c fremder Query-Baum: ALLOWLIST unpruefbar statt stale, gezaehlt",
-           code, out, 0, ["unpruefbar=26", "allowlist_stale=0"])
+           code, out, 0, ["unpruefbar=24", "allowlist_stale=0"])
 
 
 # ── Gegenproben: der Fix darf nicht zu streng sein ───────────────────────────

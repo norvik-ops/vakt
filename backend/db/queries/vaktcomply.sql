@@ -2193,21 +2193,8 @@ WHERE e.org_id = $1::uuid
 ORDER BY e.expires_at
 LIMIT 50;
 
--- ── Policy Templates (handler_templates.go — s26-sqlc-vitals-3) ──────────────
-
--- name: ListCKPolicyTemplates :many
--- Optional category filter via sqlc.narg; NULL means no filter (return all).
-SELECT id::text, category, name, description, content, tags,
-       COALESCE(framework, '') AS framework, created_at::text AS created_at
-FROM ck_policy_templates
-WHERE (sqlc.narg('category')::text IS NULL OR category = sqlc.narg('category')::text)
-ORDER BY category, name;
-
--- name: GetCKPolicyTemplateByID :one
-SELECT id::text, category, name, description, content, tags,
-       COALESCE(framework, '') AS framework, created_at::text AS created_at
-FROM ck_policy_templates
-WHERE id = $1::uuid;
+-- ── Policy Templates: Abfragen entfernt (ADR-0102). Die Vorlagenbibliothek kommt
+-- aus dem Code; ck_policy_templates bleibt eingefroren im Schema liegen.
 
 -- ── Policy AI Generator context (service_policies.go — s26-sqlc-vitals-3) ────
 

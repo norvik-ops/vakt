@@ -67,9 +67,6 @@ ALLOWLIST = {
     "vaktcomply.sql:GetCKOrgName": "SELECT org name from organizations WHERE id = $1 (org_id passed as param)",
     # users is a global table (no org_id column); membership is in org_members.
     "vaktcomply.sql:GetUserDisplayName": "global users table; no org_id column — user is identified by user_id PK",
-    # ck_policy_templates is a global catalogue (not per-org); templates are shared across all orgs.
-    "vaktcomply.sql:ListCKPolicyTemplates": "global policy template catalogue; not per-org",
-    "vaktcomply.sql:GetCKPolicyTemplateByID": "global policy template catalogue; not per-org",
     # Policy acceptance flow: UPDATE by PK after system sends email (system-internal step).
     "vaktcomply.sql:MarkCKPolicyAcceptanceRequestSent": "system marks email-sent status by PK; called immediately after sending — no user input",
     # NOTE: GetCKPolicyAcceptanceCampaignStats + ListCKPolicyAcceptanceRequests were

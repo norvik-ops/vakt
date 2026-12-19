@@ -34,7 +34,7 @@ Die Organisation verpflichtet sich zur Wahrung der Vertraulichkeit, Integrität 
 - Mitarbeiter: Einhaltung aller Sicherheitsrichtlinien und Meldung von Vorfällen
 
 ## 4. Risikomanagement
-Die Organisation identifiziert, bewertet und behandelt Informationssicherheitsrisiken systematisch gemäß der Risikorichtlinie.
+Die Organisation identifiziert, bewertet und behandelt Informationssicherheitsrisiken systematisch nach einem dokumentierten Verfahren zur Risikobeurteilung und Risikobehandlung (ISO/IEC 27001:2022, Abschnitte 6.1.2 und 6.1.3). Die Risiken werden im Risikoregister geführt.
 
 ## 5. Überprüfung
 Diese Richtlinie wird jährlich oder bei wesentlichen Änderungen überprüft und bei Bedarf aktualisiert.`,
@@ -47,9 +47,11 @@ Diese Richtlinie wird jährlich oder bei wesentlichen Änderungen überprüft un
 			Content: `# Passwort-Richtlinie
 
 ## 1. Mindestanforderungen an Passwörter
-- Mindestlänge: 12 Zeichen
-- Kombination aus Groß- und Kleinbuchstaben, Zahlen und Sonderzeichen
-- Keine vollständigen Wörter aus dem Wörterbuch
+- Mindestlänge: 15 Zeichen, wenn das Passwort der einzige Faktor ist; 8 Zeichen, wenn zusätzlich MFA genutzt wird
+- Privilegierte und administrative Konten: immer mit MFA, Passwort mindestens 16 Zeichen; Passkey oder Hardware-Token (FIDO2) werden bevorzugt
+- Lange Passphrasen sind erwünscht; Systeme unterstützen mindestens 64 Zeichen
+- Keine erzwungenen Zeichenklassen (Groß-/Kleinbuchstaben, Ziffern, Sonderzeichen): Länge schützt besser als Komplexität
+- Neue Passwörter werden gegen eine Liste bekannter, häufiger oder kompromittierter Passwörter geprüft
 - Kein Bezug zu persönlichen Daten (Name, Geburtsdatum)
 
 ## 2. Passwort-Verwaltung
@@ -57,10 +59,10 @@ Diese Richtlinie wird jährlich oder bei wesentlichen Änderungen überprüft un
 - Nutzung eines genehmigten Passwort-Managers ist empfohlen
 - Passwörter dürfen nicht mit anderen Personen geteilt werden
 
-## 3. Änderungsintervalle
-- Systempasswörter: alle 90 Tage
-- Privilegierte Konten: alle 60 Tage
-- Bei Verdacht auf Kompromittierung: sofortige Änderung
+## 3. Passwortwechsel
+- Kein anlassloser, zeitgesteuerter Passwortwechsel (BSI IT-Grundschutz ORP.4.A23; NIST SP 800-63B-4).
+- Sofortige Änderung bei Verdacht oder Nachweis einer Kompromittierung, wenn das Passwort in einem bekannten Datenleck auftaucht, und beim Wechsel von Initial- oder Standardpasswörtern. Der Verdacht wird dem ISB gemeldet.
+- Gemeinsam genutzte, privilegierte und Dienstkonto-Passwörter werden geändert, sobald eine Person mit Kenntnis des Passworts ausscheidet oder die Aufgabe wechselt.
 
 ## 4. Multi-Faktor-Authentifizierung
 Für alle administrativen Zugänge und Remote-Zugriffe ist eine Multi-Faktor-Authentifizierung (MFA) verpflichtend.`,
@@ -336,7 +338,7 @@ Diese Richtlinie definiert, wie Informationswerte der Organisation klassifiziert
 ## 3. Klassifizierungspflichten
 - Alle neu erstellten digitalen Assets werden klassifiziert (Default: Intern)
 - Klassifizierung wird regelmäßig überprüft, besonders bei Änderungen des Informationszwecks
-- Klassifizierung ist sichtbar (Beschriftung, Metadaten) in Vakt Scan und Vakt Comply
+- Klassifizierung ist sichtbar (Beschriftung, Metadaten), in Vakt Comply am Asset und an der Richtlinie
 
 ## 4. Handhabung nach Klassifizierung
 | Stufe | Übertragung | Speicherung | Löschung |

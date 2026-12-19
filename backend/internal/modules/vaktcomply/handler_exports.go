@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
-	"github.com/matharnica/vakt/internal/db"
 	"github.com/matharnica/vakt/internal/shared/audit"
 	"github.com/matharnica/vakt/internal/shared/docxexport"
 	"github.com/matharnica/vakt/internal/shared/platform/features"
@@ -38,7 +37,7 @@ func (h *Handler) ListDBPolicyTemplates(c echo.Context) error {
 
 // GetDBPolicyTemplate handles GET /api/v1/vaktcomply/templates/:id
 //
-// Returns a single DB-backed compliance template by UUID.
+// Returns one library template by its public UUID (UUIDv5 of the slug, ADR-0102).
 func (h *Handler) GetDBPolicyTemplate(c echo.Context) error {
 	ctx := c.Request().Context()
 	id := c.Param("id")
@@ -48,48 +47,11 @@ func (h *Handler) GetDBPolicyTemplate(c echo.Context) error {
 
 	tmpl, err := h.service.GetPolicyTemplate(ctx, id)
 	if err != nil {
-		log.Error().Err(err).Str("id", id).Msg("GetDBPolicyTemplate: not found")
+		log.Debug().Err(err).Str("id", id).Msg("GetDBPolicyTemplate: not found")
 		return errResp(c, http.StatusNotFound, "template not found", "TEMPLATE_NOT_FOUND")
 	}
 
 	return c.JSON(http.StatusOK, tmpl)
-}
-
-// templateListRowToDTO converts a ListCKPolicyTemplatesRow to DBPolicyTemplate.
-// COALESCE(framework, ”) means empty string signals DB NULL — convert back to nil.
-func templateListRowToDTO(r db.ListCKPolicyTemplatesRow) DBPolicyTemplate {
-	var fw *string
-	if r.Framework != "" {
-		fw = &r.Framework
-	}
-	return DBPolicyTemplate{
-		ID:          r.ID,
-		Category:    r.Category,
-		Name:        r.Name,
-		Description: r.Description,
-		Content:     r.Content,
-		Tags:        r.Tags,
-		Framework:   fw,
-		CreatedAt:   r.CreatedAt,
-	}
-}
-
-// templateGetRowToDTO converts a GetCKPolicyTemplateByIDRow to DBPolicyTemplate.
-func templateGetRowToDTO(r db.GetCKPolicyTemplateByIDRow) DBPolicyTemplate {
-	var fw *string
-	if r.Framework != "" {
-		fw = &r.Framework
-	}
-	return DBPolicyTemplate{
-		ID:          r.ID,
-		Category:    r.Category,
-		Name:        r.Name,
-		Description: r.Description,
-		Content:     r.Content,
-		Tags:        r.Tags,
-		Framework:   fw,
-		CreatedAt:   r.CreatedAt,
-	}
 }
 
 const xlsxContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -355,7 +317,7 @@ func readVNAUpload(c echo.Context) ([]byte, error) {
 	if err != nil {
 		return nil, errResp(c, http.StatusInternalServerError, "failed to open upload", "CK_UPLOAD_FAILED")
 	}
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 	data, err := io.ReadAll(io.LimitReader(src, veriniceimport.MaxArchiveSize+1))
 	if err != nil {
 		return nil, errResp(c, http.StatusInternalServerError, "failed to read upload", "CK_UPLOAD_FAILED")

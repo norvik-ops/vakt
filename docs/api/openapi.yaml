@@ -2131,9 +2131,16 @@ components:
 
     PolicyTemplate:
       type: object
-      description: A DB-backed compliance template (ck_policy_templates).
+      description: |
+        A template of the compliance template library. Since ADR-0102 the entries
+        come from the catalog compiled into the binary (no longer from the table
+        ck_policy_templates), so a corrected text reaches every instance with the
+        next release.
       properties:
-        id: { type: string, format: uuid }
+        id:
+          type: string
+          format: uuid
+          description: Stable UUIDv5 derived from the template's immutable slug — the same on every instance and release.
         category: { type: string, enum: [policy, dpia, avv] }
         name: { type: string }
         description: { type: string }
@@ -2142,7 +2149,7 @@ components:
           type: array
           items: { type: string }
         framework: { type: string, nullable: true }
-        created_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time, description: Release stand of the compiled-in catalog. }
       required: [id, category, name, content]
 
     DSRPortalSettings:
@@ -4387,7 +4394,8 @@ paths:
   # Two distinct template surfaces, both live and both consumed by the frontend,
   # neither of which was in this spec:
   #   /policy-templates  — the built-in, compiled-in German starter templates
-  #   /templates         — the DB-backed template library (ck_policy_templates)
+  #   /templates         — the template library (policy/dpia/avv), read from the
+  #                        compiled-in catalog since ADR-0102 (no DB table)
 
   /vaktcomply/policy-templates:
     get:
@@ -4430,7 +4438,7 @@ paths:
 
   /vaktcomply/templates:
     get:
-      summary: List DB-backed compliance templates
+      summary: List compliance library templates
       tags: [vaktcomply]
       parameters:
         - name: category
@@ -4454,7 +4462,7 @@ paths:
 
   /vaktcomply/templates/{id}:
     get:
-      summary: Get a DB-backed compliance template
+      summary: Get a compliance library template
       tags: [vaktcomply]
       parameters:
         - name: id
