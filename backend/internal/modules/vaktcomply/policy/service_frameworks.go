@@ -643,6 +643,8 @@ func (s *Service) GetGapAnalysis(ctx context.Context, orgID, frameworkID string)
 		expiryMap[expiring[i].ControlID] = expiring[i].ExpiresAt
 	}
 
+	// FA-06: Lückenliste (API und Compliance-PDF) nennt die Rechtsgrundlage.
+	EnrichControlsWithNIS2Meta(controls)
 	return BuildGapAnalysis(frameworkID, controls, evidenceCounts, expiryMap), nil
 }
 
@@ -1187,6 +1189,9 @@ func (s *Service) GetControl(ctx context.Context, orgID, controlID string) (*Con
 	if err := s.resolveControls(ctx, orgID, c.FrameworkID, one); err != nil {
 		return nil, fmt.Errorf("get control: %w", err)
 	}
+	// FA-06: Die Detailansicht zeigt die Rechtsgrundlage; die Liste setzt sie
+	// im Handler, das Detail lieferte regulation_source bisher nie aus.
+	EnrichControlsWithNIS2Meta(one)
 	return &one[0], nil
 }
 

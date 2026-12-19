@@ -199,10 +199,20 @@ func drawGapTable(r *pdfutil.Report, gaps *GapAnalysis) {
 		}
 		t.Row(
 			pdfutil.Cell{Text: gap.Control.ControlID, Bold: true},
-			pdfutil.Cell{Text: gap.Control.Title},
+			pdfutil.Cell{Text: gapTitleText(gap.Control)},
 			pdfutil.Cell{Badge: reason, Tone: gapReasonTone(gap.Reason)},
 		)
 	}
+}
+
+// gapTitleText setzt den Titel einer Lücke; trägt die Kontrolle eine
+// Rechtsgrundlage (heute NIS2: NIS2-RL · BSIG · DVO-Anhang, FA-06), steht sie
+// als eigene Zeile darunter.
+func gapTitleText(c Control) string {
+	if c.RegulationSource == "" {
+		return c.Title
+	}
+	return c.Title + "\nRechtsgrundlage: " + c.RegulationSource
 }
 
 // soaStatusTone ordnet dem Umsetzungsstand der Entwurfs-SoA einen Ton zu.

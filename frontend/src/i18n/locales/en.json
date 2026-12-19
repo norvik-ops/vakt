@@ -364,6 +364,7 @@
       "aiExplainReload": "Reload",
       "aiExplainRunning": "Analysis running…",
       "ownerLabel": "Owner",
+      "regulationSourceLabel": "Legal basis",
       "ownerPlaceholder": "Email or name",
       "ownerSave": "Save",
       "ownerSaved": "Owner saved",
