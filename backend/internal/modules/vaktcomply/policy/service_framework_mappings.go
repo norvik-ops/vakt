@@ -9,42 +9,10 @@ package policy
 import (
 	"context"
 	"fmt"
+	"sort"
 
 	"github.com/rs/zerolog/log"
 )
-
-// SeedDORAMappingsFixed idempotently seeds DORA ↔ ISO 27001:2022 mappings.
-// Uses DoraISO27001Mapping (service_helpers.go) as the single source of truth —
-// that map was already correct 2022-style and is also used for UI display.
-func (s *Service) SeedDORAMappingsFixed(ctx context.Context, orgID string) error {
-	doraFW, err := s.repo.FindFrameworkByName(ctx, orgID, "DORA")
-	if err != nil {
-		return fmt.Errorf("find DORA framework: %w", err)
-	}
-	if doraFW == nil {
-		return nil
-	}
-	isoFW, err := s.repo.FindFrameworkByName(ctx, orgID, "ISO27001")
-	if err != nil {
-		return fmt.Errorf("find ISO27001 framework: %w", err)
-	}
-	if isoFW == nil {
-		return nil
-	}
-
-	seeded := 0
-	for doraCode, isoCodes := range DoraISO27001Mapping {
-		for _, isoCode := range splitCodes(isoCodes) {
-			if err := s.repo.SeedGlobalControlMapping(ctx, "DORA", doraCode, "ISO27001", isoCode, "equivalent"); err != nil {
-				log.Warn().Err(err).Str("dora", doraCode).Str("iso", isoCode).Msg("seed DORA mapping failed")
-			} else {
-				seeded++
-			}
-		}
-	}
-	log.Info().Int("seeded", seeded).Msg("SeedDORAMappingsFixed: done")
-	return nil
-}
 
 // splitCodes splits a ", "-separated list of control codes.
 func splitCodes(raw string) []string {
@@ -119,23 +87,6 @@ var craNIS2Mappings = []frameworkPair{
 	{src: "CRA", srcCode: "CRA-3.2", tgt: "NIS2", tgtCode: "NIS2-E.5", mtype: "equivalent"},
 }
 
-// SeedCRAMappings idempotently seeds CRA ↔ ISO27001 and CRA ↔ NIS2 mappings.
-func (s *Service) SeedCRAMappings(ctx context.Context, orgID string) error {
-	craFW, err := s.repo.FindFrameworkByName(ctx, orgID, "CRA")
-	if err != nil {
-		return fmt.Errorf("find CRA framework: %w", err)
-	}
-	if craFW == nil {
-		return nil
-	}
-	for _, pairs := range [][]frameworkPair{craMappings, craNIS2Mappings} {
-		if err := s.seedPairs(ctx, orgID, pairs); err != nil {
-			log.Warn().Err(err).Msg("CRA seed partial")
-		}
-	}
-	return nil
-}
-
 // ── NIS2 ↔ DORA ─────────────────────────────────────────────────────────────
 
 var nis2DORAMappings = []frameworkPair{
@@ -154,11 +105,6 @@ var nis2DORAMappings = []frameworkPair{
 	{src: "NIS2", srcCode: "NIS2-H.1", tgt: "DORA", tgtCode: "DORA-1.4", mtype: "equivalent"},
 	{src: "NIS2", srcCode: "NIS2-A.8", tgt: "DORA", tgtCode: "DORA-1.3", mtype: "equivalent"},
 	{src: "NIS2", srcCode: "NIS2-B.7", tgt: "DORA", tgtCode: "DORA-2.4", mtype: "equivalent"},
-}
-
-// SeedNIS2DORAMappings seeds NIS2 ↔ DORA (full, Art. 5–15) bidirectional mappings.
-func (s *Service) SeedNIS2DORAMappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "NIS2", "DORA", nis2DORAMappings)
 }
 
 // ── NIS2 ↔ DORA Simplified (Art. 16, RTS EU 2024/1774 Chapter II) ────────────
@@ -194,28 +140,19 @@ var nis2DORASimplifiedMappings = []frameworkPair{
 	{src: "NIS2", srcCode: "NIS2-A.7", tgt: "DORA", tgtCode: "DORA-S.15", mtype: "partial"},    // Compliance-Reporting → Leitungsorgan
 }
 
-// SeedNIS2DORASimplifiedMappings seeds NIS2 ↔ DORA Simplified (Art. 16) bidirectional mappings.
-func (s *Service) SeedNIS2DORASimplifiedMappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "NIS2", "DORA", nis2DORASimplifiedMappings)
-}
-
 // ── NIS2 ↔ BSI ──────────────────────────────────────────────────────────────
 
+// Base pairs. Until 2026-12-19 they pointed at Baustein level (BSI-ORP.1) and never resolved;
+// NIS2-A.1/A.6 moved to the requirement whose catalog text matches (ISMS.1.A1 Leitlinie,
+// ISMS.1.A2 ISB, ORP.1.A1 Sicherheitsrollen). The patch/vulnerability pairs to OPS.1.1.2 were
+// dropped — OPS.1.1.2 covers admin separation and config documentation only.
 var nis2BSIMappings = []frameworkPair{
-	{src: "NIS2", srcCode: "NIS2-A.1", tgt: "BSI", tgtCode: "BSI-ORP.1", mtype: "equivalent"},
-	{src: "NIS2", srcCode: "NIS2-A.6", tgt: "BSI", tgtCode: "BSI-ORP.2", mtype: "equivalent"},
-	{src: "NIS2", srcCode: "NIS2-B.1", tgt: "BSI", tgtCode: "BSI-DER.2.1", mtype: "equivalent"},
-	{src: "NIS2", srcCode: "NIS2-C.4", tgt: "BSI", tgtCode: "BSI-CON.3", mtype: "equivalent"},
-	{src: "NIS2", srcCode: "NIS2-E.3", tgt: "BSI", tgtCode: "BSI-OPS.1.1.2", mtype: "equivalent"},
-	{src: "NIS2", srcCode: "NIS2-E.4", tgt: "BSI", tgtCode: "BSI-OPS.1.1.2", mtype: "partial"},
-	{src: "NIS2", srcCode: "NIS2-E.8", tgt: "BSI", tgtCode: "BSI-NET.1.1", mtype: "equivalent"},
-}
-
-// SeedNIS2BSIMappings seeds NIS2 ↔ BSI Grundschutz bidirectional mappings.
-// Includes both the original 7 base pairs and the S75-3 enrichment (all A–J thematic areas).
-func (s *Service) SeedNIS2BSIMappings(ctx context.Context, orgID string) error {
-	all := append(nis2BSIMappings, nis2BSIExtendedMappings...)
-	return s.seedBidirectionalMappings(ctx, orgID, "NIS2", "BSI", all)
+	{src: "NIS2", srcCode: "NIS2-A.1", tgt: "BSI", tgtCode: "BSI-ISMS.1.A1", mtype: "equivalent"},
+	{src: "NIS2", srcCode: "NIS2-A.6", tgt: "BSI", tgtCode: "BSI-ISMS.1.A2", mtype: "equivalent"},
+	{src: "NIS2", srcCode: "NIS2-A.6", tgt: "BSI", tgtCode: "BSI-ORP.1.A1", mtype: "partial"},
+	{src: "NIS2", srcCode: "NIS2-B.1", tgt: "BSI", tgtCode: "BSI-DER.2.1.A1", mtype: "equivalent"},
+	{src: "NIS2", srcCode: "NIS2-C.4", tgt: "BSI", tgtCode: "BSI-CON.3.A1", mtype: "equivalent"},
+	{src: "NIS2", srcCode: "NIS2-E.8", tgt: "BSI", tgtCode: "BSI-NET.1.1.A1", mtype: "equivalent"},
 }
 
 // ── NIS2 ↔ CIS ──────────────────────────────────────────────────────────────
@@ -234,11 +171,6 @@ var nis2CISMappings = []frameworkPair{
 	{src: "NIS2", srcCode: "NIS2-E.8", tgt: "CIS", tgtCode: "CIS-12.1", mtype: "equivalent"},
 }
 
-// SeedNIS2CISMappings seeds NIS2 ↔ CIS Controls bidirectional mappings.
-func (s *Service) SeedNIS2CISMappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "NIS2", "CIS", nis2CISMappings)
-}
-
 // ── EU AI Act ↔ ISO 42001 ────────────────────────────────────────────────────
 
 var euAIActISO42001Mappings = []frameworkPair{
@@ -253,11 +185,6 @@ var euAIActISO42001Mappings = []frameworkPair{
 	{src: "EUAIACT", srcCode: "AIACT-11.1", tgt: "ISO42001", tgtCode: "42001-A3.2", mtype: "partial"},
 }
 
-// SeedEUAIActISO42001Mappings seeds EU AI Act ↔ ISO 42001 bidirectional mappings.
-func (s *Service) SeedEUAIActISO42001Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "EUAIACT", "ISO42001", euAIActISO42001Mappings)
-}
-
 // ── EU AI Act ↔ ISO 27001 ────────────────────────────────────────────────────
 
 var euAIActISO27001Mappings = []frameworkPair{
@@ -268,11 +195,6 @@ var euAIActISO27001Mappings = []frameworkPair{
 	{src: "EUAIACT", srcCode: "AIACT-8.1", tgt: "ISO27001", tgtCode: "A.5.31", mtype: "equivalent"}, // Legal/regulatory requirements
 }
 
-// SeedEUAIActISO27001Mappings seeds EU AI Act ↔ ISO 27001 bidirectional mappings.
-func (s *Service) SeedEUAIActISO27001Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "EUAIACT", "ISO27001", euAIActISO27001Mappings)
-}
-
 // ── ISO 42001 ↔ ISO 27001 ────────────────────────────────────────────────────
 
 var iso42001ISO27001Mappings = []frameworkPair{
@@ -281,11 +203,6 @@ var iso42001ISO27001Mappings = []frameworkPair{
 	{src: "ISO42001", srcCode: "42001-7.1", tgt: "ISO27001", tgtCode: "A.6.3", mtype: "partial"},     // IS awareness/education/training
 	{src: "ISO42001", srcCode: "42001-7.3", tgt: "ISO27001", tgtCode: "A.5.37", mtype: "equivalent"}, // Documented operating procedures
 	{src: "ISO42001", srcCode: "42001-9.1", tgt: "ISO27001", tgtCode: "A.5.31", mtype: "equivalent"}, // Legal/regulatory requirements
-}
-
-// SeedISO42001ISO27001Mappings seeds ISO 42001 ↔ ISO 27001 bidirectional mappings.
-func (s *Service) SeedISO42001ISO27001Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "ISO42001", "ISO27001", iso42001ISO27001Mappings)
 }
 
 // ── prEN 18286 ↔ ISO 42001 (STUB — Draft, enquiry closed Jan 2026, pub. end 2026) ──
@@ -305,17 +222,10 @@ var prEN18286ISO42001Mappings = []frameworkPair{
 	{src: "PREN18286", srcCode: "18286-8.2", tgt: "ISO42001", tgtCode: "42001-8.3", mtype: "partial"},      // KI-System-Entwicklungsprozess
 	{src: "PREN18286", srcCode: "18286-9.1", tgt: "ISO42001", tgtCode: "42001-9.1", mtype: "equivalent"},   // Monitoring, Messung
 	{src: "PREN18286", srcCode: "18286-9.2", tgt: "ISO42001", tgtCode: "42001-9.2", mtype: "equivalent"},   // Internes Audit
-	{src: "PREN18286", srcCode: "18286-9.3", tgt: "ISO42001", tgtCode: "42001-9.3", mtype: "equivalent"},   // Management Review
+	{src: "PREN18286", srcCode: "18286-9.3", tgt: "ISO42001", tgtCode: "42001-9.2", mtype: "equivalent"},   // Management Review (Vakt: 42001-9.2 „Management-Review für KI-Governance“)
 	{src: "PREN18286", srcCode: "18286-10.1", tgt: "ISO42001", tgtCode: "42001-10.1", mtype: "equivalent"}, // Verbesserung
 	{src: "PREN18286", srcCode: "18286-A.1", tgt: "ISO42001", tgtCode: "42001-A4.2", mtype: "partial"},     // KI-Impact-Assessment
 	{src: "PREN18286", srcCode: "18286-A.2", tgt: "ISO42001", tgtCode: "42001-A4.3", mtype: "partial"},     // Transparenz & Dokumentation
-}
-
-// SeedPREN18286ISO42001Mappings seeds prEN 18286 ↔ ISO 42001 draft stub mappings.
-// These are based on Annex D of prEN 18286 (enquiry draft, Jan 2026).
-// Update when the standard is finalized (expected end 2026).
-func (s *Service) SeedPREN18286ISO42001Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "PREN18286", "ISO42001", prEN18286ISO42001Mappings)
 }
 
 // ── BSI C5:2026 ↔ ISO 27001:2022 mappings ────────────────────────────────────
@@ -450,11 +360,6 @@ var c5ISO27001Mappings = []frameworkPair{
 	{src: "C5", srcCode: "C5-COM-04", tgt: "ISO27001", tgtCode: "A.5.34", mtype: "partial"},
 }
 
-// SeedC5ISO27001Mappings seeds BSI C5:2026 ↔ ISO 27001:2022 bidirectional mappings.
-func (s *Service) SeedC5ISO27001Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "C5", "ISO27001", c5ISO27001Mappings)
-}
-
 // ── BSI C5:2026 ↔ NIS2 mappings ──────────────────────────────────────────────
 
 var c5NIS2Mappings = []frameworkPair{
@@ -490,11 +395,6 @@ var c5NIS2Mappings = []frameworkPair{
 	{src: "C5", srcCode: "C5-HR-05", tgt: "NIS2", tgtCode: "NIS2-A.6", mtype: "partial"},
 	{src: "C5", srcCode: "C5-DEV-01", tgt: "NIS2", tgtCode: "NIS2-E.1", mtype: "partial"},
 	{src: "C5", srcCode: "C5-DEV-03", tgt: "NIS2", tgtCode: "NIS2-E.1", mtype: "partial"},
-}
-
-// SeedC5NIS2Mappings seeds BSI C5:2026 ↔ NIS2 bidirectional mappings.
-func (s *Service) SeedC5NIS2Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "C5", "NIS2", c5NIS2Mappings)
 }
 
 // ── KRITIS-DachG ↔ ISO 27001:2022 mappings ───────────────────────────────────
@@ -580,11 +480,6 @@ var kritisISO27001Mappings = []frameworkPair{
 	{src: "KRITIS", srcCode: "KRITIS-DG.26", tgt: "ISO27001", tgtCode: "A.5.36", mtype: "partial"},
 }
 
-// SeedKRITISISO27001Mappings seeds KRITIS-DachG ↔ ISO 27001:2022 bidirectional mappings.
-func (s *Service) SeedKRITISISO27001Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "KRITIS", "ISO27001", kritisISO27001Mappings)
-}
-
 // ── KRITIS-DachG ↔ NIS2 mappings ─────────────────────────────────────────────
 
 var kritisNIS2Mappings = []frameworkPair{
@@ -606,11 +501,6 @@ var kritisNIS2Mappings = []frameworkPair{
 	{src: "KRITIS", srcCode: "KRITIS-DG.19", tgt: "NIS2", tgtCode: "NIS2-C.1", mtype: "partial"},
 	{src: "KRITIS", srcCode: "KRITIS-DG.20", tgt: "NIS2", tgtCode: "NIS2-A.1", mtype: "partial"},
 	{src: "KRITIS", srcCode: "KRITIS-DG.21", tgt: "NIS2", tgtCode: "NIS2-A.1", mtype: "partial"},
-}
-
-// SeedKRITISNIS2Mappings seeds KRITIS-DachG ↔ NIS2 bidirectional mappings.
-func (s *Service) SeedKRITISNIS2Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "KRITIS", "NIS2", kritisNIS2Mappings)
 }
 
 // ── prEN 18286 ↔ EU AI Act (STUB — Annex ZA, primary use case) ───────────────
@@ -659,12 +549,6 @@ var prEN18286EUAIActMappings = []frameworkPair{
 	{src: "PREN18286", srcCode: "18286-9.1", tgt: "EUAIACT", tgtCode: "AIACT-10.1", mtype: "partial"},
 }
 
-// SeedPREN18286EUAIActMappings seeds prEN 18286 ↔ EU AI Act (Annex ZA stub) mappings.
-// Update when the standard is finalized and listed in the OJEU (expected late 2026).
-func (s *Service) SeedPREN18286EUAIActMappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "PREN18286", "EUAIACT", prEN18286EUAIActMappings)
-}
-
 // ── KRITIS-DachG ↔ DORA ──────────────────────────────────────────────────────
 // Dual-obligation for German financial-sector critical infrastructure operators.
 // Registration deadline: July 2026 (both BaFin/DORA and BBK/BSI/KRITIS-DachG).
@@ -699,11 +583,6 @@ var kritisDORAMappings = []frameworkPair{
 	{src: "KRITIS", srcCode: "KRITIS-DG.4", tgt: "DORA", tgtCode: "DORA-4.2", mtype: "partial"},    // Lieferkette → TPICT-Register
 }
 
-// SeedKRITISDORAMappings seeds KRITIS-DachG ↔ DORA bidirectional mappings.
-func (s *Service) SeedKRITISDORAMappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "KRITIS", "DORA", kritisDORAMappings)
-}
-
 // ── BSI IT-Grundschutz ↔ KRITIS-DachG ────────────────────────────────────────
 // Source: OpenKRITIS KRITIS-Cyber-Security mapping PDF + BSI 200-2 Bausteine.
 // BSI has not published a formal Grundschutz ↔ KRITIS-DachG table (KRITIS-DachG
@@ -711,41 +590,22 @@ func (s *Service) SeedKRITISDORAMappings(ctx context.Context, orgID string) erro
 
 var bsiKRITISMappings = []frameworkPair{
 	// DG.3 — ISMS
-	{src: "BSI", srcCode: "BSI-ORP.1", tgt: "KRITIS", tgtCode: "KRITIS-DG.3", mtype: "equivalent"},  // Organisation IS → ISMS
-	{src: "BSI", srcCode: "BSI-ORP.2", tgt: "KRITIS", tgtCode: "KRITIS-DG.16", mtype: "equivalent"}, // Personal → Schulungen/Awareness
+	{src: "BSI", srcCode: "BSI-ORP.3.A1", tgt: "KRITIS", tgtCode: "KRITIS-DG.16", mtype: "equivalent"}, // Personal → Schulungen/Awareness
 	// DG.4 — Lieferkette
-	{src: "BSI", srcCode: "BSI-OPS.2.3", tgt: "KRITIS", tgtCode: "KRITIS-DG.4", mtype: "equivalent"}, // IT-Service-Provider → Lieferkette
 	// DG.7/DG.8 — Physische Sicherheit
-	{src: "BSI", srcCode: "BSI-INF.1", tgt: "KRITIS", tgtCode: "KRITIS-DG.7", mtype: "equivalent"}, // Gebäude → Physische Sicherheit
-	{src: "BSI", srcCode: "BSI-INF.2", tgt: "KRITIS", tgtCode: "KRITIS-DG.7", mtype: "partial"},    // Rechenzentrum → Physische Sicherheit
-	{src: "BSI", srcCode: "BSI-INF.4", tgt: "KRITIS", tgtCode: "KRITIS-DG.8", mtype: "partial"},    // IT-Verkabelung → Umgebungsrisiken
+	{src: "BSI", srcCode: "BSI-INF.1.A1", tgt: "KRITIS", tgtCode: "KRITIS-DG.7", mtype: "equivalent"}, // Gebäude → Physische Sicherheit
+	{src: "BSI", srcCode: "BSI-INF.2.A1", tgt: "KRITIS", tgtCode: "KRITIS-DG.7", mtype: "partial"},    // Rechenzentrum → Physische Sicherheit
 	// DG.9 — Monitoring/Logging
-	{src: "BSI", srcCode: "BSI-OPS.1.1.5", tgt: "KRITIS", tgtCode: "KRITIS-DG.9", mtype: "equivalent"}, // Protokollierung → Monitoring
-	{src: "BSI", srcCode: "BSI-DER.1", tgt: "KRITIS", tgtCode: "KRITIS-DG.9", mtype: "partial"},        // Detektion → Überwachung
 	// DG.10 — Backup
-	{src: "BSI", srcCode: "BSI-CON.3", tgt: "KRITIS", tgtCode: "KRITIS-DG.10", mtype: "equivalent"}, // Datensicherung → Backup
 	// DG.11 — Kryptographie
-	{src: "BSI", srcCode: "BSI-CON.1", tgt: "KRITIS", tgtCode: "KRITIS-DG.11", mtype: "equivalent"}, // Kryptokonzept → Kryptographie
 	// DG.12 — Netzwerk
-	{src: "BSI", srcCode: "BSI-NET.1.1", tgt: "KRITIS", tgtCode: "KRITIS-DG.12", mtype: "equivalent"}, // Netzarchitektur → Netzwerksicherheit
-	{src: "BSI", srcCode: "BSI-NET.1.2", tgt: "KRITIS", tgtCode: "KRITIS-DG.12", mtype: "partial"},    // Netzwerkmanagement → Netzwerksicherheit
 	// DG.13 — Schwachstellenmanagement
-	{src: "BSI", srcCode: "BSI-OPS.1.1.2", tgt: "KRITIS", tgtCode: "KRITIS-DG.13", mtype: "equivalent"}, // Patch-Management → Schwachstellen
 	// DG.14/DG.15 — Vorfallsmanagement und Meldung
-	{src: "BSI", srcCode: "BSI-DER.2.1", tgt: "KRITIS", tgtCode: "KRITIS-DG.14", mtype: "equivalent"}, // Incident-Handling → Vorfallsmanagement
-	{src: "BSI", srcCode: "BSI-DER.2.2", tgt: "KRITIS", tgtCode: "KRITIS-DG.14", mtype: "partial"},    // IT-Forensik → Vorfallsbehandlung
-	{src: "BSI", srcCode: "BSI-DER.2.1", tgt: "KRITIS", tgtCode: "KRITIS-DG.15", mtype: "partial"},    // Incident-Handling → Meldepflichten
+	{src: "BSI", srcCode: "BSI-DER.2.1.A1", tgt: "KRITIS", tgtCode: "KRITIS-DG.23", mtype: "partial"}, // Incident-Handling → Meldepflichten
 	// DG.18/DG.19 — BCM / Resilienzplan
-	{src: "BSI", srcCode: "BSI-BCM.1", tgt: "KRITIS", tgtCode: "KRITIS-DG.18", mtype: "equivalent"}, // BCM-Konzeption → Resilienzplan
-	{src: "BSI", srcCode: "BSI-BCM.2", tgt: "KRITIS", tgtCode: "KRITIS-DG.19", mtype: "equivalent"}, // BCM-Übungen → BCM-Tests
+	{src: "BSI", srcCode: "BSI-BCM.1.A1", tgt: "KRITIS", tgtCode: "KRITIS-DG.18", mtype: "equivalent"}, // BCM-Konzeption → Resilienzplan
 	// DG.20/DG.21 — Leitungsverantwortung/Audit
-	{src: "BSI", srcCode: "BSI-ORP.1", tgt: "KRITIS", tgtCode: "KRITIS-DG.20", mtype: "partial"},      // Organisation → Leitungsverantwortung
-	{src: "BSI", srcCode: "BSI-DER.3.1", tgt: "KRITIS", tgtCode: "KRITIS-DG.21", mtype: "equivalent"}, // Revisionen → Auditierung
-}
-
-// SeedBSIKRITISMappings seeds BSI IT-Grundschutz ↔ KRITIS-DachG bidirectional mappings.
-func (s *Service) SeedBSIKRITISMappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "BSI", "KRITIS", bsiKRITISMappings)
+	{src: "BSI", srcCode: "BSI-DER.3.1.A1", tgt: "KRITIS", tgtCode: "KRITIS-DG.21", mtype: "equivalent"}, // Revisionen → Auditierung
 }
 
 // ── BSI C5:2026 ↔ BSI IT-Grundschutz ─────────────────────────────────────────
@@ -754,59 +614,46 @@ func (s *Service) SeedBSIKRITISMappings(ctx context.Context, orgID string) error
 
 var c5BSIMappings = []frameworkPair{
 	// OIS ↔ ORP (Organisation der IS)
-	{src: "C5", srcCode: "C5-OIS-01", tgt: "BSI", tgtCode: "BSI-ORP.1", mtype: "equivalent"},
-	{src: "C5", srcCode: "C5-OIS-02", tgt: "BSI", tgtCode: "BSI-ORP.1", mtype: "partial"},
-	{src: "C5", srcCode: "C5-OIS-03", tgt: "BSI", tgtCode: "BSI-ORP.1", mtype: "partial"},
+	{src: "C5", srcCode: "C5-OIS-01", tgt: "BSI", tgtCode: "BSI-ISMS.1.A10", mtype: "equivalent"},
+	{src: "C5", srcCode: "C5-OIS-02", tgt: "BSI", tgtCode: "BSI-ISMS.1.A1", mtype: "partial"},
 	// HR ↔ ORP.2 (Personal)
-	{src: "C5", srcCode: "C5-HR-01", tgt: "BSI", tgtCode: "BSI-ORP.2", mtype: "equivalent"},
-	{src: "C5", srcCode: "C5-HR-02", tgt: "BSI", tgtCode: "BSI-ORP.2", mtype: "equivalent"},
-	{src: "C5", srcCode: "C5-HR-03", tgt: "BSI", tgtCode: "BSI-ORP.3", mtype: "equivalent"}, // Sensibilisierung/Schulung
-	{src: "C5", srcCode: "C5-HR-04", tgt: "BSI", tgtCode: "BSI-ORP.2", mtype: "partial"},
-	{src: "C5", srcCode: "C5-HR-05", tgt: "BSI", tgtCode: "BSI-ORP.2", mtype: "partial"},
+	{src: "C5", srcCode: "C5-HR-01", tgt: "BSI", tgtCode: "BSI-ORP.2.A1", mtype: "equivalent"},
+	{src: "C5", srcCode: "C5-HR-02", tgt: "BSI", tgtCode: "BSI-ORP.2.A2", mtype: "equivalent"},
+	{src: "C5", srcCode: "C5-HR-03", tgt: "BSI", tgtCode: "BSI-ORP.3.A1", mtype: "equivalent"}, // Sensibilisierung/Schulung
+	{src: "C5", srcCode: "C5-HR-05", tgt: "BSI", tgtCode: "BSI-ORP.2.A5", mtype: "partial"},
 	// AM ↔ ORP.4 / ISMS (Asset Management)
-	{src: "C5", srcCode: "C5-AM-01", tgt: "BSI", tgtCode: "BSI-ORP.4", mtype: "equivalent"},
-	{src: "C5", srcCode: "C5-AM-04", tgt: "BSI", tgtCode: "BSI-ORP.4", mtype: "partial"},
 	// PS ↔ INF (Physische Sicherheit)
-	{src: "C5", srcCode: "C5-PS-01", tgt: "BSI", tgtCode: "BSI-INF.1", mtype: "equivalent"},
-	{src: "C5", srcCode: "C5-PS-02", tgt: "BSI", tgtCode: "BSI-INF.2", mtype: "equivalent"},
-	{src: "C5", srcCode: "C5-PS-03", tgt: "BSI", tgtCode: "BSI-INF.1", mtype: "partial"},
-	{src: "C5", srcCode: "C5-PS-07", tgt: "BSI", tgtCode: "BSI-INF.3", mtype: "partial"}, // Stromversorgung
-	{src: "C5", srcCode: "C5-PS-08", tgt: "BSI", tgtCode: "BSI-INF.4", mtype: "partial"}, // Verkabelung
+	{src: "C5", srcCode: "C5-PS-01", tgt: "BSI", tgtCode: "BSI-INF.1.A1", mtype: "equivalent"},
+	{src: "C5", srcCode: "C5-PS-02", tgt: "BSI", tgtCode: "BSI-INF.2.A2", mtype: "equivalent"},
+	{src: "C5", srcCode: "C5-PS-03", tgt: "BSI", tgtCode: "BSI-INF.1.A1", mtype: "partial"},
+	{src: "C5", srcCode: "C5-PS-07", tgt: "BSI", tgtCode: "BSI-INF.2.A1", mtype: "partial"}, // Stromversorgung
 	// OPS ↔ OPS + CON (Betrieb)
-	{src: "C5", srcCode: "C5-OPS-01", tgt: "BSI", tgtCode: "BSI-OPS.1.1.2", mtype: "equivalent"}, // Patch-Management
-	{src: "C5", srcCode: "C5-OPS-07", tgt: "BSI", tgtCode: "BSI-OPS.1.1.5", mtype: "equivalent"}, // Protokollierung
-	{src: "C5", srcCode: "C5-OPS-08", tgt: "BSI", tgtCode: "BSI-OPS.1.1.5", mtype: "partial"},    // Log-Management
-	{src: "C5", srcCode: "C5-OPS-11", tgt: "BSI", tgtCode: "BSI-CON.3", mtype: "equivalent"},     // Backup
-	{src: "C5", srcCode: "C5-OPS-12", tgt: "BSI", tgtCode: "BSI-CON.3", mtype: "partial"},        // Recovery
+	{src: "C5", srcCode: "C5-OPS-10", tgt: "BSI", tgtCode: "BSI-OPS.1.1.5.A1", mtype: "equivalent"}, // Protokollierung
+	{src: "C5", srcCode: "C5-OPS-12", tgt: "BSI", tgtCode: "BSI-OPS.1.1.5.A2", mtype: "partial"},    // Log-Management
+	{src: "C5", srcCode: "C5-OPS-06", tgt: "BSI", tgtCode: "BSI-CON.3.A1", mtype: "equivalent"},     // Backup
+	{src: "C5", srcCode: "C5-OPS-08", tgt: "BSI", tgtCode: "BSI-CON.3.A1", mtype: "partial"},        // Recovery
 	// IAM ↔ ORP.4 / SYS (Identitäts- und Zugriffsverwaltung)
-	{src: "C5", srcCode: "C5-IAM-01", tgt: "BSI", tgtCode: "BSI-ORP.4", mtype: "equivalent"},
-	{src: "C5", srcCode: "C5-IAM-02", tgt: "BSI", tgtCode: "BSI-ORP.4", mtype: "partial"},
+	{src: "C5", srcCode: "C5-IAM-01", tgt: "BSI", tgtCode: "BSI-ORP.4.A1", mtype: "equivalent"},
+	{src: "C5", srcCode: "C5-IAM-02", tgt: "BSI", tgtCode: "BSI-ORP.4.A2", mtype: "partial"},
 	// CRY ↔ CON.1 (Kryptographie)
-	{src: "C5", srcCode: "C5-CRY-01", tgt: "BSI", tgtCode: "BSI-CON.1", mtype: "equivalent"},
-	{src: "C5", srcCode: "C5-CRY-02", tgt: "BSI", tgtCode: "BSI-CON.1", mtype: "partial"},
+	{src: "C5", srcCode: "C5-CRY-01", tgt: "BSI", tgtCode: "BSI-CON.1.A1", mtype: "equivalent"},
+	{src: "C5", srcCode: "C5-CRY-02", tgt: "BSI", tgtCode: "BSI-CON.1.A1", mtype: "partial"},
 	// COS ↔ NET (Kommunikationssicherheit)
-	{src: "C5", srcCode: "C5-COS-01", tgt: "BSI", tgtCode: "BSI-NET.1.1", mtype: "equivalent"},
-	{src: "C5", srcCode: "C5-COS-02", tgt: "BSI", tgtCode: "BSI-NET.1.1", mtype: "partial"},
-	{src: "C5", srcCode: "C5-COS-03", tgt: "BSI", tgtCode: "BSI-NET.1.2", mtype: "partial"},
+	{src: "C5", srcCode: "C5-COS-01", tgt: "BSI", tgtCode: "BSI-NET.1.1.A1", mtype: "equivalent"},
+	{src: "C5", srcCode: "C5-COS-02", tgt: "BSI", tgtCode: "BSI-NET.1.1.A1", mtype: "partial"},
+	{src: "C5", srcCode: "C5-COS-03", tgt: "BSI", tgtCode: "BSI-NET.1.2.A2", mtype: "partial"},
 	// DEV ↔ CON.8 / OPS.1.1.6 (Entwicklung)
-	{src: "C5", srcCode: "C5-DEV-01", tgt: "BSI", tgtCode: "BSI-CON.8", mtype: "equivalent"},
-	{src: "C5", srcCode: "C5-DEV-05", tgt: "BSI", tgtCode: "BSI-CON.8", mtype: "partial"},
+	{src: "C5", srcCode: "C5-DEV-01", tgt: "BSI", tgtCode: "BSI-CON.8.A1", mtype: "equivalent"},
+	{src: "C5", srcCode: "C5-DEV-05", tgt: "BSI", tgtCode: "BSI-CON.8.A1", mtype: "partial"},
 	// SSO ↔ OPS.2 (Dienstleister)
-	{src: "C5", srcCode: "C5-SSO-01", tgt: "BSI", tgtCode: "BSI-OPS.2.3", mtype: "equivalent"},
-	{src: "C5", srcCode: "C5-SSO-02", tgt: "BSI", tgtCode: "BSI-OPS.2.3", mtype: "partial"},
+	{src: "C5", srcCode: "C5-SSO-01", tgt: "BSI", tgtCode: "BSI-OPS.2.4.A1", mtype: "equivalent"},
+	{src: "C5", srcCode: "C5-SSO-02", tgt: "BSI", tgtCode: "BSI-OPS.2.4.A1", mtype: "partial"},
 	// SIM ↔ DER.2 (Vorfallsmanagement)
-	{src: "C5", srcCode: "C5-SIM-01", tgt: "BSI", tgtCode: "BSI-DER.2.1", mtype: "equivalent"},
-	{src: "C5", srcCode: "C5-SIM-02", tgt: "BSI", tgtCode: "BSI-DER.2.1", mtype: "partial"},
+	{src: "C5", srcCode: "C5-SIM-01", tgt: "BSI", tgtCode: "BSI-DER.2.1.A1", mtype: "equivalent"},
+	{src: "C5", srcCode: "C5-SIM-02", tgt: "BSI", tgtCode: "BSI-DER.2.1.A1", mtype: "partial"},
 	// BCM ↔ BCM (Business Continuity)
-	{src: "C5", srcCode: "C5-BCM-01", tgt: "BSI", tgtCode: "BSI-BCM.1", mtype: "equivalent"},
-	{src: "C5", srcCode: "C5-BCM-02", tgt: "BSI", tgtCode: "BSI-BCM.1", mtype: "partial"},
-	{src: "C5", srcCode: "C5-BCM-03", tgt: "BSI", tgtCode: "BSI-CON.3", mtype: "partial"},
-}
-
-// SeedC5BSIMappings seeds BSI C5:2026 ↔ BSI IT-Grundschutz bidirectional mappings.
-// Based on C5:2020 reference tables; update when BSI publishes C5:2026 cross-ref (Q3 2026).
-func (s *Service) SeedC5BSIMappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "C5", "BSI", c5BSIMappings)
+	{src: "C5", srcCode: "C5-BCM-01", tgt: "BSI", tgtCode: "BSI-BCM.1.A1", mtype: "equivalent"},
+	{src: "C5", srcCode: "C5-BCM-02", tgt: "BSI", tgtCode: "BSI-BCM.1.A2", mtype: "partial"},
 }
 
 // ── TISAX ↔ NIS2 ──────────────────────────────────────────────────────────────
@@ -830,12 +677,6 @@ var tisaxNIS2Mappings = []frameworkPair{
 	{src: "TISAX", srcCode: "TISAX-9.1.2", tgt: "NIS2", tgtCode: "NIS2-C.4", mtype: "equivalent"}, // Backup → BCM Backup
 	{src: "TISAX", srcCode: "TISAX-2.1.3", tgt: "NIS2", tgtCode: "NIS2-D.1", mtype: "partial"},    // Lieferanten → Supply Chain
 	{src: "TISAX", srcCode: "TISAX-2.1.4", tgt: "NIS2", tgtCode: "NIS2-E.8", mtype: "partial"},    // Mobiles Arbeiten → Netzwerksicherheit
-}
-
-// SeedTISAXNIS2Mappings seeds TISAX ↔ NIS2 bidirectional mappings.
-// Per ENX expert opinion, TISAX covers NIS2 Art. 21 controls but NOT Art. 23 reporting.
-func (s *Service) SeedTISAXNIS2Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "TISAX", "NIS2", tisaxNIS2Mappings)
 }
 
 // ── ISO 27017 ↔ ISO 27001:2022 mappings ──────────────────────────────────────
@@ -864,11 +705,6 @@ var iso27017ISO27001Mappings = []frameworkPair{
 	{src: "ISO27017", srcCode: "27017-CLD.12.4.5", tgt: "ISO27001", tgtCode: "A.8.16", mtype: "equivalent"}, // Cloud monitoring
 }
 
-// SeedISO27017ISO27001Mappings seeds ISO 27017 ↔ ISO 27001:2022 bidirectional mappings.
-func (s *Service) SeedISO27017ISO27001Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "ISO27017", "ISO27001", iso27017ISO27001Mappings)
-}
-
 // ── ISO 27018 ↔ ISO 27001:2022 mappings ──────────────────────────────────────
 // ISO 27018 extends ISO 27001 with PII-processor-specific controls for cloud.
 
@@ -891,11 +727,6 @@ var iso27018ISO27001Mappings = []frameworkPair{
 	{src: "ISO27018", srcCode: "27018-A.8.2", tgt: "ISO27001", tgtCode: "A.5.35", mtype: "equivalent"}, // Compliance audit
 }
 
-// SeedISO27018ISO27001Mappings seeds ISO 27018 ↔ ISO 27001:2022 bidirectional mappings.
-func (s *Service) SeedISO27018ISO27001Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "ISO27018", "ISO27001", iso27018ISO27001Mappings)
-}
-
 // ── ISO 27017 ↔ NIS2 mappings ─────────────────────────────────────────────────
 
 var iso27017NIS2Mappings = []frameworkPair{
@@ -906,11 +737,6 @@ var iso27017NIS2Mappings = []frameworkPair{
 	{src: "ISO27017", srcCode: "27017-13.1.3", tgt: "NIS2", tgtCode: "NIS2-E.8", mtype: "equivalent"}, // Network segregation → Netzwerk
 	{src: "ISO27017", srcCode: "27017-15.1.1", tgt: "NIS2", tgtCode: "NIS2-D.1", mtype: "equivalent"}, // Supplier → Lieferkette
 	{src: "ISO27017", srcCode: "27017-CLD.6.3.1", tgt: "NIS2", tgtCode: "NIS2-A.1", mtype: "partial"}, // Shared responsibility → Governance
-}
-
-// SeedISO27017NIS2Mappings seeds ISO 27017 ↔ NIS2 bidirectional mappings.
-func (s *Service) SeedISO27017NIS2Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "ISO27017", "NIS2", iso27017NIS2Mappings)
 }
 
 // ── ISO 27017 ↔ BSI C5:2026 ───────────────────────────────────────────────────
@@ -926,7 +752,7 @@ var iso27017C5Mappings = []frameworkPair{
 	// Access control (IAM)
 	{src: "ISO27017", srcCode: "27017-9.1.2", tgt: "C5", tgtCode: "C5-IAM-01", mtype: "equivalent"}, // Access control policy → IAM policy
 	{src: "ISO27017", srcCode: "27017-9.1.2", tgt: "C5", tgtCode: "C5-IAM-02", mtype: "partial"},    // Access management → rights assignment
-	{src: "ISO27017", srcCode: "27017-9.4.1", tgt: "C5", tgtCode: "C5-IAM-04", mtype: "equivalent"}, // Access restriction → rights withdrawal
+	{src: "ISO27017", srcCode: "27017-9.2.1", tgt: "C5", tgtCode: "C5-IAM-04", mtype: "equivalent"}, // User (de-)registration → rights withdrawal
 	// Cryptography
 	{src: "ISO27017", srcCode: "27017-10.1.1", tgt: "C5", tgtCode: "C5-CRY-04", mtype: "equivalent"}, // Encryption policy → transport encryption
 	{src: "ISO27017", srcCode: "27017-10.1.1", tgt: "C5", tgtCode: "C5-CRY-05", mtype: "equivalent"}, // Encryption → at-rest encryption
@@ -956,11 +782,6 @@ var iso27017C5Mappings = []frameworkPair{
 	{src: "ISO27017", srcCode: "27017-11.2.7", tgt: "C5", tgtCode: "C5-AM-07", mtype: "equivalent"}, // Storage media disposal → hardware disposal
 }
 
-// SeedISO27017C5Mappings seeds ISO 27017 ↔ BSI C5:2026 bidirectional mappings.
-func (s *Service) SeedISO27017C5Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "ISO27017", "C5", iso27017C5Mappings)
-}
-
 // ── ISO 27018 ↔ DSGVO-TOM ────────────────────────────────────────────────────
 // Source: DSK (Datenschutzkonferenz) Orientierungshilfe Auftragsverarbeitung;
 // ISO 27018 was designed as the cloud PII-processor complement to DSGVO Art. 28/32.
@@ -987,11 +808,6 @@ var iso27018DsgvoTOMMappings = []frameworkPair{
 	{src: "ISO27018", srcCode: "27018-A.8.2", tgt: "DSGVO-TOM", tgtCode: "TOM-13", mtype: "equivalent"}, // Compliance audit → Überprüfungsverfahren
 }
 
-// SeedISO27018DsgvoTOMMappings seeds ISO 27018 ↔ DSGVO-TOM bidirectional mappings.
-func (s *Service) SeedISO27018DsgvoTOMMappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "ISO27018", "DSGVO-TOM", iso27018DsgvoTOMMappings)
-}
-
 // ── DSGVO-TOM ↔ ISO 27001:2022 ───────────────────────────────────────────────
 // Source: DSK Orientierungshilfe + ISO 27701 Annex E which links TOM categories
 // to ISO 27001 Annex A controls; confirmed by BSI IT-Sicherheitsgesetz commentary.
@@ -1014,11 +830,6 @@ var dsgvoTOMISO27001Mappings = []frameworkPair{
 	{src: "DSGVO-TOM", srcCode: "TOM-11", tgt: "ISO27001", tgtCode: "A.8.17", mtype: "equivalent"}, // Integrität → clock synchronisation / integrity
 	{src: "DSGVO-TOM", srcCode: "TOM-12", tgt: "ISO27001", tgtCode: "A.5.30", mtype: "equivalent"}, // Wiederherstellung → IKT readiness for BCM
 	{src: "DSGVO-TOM", srcCode: "TOM-13", tgt: "ISO27001", tgtCode: "A.5.35", mtype: "equivalent"}, // Überprüfungsverfahren → IS review by management
-}
-
-// SeedDsgvoTOMISO27001Mappings seeds DSGVO-TOM ↔ ISO 27001:2022 bidirectional mappings.
-func (s *Service) SeedDsgvoTOMISO27001Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "DSGVO-TOM", "ISO27001", dsgvoTOMISO27001Mappings)
 }
 
 // ── TISAX ↔ ISO 27001:2022 ────────────────────────────────────────────────────
@@ -1096,13 +907,6 @@ var tisaxISO27001Mappings = []frameworkPair{
 	{src: "TISAX", srcCode: "TISAX-14.1.3", tgt: "ISO27001", tgtCode: "A.5.36", mtype: "equivalent"}, // TISAX assessment → compliance with policies
 }
 
-// SeedTISAXISO27001Mappings seeds TISAX ↔ ISO 27001:2022 bidirectional mappings.
-// Source: VDA ISA 6.0 (2022) cross-reference table — the VDA ISA reference column
-// links each TISAX clause to the corresponding ISO 27001:2022 Annex A control.
-func (s *Service) SeedTISAXISO27001Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "TISAX", "ISO27001", tisaxISO27001Mappings)
-}
-
 // ── BSI IT-Grundschutz ↔ DORA ────────────────────────────────────────────────
 // Source: BaFin DORA-Merkblatt + BSI-Standard 200-2 cross-reference.
 // German financial sector regulators accept BSI IT-GS certification as partial
@@ -1110,36 +914,23 @@ func (s *Service) SeedTISAXISO27001Mappings(ctx context.Context, orgID string) e
 
 var bsiDORAMappings = []frameworkPair{
 	// DORA Art. 5-8: ICT Risk Management Framework
-	{src: "BSI", srcCode: "BSI-ISMS.1", tgt: "DORA", tgtCode: "DORA-1.1", mtype: "equivalent"},    // ISMS governance → ICT risk framework
-	{src: "BSI", srcCode: "BSI-ORP.1", tgt: "DORA", tgtCode: "DORA-1.2", mtype: "equivalent"},     // IS organisation → ICT governance
-	{src: "BSI", srcCode: "BSI-ORP.4", tgt: "DORA", tgtCode: "DORA-1.2", mtype: "partial"},        // IAM → ICT governance
-	{src: "BSI", srcCode: "BSI-DER.1", tgt: "DORA", tgtCode: "DORA-1.3", mtype: "partial"},        // Detection → threat intelligence
-	{src: "BSI", srcCode: "BSI-OPS.1.1.5", tgt: "DORA", tgtCode: "DORA-1.3", mtype: "partial"},    // Logging → threat intelligence feed
-	{src: "BSI", srcCode: "BSI-OPS.1.1.2", tgt: "DORA", tgtCode: "DORA-1.4", mtype: "partial"},    // Patch management → ICT protection measures
-	{src: "BSI", srcCode: "BSI-NET.1.1", tgt: "DORA", tgtCode: "DORA-1.4", mtype: "partial"},      // Network architecture → ICT protection
-	{src: "BSI", srcCode: "BSI-CON.1", tgt: "DORA", tgtCode: "DORA-1.4", mtype: "partial"},        // Crypto concept → ICT protection measures
-	{src: "BSI", srcCode: "BSI-BCM.1", tgt: "DORA", tgtCode: "DORA-1.4", mtype: "partial"},        // BCM → ICT protection/recovery
-	{src: "BSI", srcCode: "BSI-CON.3", tgt: "DORA", tgtCode: "DORA-1.4", mtype: "partial"},        // Backup → ICT protection measures
-	{src: "BSI", srcCode: "BSI-OPS.1.1.5", tgt: "DORA", tgtCode: "DORA-1.5", mtype: "equivalent"}, // Logging → ICT detection/monitoring
-	{src: "BSI", srcCode: "BSI-DER.1", tgt: "DORA", tgtCode: "DORA-1.5", mtype: "equivalent"},     // Detection → ICT detection
+	{src: "BSI", srcCode: "BSI-ISMS.1.A6", tgt: "DORA", tgtCode: "DORA-1.1", mtype: "equivalent"},    // ISMS governance → ICT risk framework
+	{src: "BSI", srcCode: "BSI-ISMS.1.A1", tgt: "DORA", tgtCode: "DORA-1.2", mtype: "equivalent"},    // IS organisation → ICT governance
+	{src: "BSI", srcCode: "BSI-OPS.1.1.2.A1", tgt: "DORA", tgtCode: "DORA-1.4", mtype: "partial"},    // Patch management → ICT protection measures
+	{src: "BSI", srcCode: "BSI-NET.1.1.A1", tgt: "DORA", tgtCode: "DORA-1.4", mtype: "partial"},      // Network architecture → ICT protection
+	{src: "BSI", srcCode: "BSI-CON.1.A1", tgt: "DORA", tgtCode: "DORA-1.4", mtype: "partial"},        // Crypto concept → ICT protection measures
+	{src: "BSI", srcCode: "BSI-CON.3.A1", tgt: "DORA", tgtCode: "DORA-1.4", mtype: "partial"},        // Backup → ICT protection measures
+	{src: "BSI", srcCode: "BSI-OPS.1.1.5.A1", tgt: "DORA", tgtCode: "DORA-1.5", mtype: "equivalent"}, // Logging → ICT detection/monitoring
+	{src: "BSI", srcCode: "BSI-DER.1.A1", tgt: "DORA", tgtCode: "DORA-1.5", mtype: "equivalent"},     // Detection → ICT detection
 	// DORA Art. 17-23: ICT Incident Management
-	{src: "BSI", srcCode: "BSI-DER.2.1", tgt: "DORA", tgtCode: "DORA-2.1", mtype: "equivalent"}, // Incident handling → ICT incident management
-	{src: "BSI", srcCode: "BSI-DER.2.2", tgt: "DORA", tgtCode: "DORA-2.2", mtype: "partial"},    // IT forensics → ICT incident classification
-	{src: "BSI", srcCode: "BSI-DER.2.1", tgt: "DORA", tgtCode: "DORA-2.3", mtype: "partial"},    // Incident handling → major incident reporting
+	{src: "BSI", srcCode: "BSI-DER.2.1.A1", tgt: "DORA", tgtCode: "DORA-2.1", mtype: "equivalent"}, // Incident handling → ICT incident management
+	{src: "BSI", srcCode: "BSI-DER.2.1.A1", tgt: "DORA", tgtCode: "DORA-2.3", mtype: "partial"},    // Incident handling → major incident reporting
 	// DORA Art. 24-27: DORA Testing
-	{src: "BSI", srcCode: "BSI-DER.3.1", tgt: "DORA", tgtCode: "DORA-3.1", mtype: "equivalent"}, // Revisions/audits → DORA ICT testing
-	{src: "BSI", srcCode: "BSI-DER.3.2", tgt: "DORA", tgtCode: "DORA-3.2", mtype: "equivalent"}, // Penetration tests → TLPT
+	{src: "BSI", srcCode: "BSI-DER.3.2.A1", tgt: "DORA", tgtCode: "DORA-3.1", mtype: "equivalent"}, // Revisions/audits → DORA ICT testing
+	{src: "BSI", srcCode: "BSI-DER.3.2.A1", tgt: "DORA", tgtCode: "DORA-3.2", mtype: "equivalent"}, // Penetration tests → TLPT
 	// DORA Art. 28-44: Third-Party ICT Risk
-	{src: "BSI", srcCode: "BSI-OPS.2.3", tgt: "DORA", tgtCode: "DORA-4.1", mtype: "equivalent"}, // IT service provider mgmt → TPICT management
-	{src: "BSI", srcCode: "BSI-OPS.2.4", tgt: "DORA", tgtCode: "DORA-4.1", mtype: "partial"},    // Remote access to IT systems → TPICT
-	{src: "BSI", srcCode: "BSI-OPS.2.3", tgt: "DORA", tgtCode: "DORA-4.2", mtype: "partial"},    // IT service provider → TPICT contractual requirements
-	{src: "BSI", srcCode: "BSI-INF.1", tgt: "DORA", tgtCode: "DORA-1.4", mtype: "partial"},      // Building/infrastructure → ICT physical protection
-}
-
-// SeedBSIDORAMappings seeds BSI IT-Grundschutz ↔ DORA bidirectional mappings.
-// Accepted by BaFin as partial DORA evidence under BSI IT-GS-Zertifizierung.
-func (s *Service) SeedBSIDORAMappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "BSI", "DORA", bsiDORAMappings)
+	{src: "BSI", srcCode: "BSI-OPS.2.4.A1", tgt: "DORA", tgtCode: "DORA-4.1", mtype: "partial"}, // Remote access to IT systems → TPICT
+	{src: "BSI", srcCode: "BSI-INF.1.A1", tgt: "DORA", tgtCode: "DORA-1.4", mtype: "partial"},   // Building/infrastructure → ICT physical protection
 }
 
 // ── ISO 27017 ↔ BSI IT-Grundschutz ───────────────────────────────────────────
@@ -1149,27 +940,19 @@ func (s *Service) SeedBSIDORAMappings(ctx context.Context, orgID string) error {
 // mapping based on the BSI C5:2026 intermediate layer.
 
 var iso27017BSIMappings = []frameworkPair{
-	{src: "ISO27017", srcCode: "27017-CLD.6.3.1", tgt: "BSI", tgtCode: "BSI-OPS.2.3", mtype: "equivalent"}, // Shared responsibility → IT-Service-Provider
-	{src: "ISO27017", srcCode: "27017-CLD.6.3.1", tgt: "BSI", tgtCode: "BSI-ORP.1", mtype: "partial"},      // Shared roles → IS organisation
-	{src: "ISO27017", srcCode: "27017-9.1.2", tgt: "BSI", tgtCode: "BSI-ORP.4", mtype: "equivalent"},       // Access control → IAM
-	{src: "ISO27017", srcCode: "27017-9.4.1", tgt: "BSI", tgtCode: "BSI-ORP.4", mtype: "partial"},          // Access restriction → IAM
-	{src: "ISO27017", srcCode: "27017-10.1.1", tgt: "BSI", tgtCode: "BSI-CON.1", mtype: "equivalent"},      // Encryption policy → crypto concept
-	{src: "ISO27017", srcCode: "27017-10.1.2", tgt: "BSI", tgtCode: "BSI-CON.1", mtype: "partial"},         // Key management → crypto concept
-	{src: "ISO27017", srcCode: "27017-12.1.3", tgt: "BSI", tgtCode: "BSI-OPS.1.1.2", mtype: "partial"},     // Capacity management → operations
-	{src: "ISO27017", srcCode: "27017-12.4.1", tgt: "BSI", tgtCode: "BSI-OPS.1.1.5", mtype: "equivalent"},  // Event logging → logging/monitoring
-	{src: "ISO27017", srcCode: "27017-12.6.1", tgt: "BSI", tgtCode: "BSI-OPS.1.1.2", mtype: "equivalent"},  // Vulnerability mgmt → patch management
-	{src: "ISO27017", srcCode: "27017-13.1.3", tgt: "BSI", tgtCode: "BSI-NET.1.1", mtype: "equivalent"},    // Network segregation → network architecture
-	{src: "ISO27017", srcCode: "27017-15.1.1", tgt: "BSI", tgtCode: "BSI-OPS.2.3", mtype: "equivalent"},    // Supplier relationships → IT-Service-Provider
-	{src: "ISO27017", srcCode: "27017-15.2.1", tgt: "BSI", tgtCode: "BSI-OPS.2.3", mtype: "partial"},       // Supplier monitoring → IT-Service-Provider
-	{src: "ISO27017", srcCode: "27017-CLD.9.5.1", tgt: "BSI", tgtCode: "BSI-SYS.1.6", mtype: "equivalent"}, // VM segregation → virtualisation security
-	{src: "ISO27017", srcCode: "27017-CLD.9.5.2", tgt: "BSI", tgtCode: "BSI-SYS.1.6", mtype: "partial"},    // VM hardening → virtualisation security
-	{src: "ISO27017", srcCode: "27017-CLD.12.4.5", tgt: "BSI", tgtCode: "BSI-DER.1", mtype: "equivalent"},  // Cloud monitoring → detection
-	{src: "ISO27017", srcCode: "27017-CLD.12.4.5", tgt: "BSI", tgtCode: "BSI-OPS.1.1.5", mtype: "partial"}, // Cloud monitoring → logging
-}
-
-// SeedISO27017BSIMappings seeds ISO 27017 ↔ BSI IT-Grundschutz bidirectional mappings.
-func (s *Service) SeedISO27017BSIMappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "ISO27017", "BSI", iso27017BSIMappings)
+	{src: "ISO27017", srcCode: "27017-CLD.6.3.1", tgt: "BSI", tgtCode: "BSI-OPS.2.3.A1", mtype: "equivalent"}, // Shared responsibility → IT-Service-Provider
+	{src: "ISO27017", srcCode: "27017-CLD.6.3.1", tgt: "BSI", tgtCode: "BSI-ORP.1.A1", mtype: "partial"},      // Shared roles → IS organisation
+	{src: "ISO27017", srcCode: "27017-9.1.2", tgt: "BSI", tgtCode: "BSI-ORP.4.A1", mtype: "equivalent"},       // Access control → IAM
+	{src: "ISO27017", srcCode: "27017-9.2.1", tgt: "BSI", tgtCode: "BSI-ORP.4.A2", mtype: "partial"},          // User (de-)registration → rights lifecycle
+	{src: "ISO27017", srcCode: "27017-10.1.1", tgt: "BSI", tgtCode: "BSI-CON.1.A1", mtype: "equivalent"},      // Encryption policy → crypto concept
+	{src: "ISO27017", srcCode: "27017-10.1.2", tgt: "BSI", tgtCode: "BSI-CON.1.A1", mtype: "partial"},         // Key management → crypto concept
+	{src: "ISO27017", srcCode: "27017-12.4.1", tgt: "BSI", tgtCode: "BSI-OPS.1.1.5.A1", mtype: "equivalent"},  // Event logging → logging/monitoring
+	{src: "ISO27017", srcCode: "27017-13.1.3", tgt: "BSI", tgtCode: "BSI-NET.1.1.A1", mtype: "equivalent"},    // Network segregation → network architecture
+	{src: "ISO27017", srcCode: "27017-15.1.1", tgt: "BSI", tgtCode: "BSI-OPS.2.4.A1", mtype: "equivalent"},    // Supplier relationships → IT-Service-Provider
+	{src: "ISO27017", srcCode: "27017-CLD.9.5.1", tgt: "BSI", tgtCode: "BSI-SYS.1.5.A1", mtype: "equivalent"}, // VM segregation → virtualisation security
+	{src: "ISO27017", srcCode: "27017-CLD.9.5.2", tgt: "BSI", tgtCode: "BSI-SYS.1.5.A2", mtype: "partial"},    // VM hardening → virtualisation security
+	{src: "ISO27017", srcCode: "27017-CLD.12.4.5", tgt: "BSI", tgtCode: "BSI-DER.1.A1", mtype: "equivalent"},  // Cloud monitoring → detection
+	{src: "ISO27017", srcCode: "27017-CLD.12.4.5", tgt: "BSI", tgtCode: "BSI-OPS.1.1.5.A1", mtype: "partial"}, // Cloud monitoring → logging
 }
 
 // ── ISO 27018 ↔ BSI C5:2026 ───────────────────────────────────────────────────
@@ -1203,11 +986,6 @@ var iso27018C5Mappings = []frameworkPair{
 	{src: "ISO27018", srcCode: "27018-A.8.2", tgt: "C5", tgtCode: "C5-COM-03", mtype: "equivalent"}, // Compliance audit → internal ISMS audits
 }
 
-// SeedISO27018C5Mappings seeds ISO 27018 ↔ BSI C5:2026 bidirectional mappings.
-func (s *Service) SeedISO27018C5Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "ISO27018", "C5", iso27018C5Mappings)
-}
-
 // ── ISO 27017 ↔ DORA ─────────────────────────────────────────────────────────
 // Source: DORA Art. 28 TPICT (Third-Party ICT Risk) explicitly references cloud
 // security standards including ISO 27017. The EBA/ESMA/EIOPA joint RTS on TPICT
@@ -1226,11 +1004,6 @@ var iso27017DORAMappings = []frameworkPair{
 	{src: "ISO27017", srcCode: "27017-CLD.12.4.5", tgt: "DORA", tgtCode: "DORA-1.5", mtype: "partial"}, // Cloud monitoring → ICT detection
 }
 
-// SeedISO27017DORAMappings seeds ISO 27017 ↔ DORA bidirectional mappings.
-func (s *Service) SeedISO27017DORAMappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "ISO27017", "DORA", iso27017DORAMappings)
-}
-
 // ── ISO 27017 ↔ KRITIS-DachG ─────────────────────────────────────────────────
 // Source: KRITIS-DachG §12 (Sicherheitsmaßnahmen) + §14 (Outsourcing/Cloud).
 // §14 Abs. 3 KRITIS-DachG explicitly allows cloud security standards including
@@ -1246,11 +1019,6 @@ var iso27017KRITISMappings = []frameworkPair{
 	{src: "ISO27017", srcCode: "27017-CLD.9.5.1", tgt: "KRITIS", tgtCode: "KRITIS-DG.12", mtype: "partial"},   // VM segregation → network/environment security
 	{src: "ISO27017", srcCode: "27017-10.1.1", tgt: "KRITIS", tgtCode: "KRITIS-DG.11", mtype: "equivalent"},   // Encryption → cryptography
 	{src: "ISO27017", srcCode: "27017-10.1.2", tgt: "KRITIS", tgtCode: "KRITIS-DG.11", mtype: "partial"},      // Key management → cryptography
-}
-
-// SeedISO27017KRITISMappings seeds ISO 27017 ↔ KRITIS-DachG bidirectional mappings.
-func (s *Service) SeedISO27017KRITISMappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "ISO27017", "KRITIS", iso27017KRITISMappings)
 }
 
 // ── ISO 42001 ↔ NIS2 ─────────────────────────────────────────────────────────
@@ -1271,11 +1039,6 @@ var iso42001NIS2Mappings = []frameworkPair{
 	{src: "ISO42001", srcCode: "42001-A3.1", tgt: "NIS2", tgtCode: "NIS2-A.3", mtype: "partial"},   // Risk assessment procedure → risk management
 	{src: "ISO42001", srcCode: "42001-A4.1", tgt: "NIS2", tgtCode: "NIS2-E.1", mtype: "partial"},   // AI design/spec → network/IS security
 	{src: "ISO42001", srcCode: "42001-A5.1", tgt: "NIS2", tgtCode: "NIS2-A.3", mtype: "partial"},   // Training data requirements → risk assessment
-}
-
-// SeedISO42001NIS2Mappings seeds ISO 42001 ↔ NIS2 bidirectional mappings.
-func (s *Service) SeedISO42001NIS2Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "ISO42001", "NIS2", iso42001NIS2Mappings)
 }
 
 // ── CRA ↔ BSI C5:2026 ────────────────────────────────────────────────────────
@@ -1319,11 +1082,6 @@ var craC5Mappings = []frameworkPair{
 	{src: "CRA", srcCode: "CRA-4.1", tgt: "C5", tgtCode: "C5-PSS-01", mtype: "equivalent"}, // User information guide → customer security recommendations
 }
 
-// SeedCRAC5Mappings seeds CRA ↔ BSI C5:2026 bidirectional mappings.
-func (s *Service) SeedCRAC5Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "CRA", "C5", craC5Mappings)
-}
-
 // ── CRA ↔ BSI IT-Grundschutz ─────────────────────────────────────────────────
 // Source: BSI TR-03183 "Cyber Resilience Requirements for Manufacturers and
 // Products" (CRA guidance for German market), Module H cross-reference table.
@@ -1331,32 +1089,19 @@ func (s *Service) SeedCRAC5Mappings(ctx context.Context, orgID string) error {
 
 var craBSIMappings = []frameworkPair{
 	// CRA-1.x: Product security requirements
-	{src: "CRA", srcCode: "CRA-1.1", tgt: "BSI", tgtCode: "BSI-CON.8", mtype: "equivalent"},      // Security by design → software development
-	{src: "CRA", srcCode: "CRA-1.2", tgt: "BSI", tgtCode: "BSI-ISMS.1", mtype: "equivalent"},     // Risk assessment → ISMS governance
-	{src: "CRA", srcCode: "CRA-1.3", tgt: "BSI", tgtCode: "BSI-DER.2.1", mtype: "partial"},       // PSIRT → incident handling
-	{src: "CRA", srcCode: "CRA-1.4", tgt: "BSI", tgtCode: "BSI-OPS.1.1.2", mtype: "partial"},     // SBOM → patch/asset management
-	{src: "CRA", srcCode: "CRA-1.5", tgt: "BSI", tgtCode: "BSI-SYS.1.1", mtype: "partial"},       // Secure defaults → server hardening
-	{src: "CRA", srcCode: "CRA-1.5", tgt: "BSI", tgtCode: "BSI-OPS.1.1.6", mtype: "partial"},     // Secure defaults → software release & integrity
-	{src: "CRA", srcCode: "CRA-1.6", tgt: "BSI", tgtCode: "BSI-OPS.1.1.2", mtype: "equivalent"},  // Security updates → patch management
-	{src: "CRA", srcCode: "CRA-1.7", tgt: "BSI", tgtCode: "BSI-OPS.1.1.2", mtype: "partial"},     // Known vuln protection → patch management
-	{src: "CRA", srcCode: "CRA-1.8", tgt: "BSI", tgtCode: "BSI-ORP.4", mtype: "equivalent"},      // Authentication controls → IAM
-	{src: "CRA", srcCode: "CRA-1.9", tgt: "BSI", tgtCode: "BSI-CON.1", mtype: "equivalent"},      // Encryption → crypto concept
-	{src: "CRA", srcCode: "CRA-1.10", tgt: "BSI", tgtCode: "BSI-OPS.1.1.5", mtype: "equivalent"}, // Logging → logging/monitoring
+	{src: "CRA", srcCode: "CRA-1.1", tgt: "BSI", tgtCode: "BSI-CON.8.A1", mtype: "equivalent"},      // Security by design → software development
+	{src: "CRA", srcCode: "CRA-1.2", tgt: "BSI", tgtCode: "BSI-ISMS.1.A6", mtype: "equivalent"},     // Risk assessment → ISMS governance
+	{src: "CRA", srcCode: "CRA-1.3", tgt: "BSI", tgtCode: "BSI-DER.2.1.A1", mtype: "partial"},       // PSIRT → incident handling
+	{src: "CRA", srcCode: "CRA-1.5", tgt: "BSI", tgtCode: "BSI-SYS.1.1.A1", mtype: "partial"},       // Secure defaults → server hardening
+	{src: "CRA", srcCode: "CRA-1.9", tgt: "BSI", tgtCode: "BSI-CON.1.A2", mtype: "equivalent"},      // Encryption → crypto concept
+	{src: "CRA", srcCode: "CRA-1.10", tgt: "BSI", tgtCode: "BSI-OPS.1.1.5.A1", mtype: "equivalent"}, // Logging → logging/monitoring
 	// CRA-2.x: Vulnerability handling
-	{src: "CRA", srcCode: "CRA-2.1", tgt: "BSI", tgtCode: "BSI-DER.2.1", mtype: "partial"}, // ENISA reporting → incident handling
-	{src: "CRA", srcCode: "CRA-2.2", tgt: "BSI", tgtCode: "BSI-DER.2.1", mtype: "partial"}, // VDP → incident response process
-	{src: "CRA", srcCode: "CRA-2.3", tgt: "BSI", tgtCode: "BSI-DER.2.2", mtype: "partial"}, // CVD → IT forensics / remediation
+	{src: "CRA", srcCode: "CRA-2.1", tgt: "BSI", tgtCode: "BSI-DER.2.1.A1", mtype: "partial"}, // ENISA reporting → incident handling
 	// CRA-3.x: Technical measures
-	{src: "CRA", srcCode: "CRA-3.1", tgt: "BSI", tgtCode: "BSI-CON.8", mtype: "equivalent"},   // Secure SDLC → software development
-	{src: "CRA", srcCode: "CRA-3.2", tgt: "BSI", tgtCode: "BSI-DER.3.2", mtype: "equivalent"}, // Penetration testing → penetration tests
-	{src: "CRA", srcCode: "CRA-3.3", tgt: "BSI", tgtCode: "BSI-OPS.1.1.2", mtype: "partial"},  // Config management → operations/hardening
-	{src: "CRA", srcCode: "CRA-3.4", tgt: "BSI", tgtCode: "BSI-SYS.1.1", mtype: "partial"},    // Exploit mitigation → server security
-}
-
-// SeedCRABSIMappings seeds CRA ↔ BSI IT-Grundschutz bidirectional mappings.
-// Based on BSI TR-03183 Module H cross-reference table.
-func (s *Service) SeedCRABSIMappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "CRA", "BSI", craBSIMappings)
+	{src: "CRA", srcCode: "CRA-3.1", tgt: "BSI", tgtCode: "BSI-CON.8.A1", mtype: "equivalent"},   // Secure SDLC → software development
+	{src: "CRA", srcCode: "CRA-3.1", tgt: "BSI", tgtCode: "BSI-CON.8.A2", mtype: "partial"},      // Security testing in SDLC → Sicherheitstests
+	{src: "CRA", srcCode: "CRA-3.2", tgt: "BSI", tgtCode: "BSI-DER.3.2.A1", mtype: "equivalent"}, // Penetration testing → penetration tests
+	{src: "CRA", srcCode: "CRA-3.3", tgt: "BSI", tgtCode: "BSI-OPS.1.1.2.A2", mtype: "partial"},  // Config management → operations/hardening
 }
 
 // ── TISAX ↔ BSI C5:2026 ──────────────────────────────────────────────────────
@@ -1404,11 +1149,6 @@ var tisaxC5Mappings = []frameworkPair{
 	{src: "TISAX", srcCode: "TISAX-13.1.1", tgt: "C5", tgtCode: "C5-BCM-01", mtype: "equivalent"}, // BCM planning → BCM
 }
 
-// SeedTISAXC5Mappings seeds TISAX ↔ BSI C5:2026 bidirectional mappings.
-func (s *Service) SeedTISAXC5Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "TISAX", "C5", tisaxC5Mappings)
-}
-
 // ── EU AI Act ↔ NIS2 ─────────────────────────────────────────────────────────
 // Source: ENISA TIG V1.0 Section 4.3 + ENISA "AI Cybersecurity Challenges"
 // report. AI systems operated by NIS2 essential/important entities must meet
@@ -1416,22 +1156,17 @@ func (s *Service) SeedTISAXC5Mappings(ctx context.Context, orgID string) error {
 // The overlap is explicit in Recital 79 NIS2 and EU AI Act Art. 9/17.
 
 var euAIActNIS2Mappings = []frameworkPair{
-	{src: "AIACT", srcCode: "AIACT-1.1", tgt: "NIS2", tgtCode: "NIS2-A.3", mtype: "equivalent"}, // AI risk management → NIS2 risk management
-	{src: "AIACT", srcCode: "AIACT-1.2", tgt: "NIS2", tgtCode: "NIS2-A.3", mtype: "partial"},    // Risk assessment process → NIS2 risk analysis
-	{src: "AIACT", srcCode: "AIACT-2.1", tgt: "NIS2", tgtCode: "NIS2-A.3", mtype: "partial"},    // Training data requirements → risk management
-	{src: "AIACT", srcCode: "AIACT-3.1", tgt: "NIS2", tgtCode: "NIS2-F.2", mtype: "partial"},    // Technical documentation → policies/procedures
-	{src: "AIACT", srcCode: "AIACT-4.1", tgt: "NIS2", tgtCode: "NIS2-E.3", mtype: "equivalent"}, // AI logging → monitoring/detection
-	{src: "AIACT", srcCode: "AIACT-5.1", tgt: "NIS2", tgtCode: "NIS2-A.1", mtype: "partial"},    // Transparency → governance
-	{src: "AIACT", srcCode: "AIACT-6.1", tgt: "NIS2", tgtCode: "NIS2-A.3", mtype: "partial"},    // Human oversight → risk treatment
-	{src: "AIACT", srcCode: "AIACT-9.1", tgt: "NIS2", tgtCode: "NIS2-A.1", mtype: "partial"},    // QMS → governance/policy
-	{src: "AIACT", srcCode: "AIACT-9.2", tgt: "NIS2", tgtCode: "NIS2-F.3", mtype: "equivalent"}, // Conformity assessment → effectiveness testing
-	{src: "AIACT", srcCode: "AIACT-12.1", tgt: "NIS2", tgtCode: "NIS2-G.2", mtype: "partial"},   // Deployer transparency → training/awareness
-	{src: "AIACT", srcCode: "AIACT-13.1", tgt: "NIS2", tgtCode: "NIS2-G.2", mtype: "partial"},   // Deepfake disclosure → awareness/training
-}
-
-// SeedEUAIActNIS2Mappings seeds EU AI Act ↔ NIS2 bidirectional mappings.
-func (s *Service) SeedEUAIActNIS2Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "EUAIACT", "NIS2", euAIActNIS2Mappings)
+	{src: "EUAIACT", srcCode: "AIACT-1.1", tgt: "NIS2", tgtCode: "NIS2-A.3", mtype: "equivalent"}, // AI risk management → NIS2 risk management
+	{src: "EUAIACT", srcCode: "AIACT-1.2", tgt: "NIS2", tgtCode: "NIS2-A.3", mtype: "partial"},    // Risk assessment process → NIS2 risk analysis
+	{src: "EUAIACT", srcCode: "AIACT-2.1", tgt: "NIS2", tgtCode: "NIS2-A.3", mtype: "partial"},    // Training data requirements → risk management
+	{src: "EUAIACT", srcCode: "AIACT-3.1", tgt: "NIS2", tgtCode: "NIS2-F.2", mtype: "partial"},    // Technical documentation → policies/procedures
+	{src: "EUAIACT", srcCode: "AIACT-4.1", tgt: "NIS2", tgtCode: "NIS2-E.3", mtype: "equivalent"}, // AI logging → monitoring/detection
+	{src: "EUAIACT", srcCode: "AIACT-5.1", tgt: "NIS2", tgtCode: "NIS2-A.1", mtype: "partial"},    // Transparency → governance
+	{src: "EUAIACT", srcCode: "AIACT-6.1", tgt: "NIS2", tgtCode: "NIS2-A.3", mtype: "partial"},    // Human oversight → risk treatment
+	{src: "EUAIACT", srcCode: "AIACT-9.1", tgt: "NIS2", tgtCode: "NIS2-A.1", mtype: "partial"},    // QMS → governance/policy
+	{src: "EUAIACT", srcCode: "AIACT-9.2", tgt: "NIS2", tgtCode: "NIS2-F.3", mtype: "equivalent"}, // Conformity assessment → effectiveness testing
+	{src: "EUAIACT", srcCode: "AIACT-12.1", tgt: "NIS2", tgtCode: "NIS2-G.2", mtype: "partial"},   // Deployer transparency → training/awareness
+	{src: "EUAIACT", srcCode: "AIACT-13.1", tgt: "NIS2", tgtCode: "NIS2-G.2", mtype: "partial"},   // Deepfake disclosure → awareness/training
 }
 
 // ── Helper: generic bidirectional seeder ─────────────────────────────────────
@@ -1442,38 +1177,6 @@ type frameworkPair struct {
 	tgt     string
 	tgtCode string
 	mtype   string
-}
-
-// seedBidirectionalMappings seeds pairs into the global ck_framework_control_mappings table
-// (text-based, system-wide reference — same as SeedGlobalControlMapping).
-// Returns early if either framework is not active for this org.
-func (s *Service) seedBidirectionalMappings(ctx context.Context, orgID, fwNameA, fwNameB string, pairs []frameworkPair) error {
-	fwA, err := s.repo.FindFrameworkByName(ctx, orgID, fwNameA)
-	if err != nil {
-		return fmt.Errorf("find framework %s: %w", fwNameA, err)
-	}
-	if fwA == nil {
-		return nil
-	}
-	fwB, err := s.repo.FindFrameworkByName(ctx, orgID, fwNameB)
-	if err != nil {
-		return fmt.Errorf("find framework %s: %w", fwNameB, err)
-	}
-	if fwB == nil {
-		return nil
-	}
-	return s.seedPairs(ctx, orgID, pairs)
-}
-
-// seedPairs writes a slice of frameworkPair entries into the global reference table.
-func (s *Service) seedPairs(_ context.Context, _ string, pairs []frameworkPair) error {
-	ctx := context.Background()
-	for _, p := range pairs {
-		if err := s.repo.SeedGlobalControlMapping(ctx, p.src, p.srcCode, p.tgt, p.tgtCode, p.mtype); err != nil {
-			log.Warn().Err(err).Str("src", p.srcCode).Str("tgt", p.tgtCode).Msg("seed mapping failed")
-		}
-	}
-	return nil
 }
 
 // ── Prerequisite Chains (ck_control_prerequisites) ───────────────────────────
@@ -1596,14 +1299,9 @@ var iso27001BSIMappings = []frameworkPair{
 	{src: "ISO27001", srcCode: "A.8.16", tgt: "BSI", tgtCode: "BSI-OPS.1.1.7.A1", mtype: "partial"},
 }
 
-// SeedISO27001BSIMappings seeds ISO 27001:2022 ↔ BSI IT-Grundschutz bidirectional mappings.
-func (s *Service) SeedISO27001BSIMappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "ISO27001", "BSI", iso27001BSIMappings)
-}
-
 // ── NIS2 ↔ BSI Anreicherung ──────────────────────────────────────────────────
 
-// nis2BSIExtendedMappings extends the existing nis2BSIMappings (7 base pairs) with full A–J coverage.
+// nis2BSIExtendedMappings extends the base nis2BSIMappings with full A–J coverage.
 var nis2BSIExtendedMappings = []frameworkPair{
 	// ── A — Governance / Sicherheitskonzept ──────────────────────────────────
 	{src: "NIS2", srcCode: "NIS2-A.2", tgt: "BSI", tgtCode: "BSI-ISMS.1.A1", mtype: "equivalent"},
@@ -1680,11 +1378,6 @@ var dsgvoTOMNIS2Mappings = []frameworkPair{
 	{src: "DSGVO-TOM", srcCode: "TOM-13", tgt: "NIS2", tgtCode: "NIS2-A.5", mtype: "equivalent"}, // Überprüfungsverfahren → Management-Review
 }
 
-// SeedDSGVOTOMNIS2Mappings seeds DSGVO-TOM ↔ NIS2 bidirectional mappings.
-func (s *Service) SeedDSGVOTOMNIS2Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "DSGVO-TOM", "NIS2", dsgvoTOMNIS2Mappings)
-}
-
 // ── DSGVO-TOM ↔ BSI ──────────────────────────────────────────────────────────
 
 var dsgvoTOMBSIMappings = []frameworkPair{
@@ -1701,11 +1394,6 @@ var dsgvoTOMBSIMappings = []frameworkPair{
 	{src: "DSGVO-TOM", srcCode: "TOM-10", tgt: "BSI", tgtCode: "BSI-CON.1.A1", mtype: "equivalent"},
 	{src: "DSGVO-TOM", srcCode: "TOM-12", tgt: "BSI", tgtCode: "BSI-BCM.2.A1", mtype: "equivalent"},
 	{src: "DSGVO-TOM", srcCode: "TOM-13", tgt: "BSI", tgtCode: "BSI-ISMS.1.A9", mtype: "equivalent"},
-}
-
-// SeedDSGVOTOMBSIMappings seeds DSGVO-TOM ↔ BSI IT-Grundschutz bidirectional mappings.
-func (s *Service) SeedDSGVOTOMBSIMappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "DSGVO-TOM", "BSI", dsgvoTOMBSIMappings)
 }
 
 // ── CIS Controls v8 ↔ ISO 27001:2022 ─────────────────────────────────────────
@@ -1738,11 +1426,6 @@ var cisISO27001Mappings = []frameworkPair{
 	{src: "CIS", srcCode: "CIS-8.1", tgt: "ISO27001", tgtCode: "A.5.28", mtype: "partial"},
 }
 
-// SeedCISISO27001Mappings seeds CIS Controls v8 ↔ ISO 27001:2022 bidirectional mappings.
-func (s *Service) SeedCISISO27001Mappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "CIS", "ISO27001", cisISO27001Mappings)
-}
-
 // ── CIS Controls v8 ↔ BSI IT-Grundschutz ────────────────────────────────────
 
 var cisBSIMappings = []frameworkPair{
@@ -1766,11 +1449,6 @@ var cisBSIMappings = []frameworkPair{
 	{src: "CIS", srcCode: "CIS-16.1", tgt: "BSI", tgtCode: "BSI-CON.8.A1", mtype: "equivalent"},
 	{src: "CIS", srcCode: "CIS-17.1", tgt: "BSI", tgtCode: "BSI-DER.2.1.A1", mtype: "equivalent"},
 	{src: "CIS", srcCode: "CIS-18.1", tgt: "BSI", tgtCode: "BSI-DER.3.2.A1", mtype: "equivalent"},
-}
-
-// SeedCISBSIMappings seeds CIS Controls v8 ↔ BSI IT-Grundschutz bidirectional mappings.
-func (s *Service) SeedCISBSIMappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "CIS", "BSI", cisBSIMappings)
 }
 
 // ── TISAX ↔ BSI IT-Grundschutz ──────────────────────────────────────────────
@@ -1814,11 +1492,6 @@ var tisaxBSIMappings = []frameworkPair{
 	{src: "TISAX", srcCode: "TISAX-10.1.2", tgt: "BSI", tgtCode: "BSI-CON.8.A1", mtype: "partial"},
 }
 
-// SeedTISAXBSIMappings seeds TISAX ↔ BSI IT-Grundschutz bidirectional mappings.
-func (s *Service) SeedTISAXBSIMappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "TISAX", "BSI", tisaxBSIMappings)
-}
-
 // ── TISAX ↔ DSGVO-TOM ────────────────────────────────────────────────────────
 
 // tisaxDSGVOTOMMappings maps TISAX controls to DSGVO Art. 32 TOMs.
@@ -1837,11 +1510,6 @@ var tisaxDSGVOTOMMappings = []frameworkPair{
 	{src: "TISAX", srcCode: "TISAX-13.1.2", tgt: "DSGVO-TOM", tgtCode: "TOM-12", mtype: "equivalent"}, // BCM-Tests → Wiederherstellung
 	{src: "TISAX", srcCode: "TISAX-14.1.2", tgt: "DSGVO-TOM", tgtCode: "TOM-13", mtype: "partial"},    // Interne IS-Audits → Überprüfungsverfahren
 	{src: "TISAX", srcCode: "TISAX-4.1.3", tgt: "DSGVO-TOM", tgtCode: "TOM-9", mtype: "partial"},      // Klassifizierung von Informationen → Pseudonymisierung
-}
-
-// SeedTISAXDSGVOTOMMappings seeds TISAX ↔ DSGVO-TOM bidirectional mappings.
-func (s *Service) SeedTISAXDSGVOTOMMappings(ctx context.Context, orgID string) error {
-	return s.seedBidirectionalMappings(ctx, orgID, "TISAX", "DSGVO-TOM", tisaxDSGVOTOMMappings)
 }
 
 // SeedPrerequisiteChains idempotently inserts prerequisite relationships into
@@ -2014,25 +1682,18 @@ func buildPrerequisiteChains() []PrerequisiteEntry {
 
 		// ── BSI Grundschutz Baustein-Abhängigkeiten ───────────────────────
 		{
-			ControlFW: "BSI", ControlCode: "BSI-ORP.2",
-			PrereqFW: "BSI", PrereqCode: "BSI-ORP.1",
+			ControlFW: "BSI", ControlCode: "BSI-ORP.2.A3",
+			PrereqFW: "BSI", PrereqCode: "BSI-ORP.1.A1",
 			DependencyType: "required",
 			Rationale:      "Personal-Baustein setzt organisatorischen Rahmen voraus",
 			Source:         "BSI IT-Grundschutz Kompendium: ORP.1 als Basis-Baustein",
 		},
 		{
-			ControlFW: "BSI", ControlCode: "BSI-OPS.1.1.2",
-			PrereqFW: "BSI", PrereqCode: "BSI-ORP.1",
+			ControlFW: "BSI", ControlCode: "BSI-OPS.1.1.2.A1",
+			PrereqFW: "BSI", PrereqCode: "BSI-ORP.1.A1",
 			DependencyType: "required",
 			Rationale:      "IT-Administration setzt organisatorische Grundlage voraus",
 			Source:         "BSI IT-Grundschutz Kompendium S.47",
-		},
-		{
-			ControlFW: "BSI", ControlCode: "BSI-SYS.1.1",
-			PrereqFW: "BSI", PrereqCode: "BSI-ORP.2",
-			DependencyType: "recommended",
-			Rationale:      "Serversicherheit erfordert kompetentes Personal",
-			Source:         "BSI IT-Grundschutz Kompendium",
 		},
 
 		// ── Cross-Framework ───────────────────────────────────────────────
@@ -2052,9 +1713,9 @@ func buildPrerequisiteChains() []PrerequisiteEntry {
 		},
 		{
 			ControlFW: "ISO27001", ControlCode: "A.5.16",
-			PrereqFW: "BSI", PrereqCode: "BSI-ORP.2",
+			PrereqFW: "BSI", PrereqCode: "BSI-ORP.2.A5",
 			DependencyType: "recommended",
-			Rationale:      "ISO identity management requires BSI-ORP.2 personnel security concept",
+			Rationale:      "ISO identity management relies on BSI-ORP.2.A5 (rights withdrawn on leave or role change)",
 			Source:         "BSI IT-GS Kompendium: ORP.4",
 		},
 	}
@@ -2273,60 +1934,85 @@ func (s *Service) GetImplementationPath(ctx context.Context, orgID, frameworkID 
 
 // ── Mapping Registry (S79-9) ─────────────────────────────────────────────────
 
-// mappingRegistryEntry describes one bidirectional seeder that should run when
-// either of the two named frameworks is enabled for an org.
+// mappingRegistryEntry names one framework pair and the list that maps it.
 type mappingRegistryEntry struct {
-	fwA string // normalised (upper-case) framework name A
-	fwB string // normalised (upper-case) framework name B
-	fn  func(context.Context, string) error
+	fwA   string // framework name A as stored in ck_frameworks
+	fwB   string // framework name B
+	pairs []frameworkPair
 }
 
-// MappingRegistry returns the complete list of (fwA, fwB, seeder) triples.
-// EnableFramework iterates this registry instead of maintaining ad-hoc switch blocks.
-// Every Seed*Mappings function must appear here exactly once.
-func (s *Service) MappingRegistry() []mappingRegistryEntry {
+// mappingRegistry lists every cross-framework mapping list that is written into the global
+// table at API start (see globalMappingCatalogue). Until 2026-12-19 each entry was a per-org
+// seeder that only ran when one of its frameworks was enabled, so corrected pairs never reached
+// instances whose frameworks were already active. TestMappingCatalogue_CoversAllSources fails
+// if a []frameworkPair list is neither here nor in the start-up lists.
+func mappingRegistry() []mappingRegistryEntry {
 	return []mappingRegistryEntry{
-		// Core DACH pairs (always present)
-		{"TISAX", "ISO27001", s.SeedTISAXISO27001Mappings},
-		{"DSGVO-TOM", "ISO27001", s.SeedDsgvoTOMISO27001Mappings},
-		{"ISO27001", "BSI", s.SeedISO27001BSIMappings},
-		{"DSGVO-TOM", "NIS2", s.SeedDSGVOTOMNIS2Mappings},
-		{"DSGVO-TOM", "BSI", s.SeedDSGVOTOMBSIMappings},
-		{"CIS", "ISO27001", s.SeedCISISO27001Mappings},
-		{"CIS", "BSI", s.SeedCISBSIMappings},
-		{"TISAX", "BSI", s.SeedTISAXBSIMappings},
-		{"TISAX", "DSGVO-TOM", s.SeedTISAXDSGVOTOMMappings},
-		{"DORA", "ISO27001", s.SeedDORAMappingsFixed},
-		{"NIS2", "DORA", s.SeedNIS2DORAMappings},
-		{"NIS2", "BSI", s.SeedNIS2BSIMappings},
-		{"NIS2", "CIS", s.SeedNIS2CISMappings},
-		{"EUAIACT", "ISO42001", s.SeedEUAIActISO42001Mappings},
-		{"EUAIACT", "ISO27001", s.SeedEUAIActISO27001Mappings},
-		{"ISO42001", "ISO27001", s.SeedISO42001ISO27001Mappings},
-		{"ISO27017", "ISO27001", s.SeedISO27017ISO27001Mappings},
-		{"ISO27017", "C5", s.SeedISO27017C5Mappings},
-		{"ISO27017", "BSI", s.SeedISO27017BSIMappings},
-		{"ISO27018", "ISO27001", s.SeedISO27018ISO27001Mappings},
-		{"ISO27018", "DSGVO-TOM", s.SeedISO27018DsgvoTOMMappings},
-		{"ISO27018", "C5", s.SeedISO27018C5Mappings},
-		// CRA — bundles ISO27001 + NIS2 pairs in one call
-		{"CRA", "ISO27001", s.SeedCRAMappings},
-		// Previously unwired pairs — these are the 19 dead seeders fixed by S79-9
-		{"PREN18286", "EUAIACT", s.SeedPREN18286EUAIActMappings},
-		{"KRITIS", "DORA", s.SeedKRITISDORAMappings},
-		{"BSI", "KRITIS", s.SeedBSIKRITISMappings},
-		{"C5", "BSI", s.SeedC5BSIMappings},
-		{"TISAX", "NIS2", s.SeedTISAXNIS2Mappings},
-		{"ISO27017", "NIS2", s.SeedISO27017NIS2Mappings},
-		{"ISO42001", "NIS2", s.SeedISO42001NIS2Mappings},
-		{"CRA", "C5", s.SeedCRAC5Mappings},
-		{"CRA", "BSI", s.SeedCRABSIMappings},
-		{"TISAX", "C5", s.SeedTISAXC5Mappings},
-		{"EUAIACT", "NIS2", s.SeedEUAIActNIS2Mappings},
-		{"ISO27017", "DORA", s.SeedISO27017DORAMappings},
-		{"ISO27017", "KRITIS", s.SeedISO27017KRITISMappings},
-		{"BSI", "DORA", s.SeedBSIDORAMappings},
+		{"TISAX", "ISO27001", tisaxISO27001Mappings},
+		{"DSGVO-TOM", "ISO27001", dsgvoTOMISO27001Mappings},
+		{"ISO27001", "BSI", iso27001BSIMappings},
+		{"DSGVO-TOM", "NIS2", dsgvoTOMNIS2Mappings},
+		{"DSGVO-TOM", "BSI", dsgvoTOMBSIMappings},
+		{"CIS", "ISO27001", cisISO27001Mappings},
+		{"CIS", "BSI", cisBSIMappings},
+		{"TISAX", "BSI", tisaxBSIMappings},
+		{"TISAX", "DSGVO-TOM", tisaxDSGVOTOMMappings},
+		{"DORA", "ISO27001", doraISO27001Pairs()},
+		{"NIS2", "DORA", nis2DORAMappings},
+		// DORA-S.* codes resolve only for the simplified DORA variant; the exact control_id
+		// JOIN picks whichever variant is active.
+		{"NIS2", "DORA", nis2DORASimplifiedMappings},
+		{"NIS2", "BSI", nis2BSIMappings},
+		{"NIS2", "BSI", nis2BSIExtendedMappings},
+		{"NIS2", "CIS", nis2CISMappings},
+		{"EUAIACT", "ISO42001", euAIActISO42001Mappings},
+		{"EUAIACT", "ISO27001", euAIActISO27001Mappings},
+		{"EUAIACT", "NIS2", euAIActNIS2Mappings},
+		{"ISO42001", "ISO27001", iso42001ISO27001Mappings},
+		{"ISO42001", "NIS2", iso42001NIS2Mappings},
+		{"ISO27017", "ISO27001", iso27017ISO27001Mappings},
+		{"ISO27017", "C5", iso27017C5Mappings},
+		{"ISO27017", "BSI", iso27017BSIMappings},
+		{"ISO27017", "NIS2", iso27017NIS2Mappings},
+		{"ISO27017", "DORA", iso27017DORAMappings},
+		{"ISO27017", "KRITIS", iso27017KRITISMappings},
+		{"ISO27018", "ISO27001", iso27018ISO27001Mappings},
+		{"ISO27018", "DSGVO-TOM", iso27018DsgvoTOMMappings},
+		{"ISO27018", "C5", iso27018C5Mappings},
+		{"CRA", "ISO27001", craMappings},
+		{"CRA", "NIS2", craNIS2Mappings},
+		{"CRA", "C5", craC5Mappings},
+		{"CRA", "BSI", craBSIMappings},
+		{"PREN18286", "EUAIACT", prEN18286EUAIActMappings},
+		{"PREN18286", "ISO42001", prEN18286ISO42001Mappings},
+		{"KRITIS", "DORA", kritisDORAMappings},
+		{"KRITIS", "ISO27001", kritisISO27001Mappings},
+		{"KRITIS", "NIS2", kritisNIS2Mappings},
+		{"BSI", "KRITIS", bsiKRITISMappings},
+		{"BSI", "DORA", bsiDORAMappings},
+		{"C5", "BSI", c5BSIMappings},
+		{"C5", "ISO27001", c5ISO27001Mappings},
+		{"C5", "NIS2", c5NIS2Mappings},
+		{"TISAX", "NIS2", tisaxNIS2Mappings},
+		{"TISAX", "C5", tisaxC5Mappings},
 	}
+}
+
+// doraISO27001Pairs turns DoraISO27001Mapping (service_helpers.go, also used for UI display)
+// into mapping pairs. Sorted, so the catalogue order is stable.
+func doraISO27001Pairs() []frameworkPair {
+	codes := make([]string, 0, len(DoraISO27001Mapping))
+	for code := range DoraISO27001Mapping {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	var out []frameworkPair
+	for _, dora := range codes {
+		for _, iso := range splitCodes(DoraISO27001Mapping[dora]) {
+			out = append(out, frameworkPair{src: "DORA", srcCode: dora, tgt: "ISO27001", tgtCode: iso, mtype: "equivalent"})
+		}
+	}
+	return out
 }
 
 // ── Evidence Propagation ──────────────────────────────────────────────────────

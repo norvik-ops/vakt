@@ -556,9 +556,11 @@ func registerRoutes(lifecycleCtx context.Context, e *echo.Echo, internal *echo.E
 		cloudEvidence = vaktcomply.NewCloudEvidenceWriter(ckSvc.Repo())
 		ckSvc.ReseedBuiltinControls(ctx)
 		ckSvc.SeedBuiltinMeasures(ctx)
-		if err := ckSvc.SeedFrameworkMappings(ctx); err != nil {
-			log.Warn().Err(err).Msg("seed framework mappings failed (non-critical)")
-		}
+		// Writes the whole mapping catalogue (one statement); framework activation no longer
+		// seeds mappings. A failure keeps the API up — the cross-reference view degrades,
+		// the ISMS does not. The service logs a failure itself at error level (with the
+		// catalogue size), so it shows in Loki; logging it here again would double it.
+		_ = ckSvc.SeedFrameworkMappings(ctx)
 		// S69-1: Seed prerequisite chains (global, org-agnostic).
 		if err := ckSvc.SeedPrerequisiteChains(ctx); err != nil {
 			log.Warn().Err(err).Msg("seed prerequisite chains failed (non-critical)")

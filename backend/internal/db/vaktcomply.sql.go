@@ -7922,6 +7922,42 @@ func (q *Queries) SeedCKGlobalControlMapping(ctx context.Context, arg SeedCKGlob
 	return err
 }
 
+const seedCKGlobalControlMappingsBatch = `-- name: SeedCKGlobalControlMappingsBatch :execrows
+INSERT INTO ck_framework_control_mappings
+  (source_framework, source_control_code, target_framework, target_control_code, mapping_type)
+SELECT unnest($1::text[]),
+       unnest($2::text[]),
+       unnest($3::text[]),
+       unnest($4::text[]),
+       unnest($5::text[])
+ON CONFLICT DO NOTHING
+`
+
+type SeedCKGlobalControlMappingsBatchParams struct {
+	SourceFrameworks   []string `json:"source_frameworks"`
+	SourceControlCodes []string `json:"source_control_codes"`
+	TargetFrameworks   []string `json:"target_frameworks"`
+	TargetControlCodes []string `json:"target_control_codes"`
+	MappingTypes       []string `json:"mapping_types"`
+}
+
+// Writes the whole mapping catalogue in one statement at API start. Returns the
+// number of newly inserted rows (existing pairs are skipped by ON CONFLICT).
+// Parallel unnest in the select list zips the arrays row by row (PostgreSQL >= 10).
+func (q *Queries) SeedCKGlobalControlMappingsBatch(ctx context.Context, arg SeedCKGlobalControlMappingsBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, seedCKGlobalControlMappingsBatch,
+		arg.SourceFrameworks,
+		arg.SourceControlCodes,
+		arg.TargetFrameworks,
+		arg.TargetControlCodes,
+		arg.MappingTypes,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const seedCKMeasure = `-- name: SeedCKMeasure :exec
 INSERT INTO ck_control_measures (control_id, org_id, title, description, difficulty, step_order, is_builtin)
 VALUES ($1, $2, $3, $4, $5, $6, TRUE)
