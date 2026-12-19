@@ -138,8 +138,18 @@ func GenerateToken() (rawToken, tokenHash string, err error) {
 // --- Built-in framework templates ---
 
 // BuiltinVersion returns the canonical version string for a well-known framework name.
+//
+// Konvention: Jahr der Ausgabe des Grundtexts (Norm, Richtlinie, Gesetz) bzw.
+// die Versionsnummer, die der Herausgeber selbst vergibt (TISAX, CIS).
+// NIS2 bleibt "2022" (RL (EU) 2022/2555); die deutsche Umsetzung im BSIG n.F.
+// steht je Kontrolle in regulation_source (FA-06), nicht in der Version.
+// C5 und KRITIS fehlten bis 2026-12: Ohne Eintrag legt EnableFramework sie
+// mit version="1.0" und is_builtin=false an, und ReseedBuiltinControls
+// erreicht sie beim Start nicht (FA-04).
 func BuiltinVersion(name string) string {
 	versions := map[string]string{
+		"C5":        "2026", // BSI C5:2026
+		"KRITIS":    "2026", // KRITIS-DachG, BGBl. 2026 I Nr. 66
 		"NIS2":      "2022",
 		"ISO27001":  "2022",
 		"BSI":       "2023",
@@ -196,104 +206,132 @@ func BuiltinControls(frameworkID, orgID, name, variant string) []Control {
 	return nil
 }
 
-// nis2MetaEntry holds S70-2 enrichment data for one NIS2 control.
+// nis2MetaEntry holds the enrichment data for one NIS2 control (S70-2, FA-06).
+//
+// Drei Quellen, bewusst getrennt gehalten:
+//   - eu:   Artikel der Richtlinie (EU) 2022/2555 (NIS2-RL).
+//   - bsig: deutsche Umsetzung im BSI-Gesetz vom 2. Dezember 2025 (Art. 1
+//     NIS2UmsuCG, BGBl. 2025 I Nr. 301, in Kraft seit 06.12.2025). § 30 Abs. 2
+//     Nr. 1–10 entspricht Art. 21 Abs. 2 lit. a–j, § 32 Abs. 1 Art. 23 Abs. 4,
+//     § 38 Art. 20, § 28 dem Anwendungsbereich, § 33 der Registrierung.
+//   - dvo:  Abschnitt im Anhang der Durchführungsverordnung (EU) 2024/2690,
+//     leer, wo der Anhang die Maßnahme nicht regelt. Die DVO bindet nach
+//     ihrem Art. 1 nur bestimmte digitale Dienste (DNS, TLD, Cloud,
+//     Rechenzentrum, CDN, MSP/MSSP, Online-Marktplätze, Suchmaschinen,
+//     soziale Netzwerke, Vertrauensdienste; vgl. § 30 Abs. 3 BSIG). Für alle
+//     anderen Einrichtungen ist sie nur Orientierung, und so steht es auch in
+//     der Quellenangabe. Bis 2026-12 stand hier "EU 2024/2690 Art. 4–13"; die
+//     DVO-Artikel 3–14 regeln aber erhebliche Sicherheitsvorfälle, die
+//     Maßnahmen stehen im Anhang Nr. 1–13.
 type nis2MetaEntry struct {
-	source string
+	eu     string
+	bsig   string
+	dvo    string
 	area   string
 	scopes []string
 }
 
-// nis2ControlMeta maps each NIS2 control ID to its EU 2024/2690 regulation source,
-// ENISA TIG V1.0 thematic area, and applicability scope (S70-2).
+// source renders the regulation_source string of a NIS2 control.
+func (m nis2MetaEntry) source() string {
+	out := "NIS2-RL " + m.eu + " · BSIG " + m.bsig
+	if m.dvo != "" {
+		out += " · Orientierung: DVO (EU) 2024/2690 Anhang Nr. " + m.dvo
+	}
+	return out
+}
+
+// nis2ControlMeta maps each NIS2 control ID to its legal sources (NIS2-RL,
+// BSIG n.F., DVO 2024/2690 Anhang), ENISA TIG V1.0 thematic area, and
+// applicability scope (S70-2, FA-06).
 var nis2ControlMeta = map[string]nis2MetaEntry{
-	"NIS2-A.1":  {"EU 2024/2690 Art. 4", "Governance & Risikomanagement", []string{"all"}},
-	"NIS2-A.2":  {"EU 2024/2690 Art. 4", "Governance & Risikomanagement", []string{"all"}},
-	"NIS2-A.3":  {"EU 2024/2690 Art. 4", "Governance & Risikomanagement", []string{"all"}},
-	"NIS2-A.4":  {"EU 2024/2690 Art. 4", "Governance & Risikomanagement", []string{"all"}},
-	"NIS2-A.5":  {"EU 2024/2690 Art. 4", "Governance & Risikomanagement", []string{"all"}},
-	"NIS2-A.6":  {"EU 2024/2690 Art. 4", "Governance & Risikomanagement", []string{"all"}},
-	"NIS2-A.7":  {"EU 2024/2690 Art. 4", "Governance & Risikomanagement", []string{"all"}},
-	"NIS2-A.8":  {"EU 2024/2690 Art. 4", "Governance & Risikomanagement", []string{"all"}},
-	"NIS2-A.9":  {"EU 2024/2690 Art. 4", "Governance & Risikomanagement", []string{"all"}},
-	"NIS2-A.10": {"EU 2024/2690 Art. 4", "Governance & Risikomanagement", []string{"all"}},
-	"NIS2-B.1":  {"EU 2024/2690 Art. 8", "Incident Management", []string{"all"}},
-	"NIS2-B.2":  {"EU 2024/2690 Art. 8", "Incident Management", []string{"all"}},
-	"NIS2-B.3":  {"EU 2024/2690 Art. 8", "Incident Management", []string{"all"}},
-	"NIS2-B.4":  {"EU 2024/2690 Art. 8", "Incident Management", []string{"all"}},
-	"NIS2-B.5":  {"EU 2024/2690 Art. 8", "Incident Management", []string{"all"}},
-	"NIS2-B.6":  {"EU 2024/2690 Art. 8", "Incident Management", []string{"all"}},
-	"NIS2-B.7":  {"EU 2024/2690 Art. 8", "Incident Management", []string{"all"}},
-	"NIS2-B.8":  {"EU 2024/2690 Art. 8", "Incident Management", []string{"all"}},
-	"NIS2-B.9":  {"EU 2024/2690 Art. 8", "Incident Management", []string{"all"}},
-	"NIS2-C.1":  {"EU 2024/2690 Art. 9", "Business Continuity", []string{"all"}},
-	"NIS2-C.2":  {"EU 2024/2690 Art. 9", "Business Continuity", []string{"all"}},
-	"NIS2-C.3":  {"EU 2024/2690 Art. 9", "Business Continuity", []string{"all"}},
-	"NIS2-C.4":  {"EU 2024/2690 Art. 9", "Business Continuity", []string{"all"}},
-	"NIS2-C.5":  {"EU 2024/2690 Art. 9", "Business Continuity", []string{"all"}},
-	"NIS2-C.6":  {"EU 2024/2690 Art. 9", "Business Continuity", []string{"all"}},
-	"NIS2-C.7":  {"EU 2024/2690 Art. 9", "Business Continuity", []string{"all"}},
-	"NIS2-C.8":  {"EU 2024/2690 Art. 9", "Business Continuity", []string{"all"}},
-	"NIS2-C.9":  {"EU 2024/2690 Art. 9", "Business Continuity", []string{"all"}},
-	"NIS2-D.1":  {"EU 2024/2690 Art. 7", "Supply-Chain-Sicherheit", []string{"all"}},
-	"NIS2-D.2":  {"EU 2024/2690 Art. 7", "Supply-Chain-Sicherheit", []string{"all"}},
-	"NIS2-D.3":  {"EU 2024/2690 Art. 7", "Supply-Chain-Sicherheit", []string{"all"}},
-	"NIS2-D.4":  {"EU 2024/2690 Art. 7", "Supply-Chain-Sicherheit", []string{"all"}},
-	"NIS2-D.5":  {"EU 2024/2690 Art. 7", "Supply-Chain-Sicherheit", []string{"all", "msp", "cloud"}},
-	"NIS2-D.6":  {"EU 2024/2690 Art. 7", "Supply-Chain-Sicherheit", []string{"all", "msp"}},
-	"NIS2-D.7":  {"EU 2024/2690 Art. 7", "Supply-Chain-Sicherheit", []string{"all", "msp"}},
-	"NIS2-D.8":  {"EU 2024/2690 Art. 7", "Supply-Chain-Sicherheit", []string{"all"}},
-	"NIS2-E.1":  {"EU 2024/2690 Art. 5", "Netz- & Informationssicherheit", []string{"all"}},
-	"NIS2-E.2":  {"EU 2024/2690 Art. 5", "Netz- & Informationssicherheit", []string{"all"}},
-	"NIS2-E.3":  {"EU 2024/2690 Art. 5", "Netz- & Informationssicherheit", []string{"all"}},
-	"NIS2-E.4":  {"EU 2024/2690 Art. 5", "Netz- & Informationssicherheit", []string{"all"}},
-	"NIS2-E.5":  {"EU 2024/2690 Art. 5", "Netz- & Informationssicherheit", []string{"all"}},
-	"NIS2-E.6":  {"EU 2024/2690 Art. 5", "Netz- & Informationssicherheit", []string{"all"}},
-	"NIS2-E.7":  {"EU 2024/2690 Art. 5", "Netz- & Informationssicherheit", []string{"all"}},
-	"NIS2-E.8":  {"EU 2024/2690 Art. 5", "Netz- & Informationssicherheit", []string{"all", "cloud", "dns"}},
-	"NIS2-E.9":  {"EU 2024/2690 Art. 5", "Netz- & Informationssicherheit", []string{"all", "cloud", "dns"}},
-	"NIS2-E.10": {"EU 2024/2690 Art. 5", "Netz- & Informationssicherheit", []string{"all", "cloud", "dns"}},
-	"NIS2-E.11": {"EU 2024/2690 Art. 5", "Netz- & Informationssicherheit", []string{"all"}},
-	"NIS2-F.1":  {"EU 2024/2690 Art. 6", "Wirksamkeitsbewertung", []string{"all"}},
-	"NIS2-F.2":  {"EU 2024/2690 Art. 6", "Wirksamkeitsbewertung", []string{"all"}},
-	"NIS2-F.3":  {"EU 2024/2690 Art. 6", "Wirksamkeitsbewertung", []string{"all"}},
-	"NIS2-F.4":  {"EU 2024/2690 Art. 6", "Wirksamkeitsbewertung", []string{"all"}},
-	"NIS2-F.5":  {"EU 2024/2690 Art. 6", "Wirksamkeitsbewertung", []string{"all"}},
-	"NIS2-G.1":  {"EU 2024/2690 Art. 11", "Cyberhygiene & Schulungen", []string{"all"}},
-	"NIS2-G.2":  {"EU 2024/2690 Art. 11", "Cyberhygiene & Schulungen", []string{"all"}},
-	"NIS2-G.3":  {"EU 2024/2690 Art. 11", "Cyberhygiene & Schulungen", []string{"all"}},
-	"NIS2-G.4":  {"EU 2024/2690 Art. 11", "Cyberhygiene & Schulungen", []string{"all"}},
-	"NIS2-G.5":  {"EU 2024/2690 Art. 11", "Cyberhygiene & Schulungen", []string{"all"}},
-	"NIS2-G.6":  {"EU 2024/2690 Art. 11", "Cyberhygiene & Schulungen", []string{"all"}},
-	"NIS2-G.7":  {"EU 2024/2690 Art. 11", "Cyberhygiene & Schulungen", []string{"all"}},
-	"NIS2-G.8":  {"EU 2024/2690 Art. 11", "Cyberhygiene & Schulungen", []string{"all"}},
-	"NIS2-G.9":  {"EU 2024/2690 Art. 11", "Cyberhygiene & Schulungen", []string{"all"}},
-	"NIS2-H.1":  {"EU 2024/2690 Art. 10", "Kryptographie", []string{"all"}},
-	"NIS2-H.2":  {"EU 2024/2690 Art. 10", "Kryptographie", []string{"all"}},
-	"NIS2-H.3":  {"EU 2024/2690 Art. 10", "Kryptographie", []string{"all"}},
-	"NIS2-H.4":  {"EU 2024/2690 Art. 10", "Kryptographie", []string{"all"}},
-	"NIS2-H.5":  {"EU 2024/2690 Art. 10", "Kryptographie", []string{"all"}},
-	"NIS2-H.6":  {"EU 2024/2690 Art. 10", "Kryptographie", []string{"all"}},
-	"NIS2-I.1":  {"EU 2024/2690 Art. 12", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
-	"NIS2-I.2":  {"EU 2024/2690 Art. 12", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
-	"NIS2-I.3":  {"EU 2024/2690 Art. 12", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
-	"NIS2-I.4":  {"EU 2024/2690 Art. 12", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
-	"NIS2-I.5":  {"EU 2024/2690 Art. 12", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
-	"NIS2-I.6":  {"EU 2024/2690 Art. 12", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
-	"NIS2-I.7":  {"EU 2024/2690 Art. 12", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
-	"NIS2-I.8":  {"EU 2024/2690 Art. 12", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
-	"NIS2-I.9":  {"EU 2024/2690 Art. 12", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
-	"NIS2-I.10": {"EU 2024/2690 Art. 12", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
-	"NIS2-I.11": {"EU 2024/2690 Art. 12", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
-	"NIS2-I.12": {"EU 2024/2690 Art. 12", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
-	"NIS2-I.13": {"EU 2024/2690 Art. 12", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
-	"NIS2-J.1":  {"EU 2024/2690 Art. 13", "Authentifizierung & sichere Kommunikation", []string{"all"}},
-	"NIS2-J.2":  {"EU 2024/2690 Art. 13", "Authentifizierung & sichere Kommunikation", []string{"all"}},
-	"NIS2-J.3":  {"EU 2024/2690 Art. 13", "Authentifizierung & sichere Kommunikation", []string{"all"}},
-	"NIS2-J.4":  {"EU 2024/2690 Art. 13", "Authentifizierung & sichere Kommunikation", []string{"all"}},
-	"NIS2-J.5":  {"EU 2024/2690 Art. 13", "Authentifizierung & sichere Kommunikation", []string{"all"}},
-	"NIS2-J.6":  {"EU 2024/2690 Art. 13", "Authentifizierung & sichere Kommunikation", []string{"all"}},
-	"NIS2-J.7":  {"EU 2024/2690 Art. 13", "Authentifizierung & sichere Kommunikation", []string{"all"}},
-	"NIS2-J.8":  {"EU 2024/2690 Art. 13", "Authentifizierung & sichere Kommunikation", []string{"all"}},
+	"NIS2-A.1":  {"Art. 21 Abs. 2 lit. a", "§ 30 Abs. 2 Nr. 1", "1", "Governance & Risikomanagement", []string{"all"}},
+	"NIS2-A.2":  {"Art. 21 Abs. 2 lit. a", "§ 30 Abs. 2 Nr. 1", "2", "Governance & Risikomanagement", []string{"all"}},
+	"NIS2-A.3":  {"Art. 21 Abs. 2 lit. a", "§ 30 Abs. 2 Nr. 1", "2", "Governance & Risikomanagement", []string{"all"}},
+	"NIS2-A.4":  {"Art. 21 Abs. 2 lit. a", "§ 30 Abs. 2 Nr. 1", "2", "Governance & Risikomanagement", []string{"all"}},
+	"NIS2-A.5":  {"Art. 20 Abs. 1, Art. 21 Abs. 2 lit. a", "§ 30 Abs. 2 Nr. 1, § 38 Abs. 1", "1", "Governance & Risikomanagement", []string{"all"}},
+	"NIS2-A.6":  {"Art. 21 Abs. 2 lit. a", "§ 30 Abs. 2 Nr. 1", "1.2", "Governance & Risikomanagement", []string{"all"}},
+	"NIS2-A.7":  {"Art. 21 Abs. 2 lit. a", "§ 30 Abs. 2 Nr. 1", "1", "Governance & Risikomanagement", []string{"all"}},
+	"NIS2-A.8":  {"Art. 21 Abs. 2 lit. a", "§ 30 Abs. 2 Nr. 1", "12", "Governance & Risikomanagement", []string{"all"}},
+	"NIS2-A.9":  {"Art. 21 Abs. 2 lit. a", "§ 30 Abs. 2 Nr. 1", "2", "Governance & Risikomanagement", []string{"all"}},
+	"NIS2-A.10": {"Art. 21 Abs. 2 lit. a", "§ 30 Abs. 2 Nr. 1, §§ 28, 33", "2.2", "Governance & Risikomanagement", []string{"all"}},
+	"NIS2-B.1":  {"Art. 21 Abs. 2 lit. b", "§ 30 Abs. 2 Nr. 2", "3", "Incident Management", []string{"all"}},
+	"NIS2-B.2":  {"Art. 21 Abs. 2 lit. b", "§ 30 Abs. 2 Nr. 2", "3", "Incident Management", []string{"all"}},
+	"NIS2-B.3":  {"Art. 21 Abs. 2 lit. b", "§ 30 Abs. 2 Nr. 2", "3", "Incident Management", []string{"all"}},
+	"NIS2-B.4":  {"Art. 21 Abs. 2 lit. b", "§ 30 Abs. 2 Nr. 2", "3", "Incident Management", []string{"all"}},
+	"NIS2-B.5":  {"Art. 23 Abs. 4 lit. a", "§ 32 Abs. 1 Nr. 1", "3", "Incident Management", []string{"all"}},
+	"NIS2-B.6":  {"Art. 23 Abs. 4 lit. b", "§ 32 Abs. 1 Nr. 2", "3", "Incident Management", []string{"all"}},
+	"NIS2-B.7":  {"Art. 21 Abs. 2 lit. b", "§ 30 Abs. 2 Nr. 2", "3", "Incident Management", []string{"all"}},
+	"NIS2-B.8":  {"Art. 21 Abs. 2 lit. b", "§ 30 Abs. 2 Nr. 2", "3", "Incident Management", []string{"all"}},
+	"NIS2-B.9":  {"Art. 21 Abs. 2 lit. b", "§ 30 Abs. 2 Nr. 2", "3", "Incident Management", []string{"all"}},
+	"NIS2-C.1":  {"Art. 21 Abs. 2 lit. c", "§ 30 Abs. 2 Nr. 3", "4", "Business Continuity", []string{"all"}},
+	"NIS2-C.2":  {"Art. 21 Abs. 2 lit. c", "§ 30 Abs. 2 Nr. 3", "4", "Business Continuity", []string{"all"}},
+	"NIS2-C.3":  {"Art. 21 Abs. 2 lit. c", "§ 30 Abs. 2 Nr. 3", "4", "Business Continuity", []string{"all"}},
+	"NIS2-C.4":  {"Art. 21 Abs. 2 lit. c", "§ 30 Abs. 2 Nr. 3", "4", "Business Continuity", []string{"all"}},
+	"NIS2-C.5":  {"Art. 21 Abs. 2 lit. c", "§ 30 Abs. 2 Nr. 3", "4", "Business Continuity", []string{"all"}},
+	"NIS2-C.6":  {"Art. 21 Abs. 2 lit. c", "§ 30 Abs. 2 Nr. 3", "4", "Business Continuity", []string{"all"}},
+	"NIS2-C.7":  {"Art. 21 Abs. 2 lit. c", "§ 30 Abs. 2 Nr. 3", "4", "Business Continuity", []string{"all"}},
+	"NIS2-C.8":  {"Art. 21 Abs. 2 lit. c", "§ 30 Abs. 2 Nr. 3", "4", "Business Continuity", []string{"all"}},
+	"NIS2-C.9":  {"Art. 21 Abs. 2 lit. c", "§ 30 Abs. 2 Nr. 3", "4", "Business Continuity", []string{"all"}},
+	"NIS2-D.1":  {"Art. 21 Abs. 2 lit. d", "§ 30 Abs. 2 Nr. 4", "5", "Supply-Chain-Sicherheit", []string{"all"}},
+	"NIS2-D.2":  {"Art. 21 Abs. 2 lit. d", "§ 30 Abs. 2 Nr. 4", "5", "Supply-Chain-Sicherheit", []string{"all"}},
+	"NIS2-D.3":  {"Art. 21 Abs. 2 lit. d", "§ 30 Abs. 2 Nr. 4", "5", "Supply-Chain-Sicherheit", []string{"all"}},
+	"NIS2-D.4":  {"Art. 21 Abs. 2 lit. d", "§ 30 Abs. 2 Nr. 4", "5", "Supply-Chain-Sicherheit", []string{"all"}},
+	"NIS2-D.5":  {"Art. 21 Abs. 2 lit. d", "§ 30 Abs. 2 Nr. 4", "5", "Supply-Chain-Sicherheit", []string{"all", "msp", "cloud"}},
+	"NIS2-D.6":  {"Art. 21 Abs. 2 lit. d", "§ 30 Abs. 2 Nr. 4", "5", "Supply-Chain-Sicherheit", []string{"all", "msp"}},
+	"NIS2-D.7":  {"Art. 21 Abs. 2 lit. d", "§ 30 Abs. 2 Nr. 4", "5", "Supply-Chain-Sicherheit", []string{"all", "msp"}},
+	"NIS2-D.8":  {"Art. 21 Abs. 2 lit. d", "§ 30 Abs. 2 Nr. 4", "5", "Supply-Chain-Sicherheit", []string{"all"}},
+	"NIS2-E.1":  {"Art. 21 Abs. 2 lit. e", "§ 30 Abs. 2 Nr. 5", "6", "Netz- & Informationssicherheit", []string{"all"}},
+	"NIS2-E.2":  {"Art. 21 Abs. 2 lit. e", "§ 30 Abs. 2 Nr. 5", "6", "Netz- & Informationssicherheit", []string{"all"}},
+	"NIS2-E.3":  {"Art. 21 Abs. 2 lit. e", "§ 30 Abs. 2 Nr. 5", "6", "Netz- & Informationssicherheit", []string{"all"}},
+	"NIS2-E.4":  {"Art. 21 Abs. 2 lit. e", "§ 30 Abs. 2 Nr. 5", "6", "Netz- & Informationssicherheit", []string{"all"}},
+	"NIS2-E.5":  {"Art. 21 Abs. 2 lit. e", "§ 30 Abs. 2 Nr. 5", "6", "Netz- & Informationssicherheit", []string{"all"}},
+	"NIS2-E.6":  {"Art. 21 Abs. 2 lit. e", "§ 30 Abs. 2 Nr. 5", "6", "Netz- & Informationssicherheit", []string{"all"}},
+	"NIS2-E.7":  {"Art. 21 Abs. 2 lit. e", "§ 30 Abs. 2 Nr. 5", "6", "Netz- & Informationssicherheit", []string{"all"}},
+	"NIS2-E.8":  {"Art. 21 Abs. 2 lit. e", "§ 30 Abs. 2 Nr. 5", "6", "Netz- & Informationssicherheit", []string{"all", "cloud", "dns"}},
+	"NIS2-E.9":  {"Art. 21 Abs. 2 lit. e", "§ 30 Abs. 2 Nr. 5", "6", "Netz- & Informationssicherheit", []string{"all", "cloud", "dns"}},
+	"NIS2-E.10": {"Art. 21 Abs. 2 lit. e", "§ 30 Abs. 2 Nr. 5", "6", "Netz- & Informationssicherheit", []string{"all", "cloud", "dns"}},
+	"NIS2-E.11": {"Art. 21 Abs. 2 lit. e", "§ 30 Abs. 2 Nr. 5", "6", "Netz- & Informationssicherheit", []string{"all"}},
+	"NIS2-F.1":  {"Art. 21 Abs. 2 lit. f", "§ 30 Abs. 2 Nr. 6", "7", "Wirksamkeitsbewertung", []string{"all"}},
+	"NIS2-F.2":  {"Art. 21 Abs. 2 lit. f", "§ 30 Abs. 2 Nr. 6", "2.3", "Wirksamkeitsbewertung", []string{"all"}},
+	"NIS2-F.3":  {"Art. 20 Abs. 1, Art. 21 Abs. 2 lit. f", "§ 30 Abs. 2 Nr. 6, § 38 Abs. 1", "7", "Wirksamkeitsbewertung", []string{"all"}},
+	"NIS2-F.4":  {"Art. 21 Abs. 2 lit. f", "§ 30 Abs. 2 Nr. 6", "7", "Wirksamkeitsbewertung", []string{"all"}},
+	"NIS2-F.5":  {"Art. 21 Abs. 2 lit. f", "§ 30 Abs. 2 Nr. 6", "7", "Wirksamkeitsbewertung", []string{"all"}},
+	"NIS2-G.1":  {"Art. 21 Abs. 2 lit. g", "§ 30 Abs. 2 Nr. 7", "8", "Cyberhygiene & Schulungen", []string{"all"}},
+	"NIS2-G.2":  {"Art. 21 Abs. 2 lit. g", "§ 30 Abs. 2 Nr. 7", "8", "Cyberhygiene & Schulungen", []string{"all"}},
+	"NIS2-G.3":  {"Art. 20 Abs. 2, Art. 21 Abs. 2 lit. g", "§ 30 Abs. 2 Nr. 7, § 38 Abs. 3", "8", "Cyberhygiene & Schulungen", []string{"all"}},
+	"NIS2-G.4":  {"Art. 21 Abs. 2 lit. g", "§ 30 Abs. 2 Nr. 7", "8", "Cyberhygiene & Schulungen", []string{"all"}},
+	"NIS2-G.5":  {"Art. 21 Abs. 2 lit. g", "§ 30 Abs. 2 Nr. 7", "11.6", "Cyberhygiene & Schulungen", []string{"all"}},
+	"NIS2-G.6":  {"Art. 21 Abs. 2 lit. g", "§ 30 Abs. 2 Nr. 7", "8", "Cyberhygiene & Schulungen", []string{"all"}},
+	"NIS2-G.7":  {"Art. 21 Abs. 2 lit. g", "§ 30 Abs. 2 Nr. 7", "6.9", "Cyberhygiene & Schulungen", []string{"all"}},
+	"NIS2-G.8":  {"Art. 21 Abs. 2 lit. g", "§ 30 Abs. 2 Nr. 7", "6.9", "Cyberhygiene & Schulungen", []string{"all"}},
+	"NIS2-G.9":  {"Art. 21 Abs. 2 lit. g", "§ 30 Abs. 2 Nr. 7", "8", "Cyberhygiene & Schulungen", []string{"all"}},
+	"NIS2-H.1":  {"Art. 21 Abs. 2 lit. h", "§ 30 Abs. 2 Nr. 8", "9", "Kryptographie", []string{"all"}},
+	"NIS2-H.2":  {"Art. 21 Abs. 2 lit. h", "§ 30 Abs. 2 Nr. 8", "9", "Kryptographie", []string{"all"}},
+	"NIS2-H.3":  {"Art. 21 Abs. 2 lit. h", "§ 30 Abs. 2 Nr. 8", "9", "Kryptographie", []string{"all"}},
+	"NIS2-H.4":  {"Art. 21 Abs. 2 lit. h", "§ 30 Abs. 2 Nr. 8", "9", "Kryptographie", []string{"all"}},
+	"NIS2-H.5":  {"Art. 21 Abs. 2 lit. h", "§ 30 Abs. 2 Nr. 8", "9", "Kryptographie", []string{"all"}},
+	"NIS2-H.6":  {"Art. 21 Abs. 2 lit. h", "§ 30 Abs. 2 Nr. 8", "9", "Kryptographie", []string{"all"}},
+	"NIS2-I.1":  {"Art. 21 Abs. 2 lit. i", "§ 30 Abs. 2 Nr. 9", "10", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
+	"NIS2-I.2":  {"Art. 21 Abs. 2 lit. i", "§ 30 Abs. 2 Nr. 9", "10", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
+	"NIS2-I.3":  {"Art. 21 Abs. 2 lit. i", "§ 30 Abs. 2 Nr. 9", "10", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
+	"NIS2-I.4":  {"Art. 21 Abs. 2 lit. i", "§ 30 Abs. 2 Nr. 9", "10", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
+	"NIS2-I.5":  {"Art. 21 Abs. 2 lit. i", "§ 30 Abs. 2 Nr. 9", "11", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
+	"NIS2-I.6":  {"Art. 21 Abs. 2 lit. i", "§ 30 Abs. 2 Nr. 9", "11", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
+	"NIS2-I.7":  {"Art. 21 Abs. 2 lit. i", "§ 30 Abs. 2 Nr. 9", "11.3", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
+	"NIS2-I.8":  {"Art. 21 Abs. 2 lit. i", "§ 30 Abs. 2 Nr. 9", "11.2", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
+	"NIS2-I.9":  {"Art. 21 Abs. 2 lit. i", "§ 30 Abs. 2 Nr. 9", "11.2", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
+	"NIS2-I.10": {"Art. 21 Abs. 2 lit. i", "§ 30 Abs. 2 Nr. 9", "13", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
+	"NIS2-I.11": {"Art. 21 Abs. 2 lit. i", "§ 30 Abs. 2 Nr. 9", "12", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
+	"NIS2-I.12": {"Art. 21 Abs. 2 lit. i", "§ 30 Abs. 2 Nr. 9", "12", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
+	"NIS2-I.13": {"Art. 21 Abs. 2 lit. i", "§ 30 Abs. 2 Nr. 9", "3.2", "HR-Sicherheit & Zugriffskontrolle", []string{"all"}},
+	"NIS2-J.1":  {"Art. 21 Abs. 2 lit. j", "§ 30 Abs. 2 Nr. 10", "11.7", "Authentifizierung & sichere Kommunikation", []string{"all"}},
+	"NIS2-J.2":  {"Art. 21 Abs. 2 lit. j", "§ 30 Abs. 2 Nr. 10", "11.7", "Authentifizierung & sichere Kommunikation", []string{"all"}},
+	"NIS2-J.3":  {"Art. 21 Abs. 2 lit. j", "§ 30 Abs. 2 Nr. 10", "11", "Authentifizierung & sichere Kommunikation", []string{"all"}},
+	"NIS2-J.4":  {"Art. 21 Abs. 2 lit. j", "§ 30 Abs. 2 Nr. 10", "11", "Authentifizierung & sichere Kommunikation", []string{"all"}},
+	"NIS2-J.5":  {"Art. 21 Abs. 2 lit. j", "§ 30 Abs. 2 Nr. 10", "", "Authentifizierung & sichere Kommunikation", []string{"all"}},
+	"NIS2-J.6":  {"Art. 21 Abs. 2 lit. j", "§ 30 Abs. 2 Nr. 10", "", "Authentifizierung & sichere Kommunikation", []string{"all"}},
+	"NIS2-J.7":  {"Art. 21 Abs. 2 lit. j", "§ 30 Abs. 2 Nr. 10", "", "Authentifizierung & sichere Kommunikation", []string{"all"}},
+	"NIS2-J.8":  {"Art. 21 Abs. 2 lit. j", "§ 30 Abs. 2 Nr. 10", "", "Authentifizierung & sichere Kommunikation", []string{"all"}},
 }
 
 // filterControlsByScope returns controls that match the given scope.
@@ -606,7 +644,7 @@ func nis2Controls(frameworkID, orgID string) []Control {
 	}
 	for i := range cs {
 		if meta, ok := nis2ControlMeta[cs[i].ControlID]; ok {
-			cs[i].RegulationSource = meta.source
+			cs[i].RegulationSource = meta.source()
 			cs[i].ThematicArea = meta.area
 			cs[i].ApplicabilityScope = meta.scopes
 		}
@@ -2193,7 +2231,7 @@ func iso27018Controls(frameworkID, orgID string) []Control {
 func EnrichControlsWithNIS2Meta(cs []Control) {
 	for i := range cs {
 		if m, ok := nis2ControlMeta[cs[i].ControlID]; ok {
-			cs[i].RegulationSource = m.source
+			cs[i].RegulationSource = m.source()
 			cs[i].ThematicArea = m.area
 			cs[i].ApplicabilityScope = m.scopes
 		}

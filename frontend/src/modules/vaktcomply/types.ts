@@ -64,6 +64,9 @@ export interface Control {
   is_review_overdue?: boolean
   due_date?: string | null // ISO date "2026-01-31"
   manual_status?: '' | 'in_progress' | 'implemented'
+  // FA-06: Rechtsgrundlage, heute nur für NIS2 gesetzt
+  // (z. B. "NIS2-RL Art. 21 Abs. 2 lit. a · BSIG § 30 Abs. 2 Nr. 1 · Orientierung: DVO …")
+  regulation_source?: string
 }
 
 // Die drei Statusfelder sind optional: Was fehlt, bleibt im Backend unverändert.

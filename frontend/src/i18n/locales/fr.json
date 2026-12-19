@@ -364,6 +364,7 @@
       "aiExplainReload": "Recharger",
       "aiExplainRunning": "Analyse en cours…",
       "ownerLabel": "Responsable",
+      "regulationSourceLabel": "Base juridique",
       "ownerPlaceholder": "E-mail ou nom",
       "ownerSave": "Enregistrer",
       "ownerSaved": "Responsable enregistré",

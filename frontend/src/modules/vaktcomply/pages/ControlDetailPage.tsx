@@ -813,6 +813,14 @@ export default function ControlDetailPage() {
               <p className="text-sm text-secondary italic">{t('vaktcomply.controlDetailPage.noDescription')}</p>
             )}
 
+            {/* FA-06: Rechtsgrundlage (heute nur NIS2: NIS2-RL · BSIG · DVO-Anhang) */}
+            {control.regulation_source && (
+              <div className="flex items-start gap-2 text-sm">
+                <span className="text-secondary font-medium w-28 shrink-0">{t('vaktcomply.controlDetailPage.regulationSourceLabel')}</span>
+                <span className="text-primary">{control.regulation_source}</span>
+              </div>
+            )}
+
             {/* Owner inline edit */}
             <div className="flex items-center gap-2 text-sm">
               <span className="text-secondary font-medium w-28 shrink-0">{t('vaktcomply.controlDetailPage.ownerLabel')}</span>

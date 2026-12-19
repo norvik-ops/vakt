@@ -83,3 +83,28 @@ func TestGenerateFrameworkPDF_BerichtsstilKernbestandteile(t *testing.T) {
 		}
 	}
 }
+
+// FA-06: Eine NIS2-Lücke nennt im Compliance-PDF ihre Rechtsgrundlage
+// (NIS2-RL, BSIG n.F., DVO-Anhang) als eigene Zeile unter dem Titel.
+func TestGenerateFrameworkPDF_LueckeNenntRechtsgrundlage(t *testing.T) {
+	cs := []policy.Control{
+		{ID: "c-1", ControlID: "NIS2-B.5", Title: "Meldung an Behörde innerhalb 24 Stunden", Domain: "Incident Handling"},
+		{ID: "c-2", ControlID: "A.5.1", Title: "Leitlinien", Domain: "Organisation"},
+	}
+	policy.EnrichControlsWithNIS2Meta(cs)
+	report := policy.ComputeReadinessReport(&policy.Framework{ID: "fw", Name: "NIS2"}, cs, map[string]int{})
+	gaps := &GapAnalysis{Gaps: []ControlGap{{Control: cs[0], Reason: "no_evidence"}, {Control: cs[1], Reason: "no_evidence"}}}
+
+	pdf, err := GenerateFrameworkPDF(report, gaps, "Muster GmbH", "2022")
+	require.NoError(t, err)
+	var all strings.Builder
+	for _, r := range pdftest.TextRuns(t, pdf) {
+		all.WriteString(r.Text)
+		all.WriteString(" ")
+	}
+	text := all.String()
+	assert.Contains(t, text, "Meldung an Behörde innerhalb 24 Stunden")
+	assert.Contains(t, text, "§ 32 Abs. 1 Nr. 1")
+	assert.Contains(t, text, "Rechtsgrundlage:")
+	assert.Equal(t, 1, strings.Count(text, "Rechtsgrundlage:"), "nur die NIS2-Lücke trägt eine Rechtsgrundlage")
+}
