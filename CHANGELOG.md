@@ -6,6 +6,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Vakt Comply (berührt Kernweg 5 — Framework wählen)
+- **Framework-Namen nennen den Stand, den Vakt abbildet.** BSI C5 heißt jetzt „C5:2026“ statt
+  „C5:2020“ (die Kontrollen waren schon C5:2026), CIS Controls „v8.1“ statt „v8“. Die NIS2-Karte
+  sagt, dass das NIS2UmsuCG seit 06.12.2025 gilt, statt „ab Dezember 2026“ (#338).
+- **EN 18286 ist kein Entwurf mehr.** Die Karte zeigt „EN 18286:2026 — veröffentlicht 07/2026, in
+  Vakt noch nicht abgebildet“. Aktivieren lässt sich das Framework weiterhin nicht, es hat noch keine
+  Kontrollen (#338).
+- **KI-Hinweis nennt den richtigen Artikel.** KI-erstellte Richtlinienentwürfe und E-Mail-Digests
+  verweisen auf Art. 50 der EU-KI-Verordnung (VO 2024/1689) statt auf Art. 52 aus dem Entwurf (#338).
+
 ---
 ## [0.46.21] — 2026-12-15
 

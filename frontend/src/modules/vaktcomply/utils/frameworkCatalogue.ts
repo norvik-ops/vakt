@@ -6,14 +6,14 @@ export interface FrameworkCatalogueEntry {
   category: string
   controls: string
   color: string
-  /** Der Standard selbst ist noch ein Entwurf (Publikation steht aus). */
+  /** Vakt bildet den Standard noch nicht ab (keine Kontrollen) — Karte „noch nicht abgebildet“, nicht aktivierbar. */
   draft?: boolean
   /**
    * Der Standard ist fertig, aber Vakt verkauft ihn nicht — kein ausgestellter
    * Lizenzschlüssel trägt das zugehörige Feature (features.UnsoldFeatures).
    *
-   * Eigenes Kennzeichen statt `draft`, weil `draft` „Entwurf — erwartet Ende
-   * 2026" beschriftet. Für TISAX (VDA ISA 6.0, veröffentlicht), DORA (seit
+   * Eigenes Kennzeichen statt `draft`, weil `draft` „Noch nicht abgebildet“
+   * beschriftet. Für TISAX (VDA ISA 6.0, veröffentlicht), DORA (seit
    * Januar 2025 in Kraft) und ISO/IEC 42001:2023 wäre das schlicht unwahr — die
    * Karte hätte eine falsche Tatsache behauptet, um einen Knopf abzuschalten.
    */
@@ -34,7 +34,7 @@ export const FRAMEWORK_CATALOGUE: FrameworkCatalogueEntry[] = [
     key: 'NIS2',
     name: 'NIS2',
     fullName: 'NIS-2-Richtlinie (EU) 2022/2555',
-    description: 'EU-weite Richtlinie zur Netz- und Informationssicherheit. Verbindlich für wesentliche und wichtige Einrichtungen ab Dezember 2026 (NIS2UmsuCG).',
+    description: 'EU-weite Richtlinie zur Netz- und Informationssicherheit. In Deutschland seit 06.12.2025 verbindlich für wesentliche und wichtige Einrichtungen (NIS2UmsuCG).',
     category: 'EU-Recht',
     controls: '~90 Maßnahmen',
     color: 'text-blue-500',
@@ -150,8 +150,8 @@ export const FRAMEWORK_CATALOGUE: FrameworkCatalogueEntry[] = [
   {
     key: 'CIS',
     feature: 'multi_framework',
-    name: 'CIS Controls v8',
-    fullName: 'CIS Controls v8 — Center for Internet Security',
+    name: 'CIS Controls v8.1',
+    fullName: 'CIS Controls v8.1 — Center for Internet Security',
     description: '18 Kontrollgruppen des Center for Internet Security. IG1-Safeguards als Mindestanforderung für alle Organisationen.',
     category: 'International',
     controls: '18 Kontrollgruppen',
@@ -170,8 +170,8 @@ export const FRAMEWORK_CATALOGUE: FrameworkCatalogueEntry[] = [
   {
     key: 'C5',
     feature: 'multi_framework',
-    name: 'BSI C5:2020',
-    fullName: 'BSI C5:2020 — Cloud Computing Compliance Criteria Catalogue',
+    name: 'BSI C5:2026',
+    fullName: 'BSI C5:2026 — Cloud Computing Compliance Criteria Catalogue',
     description: 'Prüfgrundlage des BSI für die Sicherheit von Cloud-Diensten in Deutschland (Hetzner, IONOS, AWS-DE, Azure-DE).',
     category: 'Deutschland / Cloud',
     controls: 'Cloud-Kriterien',
@@ -189,11 +189,11 @@ export const FRAMEWORK_CATALOGUE: FrameworkCatalogueEntry[] = [
   },
   {
     key: 'prEN18286',
-    name: 'prEN 18286',
-    fullName: 'prEN 18286 — EU AI Act harmonisierter Standard',
-    description: 'Harmonisierter Standard zum EU AI Act für KI-Managementsysteme. Komplementär zu ISO/IEC 42001:2023. Publikation erwartet Ende 2026 — Entwurf bereits in Vakt hinterlegt.',
+    name: 'EN 18286:2026',
+    fullName: 'EN 18286:2026 — harmonisierte Norm zum EU AI Act',
+    description: 'Harmonisierte Norm zum EU AI Act für KI-Qualitätsmanagementsysteme, komplementär zu ISO/IEC 42001:2023. Veröffentlicht 07/2026, in Vakt noch nicht abgebildet.',
     category: 'EU-Recht / KI',
-    controls: '8 Abschnitte (Entwurf)',
+    controls: 'noch keine Kontrollen',
     color: 'text-amber-500',
     draft: true,
   },

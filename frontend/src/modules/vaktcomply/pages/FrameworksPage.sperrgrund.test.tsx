@@ -3,7 +3,7 @@
  * vorher stand der Grund nur im Tooltip eines ausgegrauten Knopfs.
  *   - nicht im Angebot (TISAX, DORA, ISO 42001) → seit 2026-11-18 gar nicht im
  *     Katalog, außer schon aktiv (Bestandsdaten bleiben sichtbar)
- *   - Entwurf (prEN 18286)                     → „noch nicht veröffentlicht"
+ *   - nicht abgebildet (EN 18286)              → „noch nicht abgebildet"
  *   - Pro-Framework ohne Pro-Lizenz            → „Braucht eine Vakt-Pro-Lizenz" + Link
  *   - Pro-Framework mit Lizenz / ohne Gate     → kein Hinweis
  */
@@ -59,7 +59,7 @@ describe('FrameworksPage — Sperrgrund auf der Karte (UX-12)', () => {
       expect(container.querySelector(`[data-framework-key="${key}"]`), key).toBeNull()
     }
     expect(container.querySelector('[data-testid="feature-lock-hint-unsold"]')).toBeNull()
-    expect(within(card(container, 'prEN18286')).getByTestId('feature-lock-hint-draft')).toHaveTextContent('noch nicht veröffentlicht')
+    expect(within(card(container, 'prEN18286')).getByTestId('feature-lock-hint-draft')).toHaveTextContent('noch nicht abgebildet')
     const pro = within(card(container, 'BSI')).getByTestId('feature-lock-hint-pro')
     expect(pro).toHaveTextContent('Braucht eine Vakt-Pro-Lizenz')
     expect(within(pro).getByRole('link', { name: 'Lizenz aktivieren' })).toHaveAttribute('href', '/settings')

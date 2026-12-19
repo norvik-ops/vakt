@@ -721,11 +721,11 @@ func (h *Handler) GeneratePolicyDraft(c echo.Context) error {
 		}
 		return errResp(c, http.StatusInternalServerError, "AI generation failed", "CK_AI_FAILED")
 	}
-	// EU AI Act Art. 52: users must be informed when content is AI-generated.
+	// EU AI Act Art. 50 (VO 2024/1689): users must be informed when content is AI-generated.
 	return c.JSON(http.StatusOK, map[string]any{
 		"draft":         draft,
 		"ai_generated":  true,
-		"ai_disclaimer": "KI-generierter Entwurf gemäß EU-KI-Verordnung Art. 52 — bitte von einem qualifizierten Experten prüfen lassen.",
+		"ai_disclaimer": "KI-generierter Entwurf gemäß EU-KI-Verordnung Art. 50 — bitte von einem qualifizierten Experten prüfen lassen.",
 	})
 }
 

@@ -252,7 +252,7 @@
       "disableConfirm": "Wilt u {{name}} echt verwijderen? Alle bijbehorende beheersmaatregelen en bewijsmateriaal worden definitief verwijderd.",
       "disabling": "Verwijderen…",
       "confirmDisable": "Ja, deactiveren",
-      "frameworkStatusDraft": "Concept — verwacht eind 2026",
+      "frameworkStatusDraft": "Nog niet afgedekt",
       "frameworkStatusNotOffered": "Niet aangeboden",
       "frameworkStatusNotOfferedHint": "Dit raamwerk wordt momenteel niet aangeboden en kan niet worden geactiveerd."
     },
@@ -2510,7 +2510,7 @@
       "description": "Deze functie maakt deel uit van Vakt, maar wordt momenteel in geen enkel abonnement aangeboden. Een licentie ontgrendelt haar niet."
     },
     "draft": {
-      "hint": "De norm is nog niet gepubliceerd. Te activeren zodra de definitieve versie verschijnt."
+      "hint": "Vakt dekt deze norm nog niet af. Te activeren zodra de controls beschikbaar zijn."
     },
     "notFound": {
       "title": "Pagina niet gevonden",

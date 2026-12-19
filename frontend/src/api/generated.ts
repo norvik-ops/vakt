@@ -26799,7 +26799,7 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Generated draft (EU AI Act Art. 52 disclosure included) */
+                /** @description Generated draft (EU AI Act Art. 50 disclosure included) */
                 200: {
                     headers: {
                         [name: string]: unknown;

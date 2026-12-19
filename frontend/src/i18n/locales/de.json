@@ -252,7 +252,7 @@
       "disableConfirm": "Möchtest du {{name}} wirklich entfernen? Alle zugehörigen Controls und Nachweise werden unwiderruflich gelöscht.",
       "disabling": "Wird entfernt…",
       "confirmDisable": "Ja, deaktivieren",
-      "frameworkStatusDraft": "Entwurf — erwartet Ende 2026",
+      "frameworkStatusDraft": "Noch nicht abgebildet",
       "frameworkStatusNotOffered": "Nicht im Angebot",
       "frameworkStatusNotOfferedHint": "Dieses Rahmenwerk wird derzeit nicht angeboten und kann nicht aktiviert werden."
     },
@@ -2510,7 +2510,7 @@
       "description": "Diese Funktion ist in Vakt enthalten, wird aber derzeit in keinem Tarif angeboten. Eine Lizenz schaltet sie nicht frei."
     },
     "draft": {
-      "hint": "Der Standard ist noch nicht veröffentlicht. Aktivierbar, sobald die Endfassung vorliegt."
+      "hint": "Die Norm ist in Vakt noch nicht abgebildet. Aktivierbar, sobald die Kontrollen hinterlegt sind."
     },
     "notFound": {
       "title": "Seite nicht gefunden",

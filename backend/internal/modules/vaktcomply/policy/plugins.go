@@ -56,7 +56,7 @@ type AvailableFramework struct {
 var builtinAvailable = []struct {
 	name                string
 	description         string
-	status              string // "draft" for pre-publication standards; empty for stable
+	status              string // "draft" = listed but not activatable (no controls yet); empty for stable
 	expectedPublication string // expected publication date for draft standards; empty for stable
 }{
 	{"NIS2", "EU-Richtlinie zur Netz- und Informationssicherheit (NIS 2) — gilt für wesentliche und wichtige Einrichtungen.", "", ""},
@@ -68,10 +68,12 @@ var builtinAvailable = []struct {
 	{"ISO42001", "ISO/IEC 42001:2023 — KI-Managementsystem-Standard für verantwortungsvolle KI-Entwicklung und -Nutzung.", "", ""},
 	{"TISAX", "TISAX® / VDA ISA — Informationssicherheitsstandard der Automobilindustrie für Zulieferer mit OEM-Datenzugang.", "draft", ""},
 	{"DSGVO-TOM", "DSGVO Art. 32 TOMs — Technische und organisatorische Maßnahmen gemäß Art. 32 DSGVO, abgeleitet aus ISO 27001.", "", ""},
-	{"CIS", "CIS Controls v8 — 18 Kontrollgruppen des Center for Internet Security. IG1-Safeguards als Mindestanforderung für alle Organisationen.", "", ""},
+	{"CIS", "CIS Controls v8.1 — 18 Kontrollgruppen des Center for Internet Security. IG1-Safeguards als Mindestanforderung für alle Organisationen.", "", ""},
 	{"KRITIS", "KRITIS-DachG — Resilienzanforderungen für Betreiber kritischer Anlagen in Deutschland (§§ 8, 12, 13, 16, 18, 20 KRITIS-DachG, BGBl. 2026 I Nr. 66).", "", ""},
-	{"C5", "BSI C5:2020 — Cloud Computing Compliance Criteria Catalogue. Prüfgrundlage für Cloud-Dienste in Deutschland (Hetzner, IONOS, AWS-DE, Azure-DE).", "", ""},
+	{"C5", "BSI C5:2026 — Cloud Computing Compliance Criteria Catalogue. Prüfgrundlage für Cloud-Dienste in Deutschland (Hetzner, IONOS, AWS-DE, Azure-DE).", "", ""},
 	{"ISO27017", "ISO/IEC 27017:2015 — Code of Practice für Informationssicherheitsmaßnahmen für Cloud-Dienste (CSP & CSC). Ergänzt ISO 27001 um 7 Cloud-spezifische Controls.", "", ""},
 	{"ISO27018", "ISO/IEC 27018:2019 — Code of Practice zum Schutz personenbezogener Daten (PII) in Public Clouds. Auftragsverarbeiter nach Art. 28 DSGVO.", "", ""},
-	{"prEN18286", "prEN 18286 — EU AI Act harmonisierter Standard (Entwurf). KI-Managementsystem-Anforderungen komplementär zu ISO/IEC 42001:2023. Publikation erwartet Ende 2026.", "draft", "2026-12-31"},
+	// EN 18286 ist seit 07/2026 veröffentlicht; Vakt hat dafür noch keine Kontrollen.
+	// Status "draft" hält das Framework weiter nicht aktivierbar (Stand 2026-12-19).
+	{"prEN18286", "EN 18286:2026 — harmonisierte Norm zum EU AI Act für KI-Qualitätsmanagementsysteme, komplementär zu ISO/IEC 42001:2023. Veröffentlicht 07/2026, in Vakt noch nicht abgebildet.", "draft", ""},
 }
