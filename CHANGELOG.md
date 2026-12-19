@@ -6,6 +6,25 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Richtlinienvorlagen
+- **Vorlagen auf aktuellem Stand** (Stand 12/2026, nicht anwaltlich geprüft). Passwort-Richtlinien
+  ohne Wechsel nach Kalender, nur noch bei Anlass; Mindestlänge 15 Zeichen ohne MFA, 8 mit MFA; privilegierte Konten immer
+  mit MFA und mindestens 16 Zeichen, Passkey oder Hardware-Token bevorzugt;
+  keine erzwungenen Zeichenklassen, Abgleich gegen kompromittierte Passwörter (NIST SP 800-63B-4,
+  BSI ORP.4.A23). ISMS-Richtlinie verweist auf das Risikoregister statt auf eine nicht vorhandene
+  „Risikorichtlinie“. Kein Verweis mehr auf das archivierte Vakt Scan. Datenschutzrichtlinie für
+  Mitarbeiter ohne pauschalen § 26 BDSG (EuGH C-34/21). Bestehende Richtlinien in Ihrer Instanz sind
+  Kopien und bleiben unverändert; wer eine ältere Passwort-Richtlinie übernommen hat, passt sie bei
+  der nächsten Überprüfung selbst an (#340).
+- **Vorlagenbibliothek kommt aus dem Programm** statt aus der Datenbank, so erreichen Korrekturen
+  jede Instanz mit dem nächsten Update (ADR-0102). Die Tabelle `ck_policy_templates` bleibt
+  unverändert liegen. **Einmaliger Bruch nur für externe API-Skripte:** Die IDs aus
+  `GET /api/v1/vaktcomply/templates` ändern sich mit diesem Update einmal und sind danach auf jeder
+  Instanz und in jedem Release gleich. Die Oberfläche ist nicht betroffen (#340).
+- **DSGVO-Starter-Paket 1.1.0:** Aufbewahrung Buchhaltung 10/8/6 Jahre ab Schluss des Kalenderjahres
+  (BEG IV), Bewerber-Rechtsgrundlage Art. 6 Abs. 1 lit. b DSGVO, AGG-Fristen statt
+  „Verjährungsfrist“, keine Verweise mehr auf das archivierte Vakt Privacy (#340).
+
 ### Vakt Comply (berührt Kernweg 5 — Framework wählen)
 - **Framework-Namen nennen den Stand, den Vakt abbildet.** BSI C5 heißt jetzt „C5:2026“ statt
   „C5:2020“ (die Kontrollen waren schon C5:2026), CIS Controls „v8.1“ statt „v8“. Die NIS2-Karte

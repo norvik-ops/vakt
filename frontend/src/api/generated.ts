@@ -2845,7 +2845,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List DB-backed compliance templates */
+        /** List compliance library templates */
         get: {
             parameters: {
                 query?: {
@@ -2898,7 +2898,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a DB-backed compliance template */
+        /** Get a compliance library template */
         get: {
             parameters: {
                 query?: never;
@@ -31498,9 +31498,17 @@ export interface components {
             /** @description The policy body text. */
             content: string;
         };
-        /** @description A DB-backed compliance template (ck_policy_templates). */
+        /**
+         * @description A template of the compliance template library. Since ADR-0102 the entries
+         *     come from the catalog compiled into the binary (no longer from the table
+         *     ck_policy_templates), so a corrected text reaches every instance with the
+         *     next release.
+         */
         PolicyTemplate: {
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description Stable UUIDv5 derived from the template's immutable slug — the same on every instance and release.
+             */
             id: string;
             /** @enum {string} */
             category: "policy" | "dpia" | "avv";
@@ -31509,7 +31517,10 @@ export interface components {
             content: string;
             tags?: string[];
             framework?: string | null;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description Release stand of the compiled-in catalog.
+             */
             created_at?: string;
         };
         /**

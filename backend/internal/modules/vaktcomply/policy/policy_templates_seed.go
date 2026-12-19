@@ -3,14 +3,10 @@
 
 package policy
 
-import (
-	"context"
-	"fmt"
-
-	"github.com/jackc/pgx/v5/pgxpool"
-)
-
-// DBPolicyTemplate mirrors the ck_policy_templates DB row returned by seed/list queries.
+// DBPolicyTemplate is one entry of the template library served by
+// GET /vaktcomply/templates. The name is historic: until 2026-12 the entries came
+// from the table ck_policy_templates; since ADR-0102 they come from
+// builtinDBTemplates below (see policy_templates_catalog.go).
 type DBPolicyTemplate struct {
 	ID          string   `json:"id"`
 	Category    string   `json:"category"`
@@ -22,7 +18,13 @@ type DBPolicyTemplate struct {
 	CreatedAt   string   `json:"created_at"`
 }
 
+// seedTemplate is one compiled-in library entry.
+//
+// slug is IMMUTABLE once released: the public UUID of the entry is derived from
+// it (CatalogTemplateID). Renaming a slug changes the ID that API clients hold.
+// Titles and texts may change freely, the slug may not.
 type seedTemplate struct {
+	slug        string
 	category    string
 	name        string
 	description string
@@ -36,6 +38,7 @@ func strPtr(s string) *string { return &s }
 var builtinDBTemplates = []seedTemplate{
 	// --- Policies ---
 	{
+		slug:     "isms-policy",
 		category: "policy",
 		name:     "Informationssicherheitsrichtlinie",
 		description: "Grundlegende Richtlinie für das Informationssicherheitsmanagementsystem (ISMS) der Organisation " +
@@ -80,6 +83,7 @@ Diese Richtlinie wird mindestens jährlich oder bei wesentlichen Änderungen der
 		framework: strPtr("ISO 27001"),
 	},
 	{
+		slug:     "password-policy",
 		category: "policy",
 		name:     "Passwort- und Zugangskontrollrichtlinie",
 		description: "Regelungen für sichere Passwörter, Multi-Faktor-Authentifizierung und Verwaltung von " +
@@ -94,9 +98,11 @@ Diese Richtlinie gilt für alle Benutzerkonten auf Systemen, Anwendungen und Die
 
 Für alle Benutzerkonten gelten folgende Mindestanforderungen:
 
-- Mindestlänge: 12 Zeichen (privilegierte Konten: 16 Zeichen)
-- Kombination aus Groß- und Kleinbuchstaben, Ziffern und Sonderzeichen
-- Keine vollständigen Wörterbuchbegriffe oder vorhersehbare Muster
+- Mindestlänge: 15 Zeichen, wenn das Passwort der einzige Faktor ist; 8 Zeichen, wenn zusätzlich MFA genutzt wird
+- Privilegierte und administrative Konten: immer mit MFA, Passwort mindestens 16 Zeichen; Passkey oder Hardware-Token (FIDO2) werden bevorzugt
+- Lange Passphrasen sind erwünscht; Systeme unterstützen mindestens 64 Zeichen
+- Keine erzwungenen Zeichenklassen (Groß-/Kleinbuchstaben, Ziffern, Sonderzeichen): Länge schützt besser als Komplexität
+- Neue Passwörter werden gegen eine Liste bekannter, häufiger oder kompromittierter Passwörter geprüft
 - Kein Bezug zu persönlichen Daten (Name, Geburtsdatum, Unternehmensname)
 - Passwörter dürfen nicht für mehrere Dienste wiederverwendet werden
 
@@ -105,7 +111,9 @@ Für alle Benutzerkonten gelten folgende Mindestanforderungen:
 - Passwörter sind geheim zu halten und dürfen nicht schriftlich notiert oder unverschlüsselt gespeichert werden.
 - Die Nutzung eines von der IT genehmigten Passwort-Managers ist empfohlen.
 - Passwörter dürfen niemals per E-Mail oder Messenger übermittelt werden.
-- Bei Verdacht auf Kompromittierung ist das Passwort unverzüglich zu ändern und der ISB zu informieren.
+- Kein anlassloser, zeitgesteuerter Passwortwechsel (BSI IT-Grundschutz ORP.4.A23; NIST SP 800-63B-4).
+- Bei Verdacht oder Nachweis einer Kompromittierung, wenn das Passwort in einem bekannten Datenleck auftaucht, und beim Wechsel von Initial- oder Standardpasswörtern ist das Passwort unverzüglich zu ändern; ein Verdacht wird dem ISB gemeldet.
+- Gemeinsam genutzte, privilegierte und Dienstkonto-Passwörter werden geändert, sobald eine Person mit Kenntnis des Passworts ausscheidet oder die Aufgabe wechselt.
 
 ## 4. Multi-Faktor-Authentifizierung (MFA)
 
@@ -130,6 +138,7 @@ Administrationskonten werden ausschließlich für administrative Tätigkeiten ve
 		framework: strPtr("ISO 27001"),
 	},
 	{
+		slug:     "employee-privacy-policy",
 		category: "policy",
 		name:     "Datenschutzrichtlinie für Mitarbeiter",
 		description: "Datenschutzinformation für Mitarbeiter gemäß Art. 13 DSGVO. Erläutert, welche personenbezogenen " +
@@ -156,7 +165,8 @@ Die Verarbeitung erfolgt auf Basis von:
 - Art. 6 Abs. 1 lit. b DSGVO (Vertragserfüllung) für die Durchführung des Arbeitsverhältnisses
 - Art. 6 Abs. 1 lit. c DSGVO (rechtliche Verpflichtung) für gesetzlich vorgeschriebene Meldungen
 - Art. 6 Abs. 1 lit. f DSGVO (berechtigtes Interesse) für IT-Sicherheitsmaßnahmen
-- § 26 BDSG für beschäftigungsbezogene Zwecke
+- Art. 9 Abs. 2 lit. b DSGVO i. V. m. § 26 Abs. 3 BDSG für besondere Kategorien (z. B. Arbeitsunfähigkeitsbescheinigungen)
+- ggf. Kollektivvereinbarung (Betriebsvereinbarung) nach Art. 88 DSGVO, § 26 Abs. 4 BDSG, nur soweit sie die Anforderungen des Art. 88 Abs. 2 DSGVO erfüllt
 
 ## 4. Empfänger der Daten
 
@@ -176,6 +186,7 @@ Sie haben das Recht auf Auskunft (Art. 15), Berichtigung (Art. 16), Löschung (A
 		framework: nil,
 	},
 	{
+		slug:     "acceptable-use-policy",
 		category: "policy",
 		name:     "Richtlinie zur Nutzung von IT-Geräten und IT-Ressourcen",
 		description: "Acceptable-Use-Policy für IT-Geräte, Internet und E-Mail. Regelt erlaubte und verbotene " +
@@ -227,6 +238,7 @@ Verlust oder Diebstahl von IT-Geräten ist unverzüglich dem IT-Helpdesk und der
 		framework: strPtr("ISO 27001"),
 	},
 	{
+		slug:     "incident-response-policy",
 		category: "policy",
 		name:     "Incident-Response-Richtlinie",
 		description: "Richtlinie zur Erkennung, Meldung und strukturierten Behandlung von IT-Sicherheitsvorfällen. " +
@@ -284,6 +296,7 @@ Alle Vorfälle werden im Vorfallsregister (Incident Register) dokumentiert, unab
 
 	// --- DPIAs ---
 	{
+		slug:     "dpia-hr-system",
 		category: "dpia",
 		name:     "DSFA-Vorlage: HR-System",
 		description: "Standardvorlage für eine Datenschutz-Folgenabschätzung (DSFA) gemäß Art. 35 DSGVO für " +
@@ -349,6 +362,7 @@ _Verantwortlicher: _______________ | Datum: _______________ | DSB: _____________
 		framework: nil,
 	},
 	{
+		slug:     "dpia-customer-db",
 		category: "dpia",
 		name:     "DSFA-Vorlage: Kundendatenbank",
 		description: "Standardvorlage für eine Datenschutz-Folgenabschätzung gemäß Art. 35 DSGVO für " +
@@ -418,6 +432,7 @@ _Verantwortlicher: _______________ | Datum: _______________ | DSB: _____________
 
 	// --- AVVs ---
 	{
+		slug:     "avv-standard",
 		category: "avv",
 		name:     "AVV-Standardvorlage (Art. 28 DSGVO)",
 		description: "Standardvorlage für einen Auftragsverarbeitungsvertrag gemäß Art. 28 DSGVO. Geeignet für " +
@@ -501,40 +516,4 @@ _Verantwortlicher: _______________ | Auftragsverarbeiter: _______________`,
 		tags:      []string{"dsgvo", "art28"},
 		framework: nil,
 	},
-}
-
-// SeedPolicyTemplates inserts the built-in compliance templates into the database
-// if the ck_policy_templates table is empty. It is idempotent and safe to call on
-// every startup.
-func SeedPolicyTemplates(ctx context.Context, db *pgxpool.Pool) error {
-	var count int
-	// orgid-lint: global — ck_policy_templates is a shared system catalogue, not per-org
-	if err := db.QueryRow(ctx, `SELECT COUNT(*) FROM ck_policy_templates`).Scan(&count); err != nil {
-		return fmt.Errorf("seed policy templates: count check: %w", err)
-	}
-	if count > 0 {
-		return nil // already seeded
-	}
-
-	tx, err := db.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("seed policy templates: begin tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	for _, t := range builtinDBTemplates {
-		_, err := tx.Exec(ctx, `
-			INSERT INTO ck_policy_templates (category, name, description, content, tags, framework)
-			VALUES ($1, $2, $3, $4, $5, $6)
-			ON CONFLICT DO NOTHING
-		`, t.category, t.name, t.description, t.content, t.tags, t.framework)
-		if err != nil {
-			return fmt.Errorf("seed policy templates: insert %q: %w", t.name, err)
-		}
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("seed policy templates: commit: %w", err)
-	}
-	return nil
 }

@@ -565,9 +565,8 @@ func registerRoutes(lifecycleCtx context.Context, e *echo.Echo, internal *echo.E
 		if err := ckSvc.SeedPrerequisiteChains(ctx); err != nil {
 			log.Warn().Err(err).Msg("seed prerequisite chains failed (non-critical)")
 		}
-		if err := vaktcomply.SeedPolicyTemplates(ctx, pool); err != nil {
-			log.Warn().Err(err).Msg("seed policy templates failed (non-critical)")
-		}
+		// ADR-0102: no SeedPolicyTemplates any more — GET /templates reads the
+		// compiled-in catalog. ck_policy_templates stays in the schema, unread.
 		ckHandler := vaktcomply.NewHandler(ckSvc).WithDB(pool)
 		// R1-SEC-14: POST /policies/generate-draft calls the AI client from the
 		// policy service; it gets the same rate-limit/quota gate as /ai/*.

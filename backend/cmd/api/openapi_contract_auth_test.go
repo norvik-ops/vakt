@@ -55,6 +55,14 @@ var authContractCases = []contractCase{
 		realPath: "/api/v1/vaktcomply/policies", specPath: "/api/v1/vaktcomply/policies"},
 	{name: "auth_vaktcomply_policy_templates", method: http.MethodGet,
 		realPath: "/api/v1/vaktcomply/policy-templates", specPath: "/api/v1/vaktcomply/policy-templates"},
+	// ADR-0102: the template library comes from the compiled-in catalog. The
+	// fixed UUID is password-policy's UUIDv5 — if it stops resolving, the
+	// namespace or slug changed and every client-held ID broke with it.
+	{name: "auth_vaktcomply_templates", method: http.MethodGet,
+		realPath: "/api/v1/vaktcomply/templates?category=policy", specPath: "/api/v1/vaktcomply/templates"},
+	{name: "auth_vaktcomply_template_by_id", method: http.MethodGet,
+		realPath: "/api/v1/vaktcomply/templates/2b1f47cc-cfa5-5805-be69-815787a7d2bf",
+		specPath: "/api/v1/vaktcomply/templates/{id}"},
 	// NOTE: vaktaware/campaigns and /api-keys are deliberately absent. They are
 	// Pro-gated and answer 402 on a Community licence — correct behaviour, but it
 	// means they can never produce a 200 body here. A case that cannot pass is not

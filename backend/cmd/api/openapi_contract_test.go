@@ -98,7 +98,8 @@ var contractCases = []contractCase{
 	{name: "vaktcomply_db_templates", method: http.MethodGet,
 		realPath: "/api/v1/vaktcomply/templates", specPath: "/api/v1/vaktcomply/templates"},
 	{name: "vaktcomply_db_template_by_id", method: http.MethodGet,
-		realPath: "/api/v1/vaktcomply/templates/00000000-0000-0000-0000-000000000001",
+		// Feste Katalog-UUID von password-policy (ADR-0102, UUIDv5 aus dem Slug).
+		realPath: "/api/v1/vaktcomply/templates/2b1f47cc-cfa5-5805-be69-815787a7d2bf",
 		specPath: "/api/v1/vaktcomply/templates/{id}"},
 }
 

@@ -6,9 +6,8 @@ package vaktcomply
 import (
 	"context"
 
-	"github.com/jackc/pgx/v5/pgtype"
-
 	"github.com/matharnica/vakt/internal/db"
+	"github.com/matharnica/vakt/internal/modules/vaktcomply/policy"
 )
 
 // S121-F6 (A3): the export/calendar handlers used to call h.q.* (sqlc) directly,
@@ -16,36 +15,22 @@ import (
 // service methods own the queries; the handler now calls them and only shapes
 // the HTTP/iCal/DTO output.
 
-// ListPolicyTemplates returns DB-backed compliance templates, optionally filtered
-// by category ("policy" | "dpia" | "avv"; empty = all).
-func (s *Service) ListPolicyTemplates(ctx context.Context, category string) ([]DBPolicyTemplate, error) {
-	arg := db.ListCKPolicyTemplatesParams{}
-	if category != "" {
-		arg.Category = pgtype.Text{String: category, Valid: true}
-	}
-	rows, err := s.q.ListCKPolicyTemplates(ctx, arg)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]DBPolicyTemplate, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, templateListRowToDTO(r))
-	}
-	return out, nil
+// ListPolicyTemplates returns the template library, optionally filtered by
+// category ("policy" | "dpia" | "avv"; empty = all). ADR-0102: the entries come
+// from the compiled-in catalog, not from ck_policy_templates, so a corrected
+// text reaches every instance with the next release.
+func (s *Service) ListPolicyTemplates(_ context.Context, category string) ([]DBPolicyTemplate, error) {
+	return policy.CatalogTemplates(category), nil
 }
 
-// GetPolicyTemplate returns a single DB-backed template by UUID. A missing row
+// GetPolicyTemplate returns one library entry by its public UUID. An unknown ID
 // surfaces as the ErrNotFound sentinel so the handler can answer 404.
-func (s *Service) GetPolicyTemplate(ctx context.Context, id string) (*DBPolicyTemplate, error) {
-	r, err := s.q.GetCKPolicyTemplateByID(ctx, id)
-	if err != nil {
-		if isNotFound(err) {
-			return nil, ErrNotFound
-		}
-		return nil, err
+func (s *Service) GetPolicyTemplate(_ context.Context, id string) (*DBPolicyTemplate, error) {
+	tmpl, ok := policy.CatalogTemplateByID(id)
+	if !ok {
+		return nil, ErrNotFound
 	}
-	dto := templateGetRowToDTO(r)
-	return &dto, nil
+	return &tmpl, nil
 }
 
 // ICalDeadlines bundles the three deadline sources that feed the compliance

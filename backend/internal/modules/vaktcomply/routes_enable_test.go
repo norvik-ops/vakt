@@ -161,25 +161,46 @@ func TestBareControlsRouteIsRegistered(t *testing.T) {
 
 // TestDBTemplatesRoutesAreRegistered is a regression test for
 // h.ListDBPolicyTemplates/h.GetDBPolicyTemplate existing as fully-implemented
-// handlers (querying ck_policy_templates via sqlc) with no route ever
-// registered for them. PolicyTemplatesPage.tsx has called
-// GET /vaktcomply/templates?category=policy|dpia|avv since it was added and
-// silently 404'd — the frontend's policy/DPIA/AVV template picker never had
+// handlers with no route ever registered for them. PolicyTemplatesPage.tsx has
+// called GET /vaktcomply/templates?category=policy|dpia|avv since it was added
+// and silently 404'd — the frontend's policy/DPIA/AVV template picker never had
 // anything to show.
+//
+// Since ADR-0102 the handlers read the compiled-in catalog and need no DB, so
+// the service-less handler answers for real: 200 for the list and a known ID,
+// 404 (TEMPLATE_NOT_FOUND from the handler, not a missing route) for an
+// unknown ID.
 func TestDBTemplatesRoutesAreRegistered(t *testing.T) {
 	e := echo.New()
 	e.Use(middleware.Recover())
 	g := e.Group("")
-	registerRoutes(g, &Handler{}) // service-less — a 404 here means routing is still broken
+	registerRoutes(g, &Handler{})
 
-	for _, path := range []string{"/templates?category=policy", "/templates/00000000-0000-0000-0000-000000000000"} {
-		t.Run(path, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, path, nil)
+	cases := []struct {
+		path string
+		want int
+	}{
+		{"/templates?category=policy", http.StatusOK},
+		{"/templates/" + policy.CatalogTemplateID("password-policy"), http.StatusOK},
+		{"/templates/00000000-0000-0000-0000-000000000000", http.StatusNotFound},
+	}
+	for _, tc := range cases {
+		t.Run(tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
 			rec := httptest.NewRecorder()
 			e.ServeHTTP(rec, req)
 
-			assert.NotEqual(t, http.StatusNotFound, rec.Code,
-				"GET "+path+" must resolve to a handler, not 404")
+			assert.Equal(t, tc.want, rec.Code, rec.Body.String())
+			if tc.want == http.StatusNotFound {
+				assert.Contains(t, rec.Body.String(), "TEMPLATE_NOT_FOUND",
+					"404 must come from the handler, not from a missing route")
+			}
 		})
 	}
+
+	// INVALID_CATEGORY stays as before.
+	req := httptest.NewRequest(http.MethodGet, "/templates?category=bogus", nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }

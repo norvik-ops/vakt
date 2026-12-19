@@ -190,8 +190,6 @@ type Querier interface {
 	// Sperrt die Zeile bis zum Ende der Transaktion, damit der Statusübergang
 	// (und damit die Freigabe-Entscheidung) auf dem echten Vorzustand beruht.
 	GetCKPolicyStatusForUpdate(ctx context.Context, arg GetCKPolicyStatusForUpdateParams) (string, error)
-	// Returns a single DB-backed compliance template by UUID.
-	GetCKPolicyTemplateByID(ctx context.Context, id string) (GetCKPolicyTemplateByIDRow, error)
 	// Letzter Score-Snapshot vor heute (Board-Report Delta).
 	GetCKPreviousScore(ctx context.Context, orgID string) (float64, error)
 	GetCKPolicyVersion(ctx context.Context, arg GetCKPolicyVersionParams) (CkPolicyVersions, error)
@@ -300,8 +298,6 @@ type Querier interface {
 	// ── Policy Acceptance (s26-sqlc-vitals-5) ───────────────────────────────────
 	ListCKPolicyAcceptanceCampaigns(ctx context.Context, arg ListCKPolicyAcceptanceCampaignsParams) ([]ListCKPolicyAcceptanceCampaignsRow, error)
 	ListCKPolicyAcceptanceRequests(ctx context.Context, arg ListCKPolicyAcceptanceRequestsParams) ([]ListCKPolicyAcceptanceRequestsRow, error)
-	// DB-backed compliance templates from ck_policy_templates (optional category filter).
-	ListCKPolicyTemplates(ctx context.Context, arg ListCKPolicyTemplatesParams) ([]ListCKPolicyTemplatesRow, error)
 	// ── Policy-Versions ─────────────────────────────────────────────────────────
 	ListCKPolicyVersions(ctx context.Context, arg ListCKPolicyVersionsParams) ([]CkPolicyVersions, error)
 	ListCKQuestionnaires(ctx context.Context, arg ListCKQuestionnairesParams) ([]CkQuestionnaires, error)

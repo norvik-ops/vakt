@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/matharnica/vakt/internal/modules/vaktcomply/policy"
 	"github.com/matharnica/vakt/internal/modules/vaktcomply/reporting"
 	"github.com/matharnica/vakt/internal/modules/vaktcomply/risk"
@@ -107,11 +106,6 @@ func (s *Service) SeedFrameworkMappings(ctx context.Context) error {
 // SeedPrerequisiteChains seeds the global control prerequisite chains.
 func (s *Service) SeedPrerequisiteChains(ctx context.Context) error {
 	return s.Policy.SeedPrerequisiteChains(ctx)
-}
-
-// SeedPolicyTemplates re-exports the policy-template seeder for startup wiring.
-func SeedPolicyTemplates(ctx context.Context, db *pgxpool.Pool) error {
-	return policy.SeedPolicyTemplates(ctx, db)
 }
 
 // SoAStatusLabel re-exports policy.SoAStatusLabel so the SoA XLSX/DOCX export
