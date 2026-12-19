@@ -6,6 +6,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+---
+## [0.46.22] — 2026-12-19
+
+> **Upgrade-Hinweis:** Zwei Migrationen (**278** und **279**) laufen beim Update automatisch im
+> `migrate`-Container. Externe API-Skripte, die Vorlagen-IDs aus `GET /api/v1/vaktcomply/templates`
+> gespeichert haben, müssen die Vorlage einmal neu auswählen. Details: `docs/UPGRADE.md`, Abschnitt
+> „Framework-Kataloge und Vorlagenbibliothek (ab v0.46.22)“.
+
 ### Richtlinienvorlagen
 - **Vorlagen auf aktuellem Stand** (Stand 12/2026, nicht anwaltlich geprüft). Passwort-Richtlinien
   ohne Wechsel nach Kalender, nur noch bei Anlass; Mindestlänge 15 Zeichen ohne MFA, 8 mit MFA; privilegierte Konten immer
