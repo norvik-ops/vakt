@@ -229,6 +229,31 @@ Was du tun musst: nichts, solange du den Demo-Modus nicht nutzt. Prüfe auf eine
 Daten nur, dass weder die `.env` noch die Shell, aus der du `docker compose` oder `./scripts/update.sh`
 startest, `VAKT_DEMO=true` setzt (`env | grep VAKT_DEMO`). Ohne die Variable bleibt der Demo-Modus aus.
 
+### Framework-Kataloge und Vorlagenbibliothek (ab v0.46.22)
+
+Zwei Migrationen laufen beim Update automatisch im `migrate`-Container (bei Helm im Migrations-Job):
+
+- **Migration 278** löscht tote Framework-Querverweise (BSI-Verweise auf ganze Bausteine statt auf
+  Anforderungen, zwei nicht existierende ISO-IDs) und benennt den Framework-Namen `AIACT` in `EUAIACT`
+  um. Sie betrifft nur globale Referenzdaten, keine Daten deiner Organisationen.
+- **Migration 279** hebt bereits aktivierte C5- und KRITIS-Frameworks von Version „1.0“ auf „2026“ und
+  führt sie als eingebaut. Status, Verantwortliche und Nachweise bleiben.
+
+Beide Rückwege (`down`) sind dokumentierte No-ops.
+
+Beim ersten Start danach schreibt die API die Framework-Querverweise vollständig (fehlende Paare
+werden ergänzt, unabhängig davon, welche Frameworks aktiv sind) und gleicht die Kontrolltexte von C5
+und KRITIS mit dem eingebauten Katalog ab. Eigene Angaben an den Kontrollen bleiben unberührt.
+
+Was du tun musst:
+- In der Oberfläche: nichts.
+- **Nur wenn du externe Skripte gegen die API betreibst:** Die IDs aus
+  `GET /api/v1/vaktcomply/templates` (Vorlagenbibliothek) ändern sich mit diesem Update **einmal**.
+  Hat ein Skript eine Vorlagen-ID gespeichert, wähle die Vorlage neu aus. Danach sind die IDs auf jeder
+  Instanz und in jedem Release gleich (ADR-0102).
+- Richtlinien, die du früher aus einer Vorlage übernommen hast, sind Kopien und ändern sich nicht. Die
+  aktualisierten Vorlagen (z. B. Passwort-Richtlinie) übernimmst du bei der nächsten Überprüfung selbst.
+
 ### MFA wird zum echten zweiten Faktor (ab v0.42.35)
 
 Bis v0.42.34 war MFA **enrollment-only**: ein korrektes Passwort stellte sofort
