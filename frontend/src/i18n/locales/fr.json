@@ -252,7 +252,7 @@
       "disableConfirm": "Voulez-vous vraiment supprimer {{name}} ? Tous les contrôles et preuves associés seront définitivement supprimés.",
       "disabling": "Suppression…",
       "confirmDisable": "Oui, désactiver",
-      "frameworkStatusDraft": "Brouillon — attendu fin 2026",
+      "frameworkStatusDraft": "Pas encore couvert",
       "frameworkStatusNotOffered": "Non proposé",
       "frameworkStatusNotOfferedHint": "Ce référentiel n'est actuellement pas proposé et ne peut pas être activé."
     },
@@ -2510,7 +2510,7 @@
       "description": "Cette fonctionnalité fait partie de Vakt, mais n'est actuellement proposée dans aucune offre. Une licence ne la débloque pas."
     },
     "draft": {
-      "hint": "La norme n'est pas encore publiée. Elle pourra être activée dès la parution de la version finale."
+      "hint": "Vakt ne couvre pas encore cette norme. Elle pourra être activée dès que ses contrôles seront disponibles."
     },
     "notFound": {
       "title": "Page introuvable",

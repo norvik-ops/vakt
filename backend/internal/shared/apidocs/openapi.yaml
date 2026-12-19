@@ -23599,7 +23599,7 @@ paths:
                   type: string
       responses:
         '200':
-          description: Generated draft (EU AI Act Art. 52 disclosure included)
+          description: Generated draft (EU AI Act Art. 50 disclosure included)
           content:
             application/json:
               schema:

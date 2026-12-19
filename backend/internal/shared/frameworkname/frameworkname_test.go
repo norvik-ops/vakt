@@ -17,3 +17,12 @@ func TestDisplay(t *testing.T) {
 	assert.True(t, Known("NIS2"))
 	assert.False(t, Known("XYZ"))
 }
+
+// Die Anzeigenamen landen in Audit-PDFs. Sie müssen den Stand nennen, den die
+// Kontrollen abbilden (C5:2026, CIS v8.1), und EN 18286 nicht mehr als Entwurf
+// führen — Bestandsaufnahme 2026-12-19.
+func TestDisplayNamesNennenAbgebildetenStand(t *testing.T) {
+	assert.Equal(t, "BSI C5:2026", Display("C5"))
+	assert.Equal(t, "CIS Controls v8.1", Display("CIS"))
+	assert.Equal(t, "EN 18286:2026", Display("prEN18286"))
+}

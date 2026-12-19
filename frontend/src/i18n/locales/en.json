@@ -252,7 +252,7 @@
       "disableConfirm": "Do you really want to remove {{name}}? All associated controls and evidence will be permanently deleted.",
       "disabling": "Removing…",
       "confirmDisable": "Yes, disable",
-      "frameworkStatusDraft": "Draft — expected end of 2026",
+      "frameworkStatusDraft": "Not covered yet",
       "frameworkStatusNotOffered": "Not offered",
       "frameworkStatusNotOfferedHint": "This framework is currently not offered and cannot be enabled."
     },
@@ -2510,7 +2510,7 @@
       "description": "This feature is part of Vakt but is currently not offered in any plan. A license does not unlock it."
     },
     "draft": {
-      "hint": "The standard has not been published yet. It can be activated once the final version is out."
+      "hint": "Vakt does not cover this standard yet. It can be activated once its controls are in place."
     },
     "notFound": {
       "title": "Page not found",

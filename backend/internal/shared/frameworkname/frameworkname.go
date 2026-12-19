@@ -25,12 +25,12 @@ var displayNames = map[string]string{
 	"ISO42001":  "ISO/IEC 42001:2023",
 	"TISAX":     "TISAX® / VDA ISA",
 	"DSGVO-TOM": "DSGVO Art. 32 TOM",
-	"CIS":       "CIS Controls v8",
+	"CIS":       "CIS Controls v8.1",
 	"KRITIS":    "KRITIS-DachG",
-	"C5":        "BSI C5:2020",
+	"C5":        "BSI C5:2026",
 	"ISO27017":  "ISO/IEC 27017:2015",
 	"ISO27018":  "ISO/IEC 27018:2019",
-	"prEN18286": "prEN 18286",
+	"prEN18286": "EN 18286:2026",
 }
 
 // Display gibt den Anzeigenamen zu einem Framework-Schlüssel zurück; ohne

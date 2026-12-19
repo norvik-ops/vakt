@@ -168,7 +168,7 @@ The AI advisor runs locally via Ollama on CPU — no GPU, no cloud API key requi
 | NIS2 | ✅ | ✅ |
 | ISO 27001 | ✅ | ✅ |
 | GDPR Art. 32 (TOM) | — | ✅ |
-| CIS Controls v8 | — | ✅ |
+| CIS Controls v8.1 | — | ✅ |
 | KRITIS-DachG | — | ✅ |
 | BSI C5 | — | ✅ |
 | ISO 27017 | — | ✅ |
