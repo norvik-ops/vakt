@@ -350,6 +350,9 @@ type Querier interface {
 	SaveCKIncidentReport(ctx context.Context, arg SaveCKIncidentReportParams) (SaveCKIncidentReportRow, error)
 	// ── Cross-Framework Mappings (global reference table) ───────────────────────
 	SeedCKGlobalControlMapping(ctx context.Context, arg SeedCKGlobalControlMappingParams) error
+	// Writes the whole mapping catalogue in one statement at API start. Returns the
+	// number of newly inserted rows (existing pairs are skipped by ON CONFLICT).
+	SeedCKGlobalControlMappingsBatch(ctx context.Context, arg SeedCKGlobalControlMappingsBatchParams) (int64, error)
 	// Idempotent je (org_id, control_id, title). Aufrufer iteriert die Liste;
 	// jedes Measure wird als is_builtin=TRUE eingefügt. Bis Migration 257 stand
 	// hier ein ON CONFLICT DO NOTHING ohne Arbiter auf einer Tabelle ohne

@@ -899,3 +899,27 @@ func (r *Repository) GetFrameworkMappingCounts(ctx context.Context, orgID string
 	}
 	return out, rows.Err()
 }
+
+// SeedGlobalControlMappingsBatch writes all pairs into ck_framework_control_mappings in one
+// statement (ON CONFLICT DO NOTHING) and returns the number of newly inserted rows.
+func (r *Repository) SeedGlobalControlMappingsBatch(ctx context.Context, pairs []frameworkPair) (int64, error) {
+	arg := db.SeedCKGlobalControlMappingsBatchParams{
+		SourceFrameworks:   make([]string, len(pairs)),
+		SourceControlCodes: make([]string, len(pairs)),
+		TargetFrameworks:   make([]string, len(pairs)),
+		TargetControlCodes: make([]string, len(pairs)),
+		MappingTypes:       make([]string, len(pairs)),
+	}
+	for i, p := range pairs {
+		arg.SourceFrameworks[i] = p.src
+		arg.SourceControlCodes[i] = p.srcCode
+		arg.TargetFrameworks[i] = p.tgt
+		arg.TargetControlCodes[i] = p.tgtCode
+		arg.MappingTypes[i] = p.mtype
+	}
+	n, err := r.q.SeedCKGlobalControlMappingsBatch(ctx, arg)
+	if err != nil {
+		return 0, fmt.Errorf("seed global control mappings (%d pairs): %w", len(pairs), err)
+	}
+	return n, nil
+}

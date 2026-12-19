@@ -1186,6 +1186,19 @@ INSERT INTO ck_framework_control_mappings
 VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT DO NOTHING;
 
+-- Writes the whole mapping catalogue in one statement at API start. Returns the
+-- number of newly inserted rows (existing pairs are skipped by ON CONFLICT).
+-- name: SeedCKGlobalControlMappingsBatch :execrows
+INSERT INTO ck_framework_control_mappings
+  (source_framework, source_control_code, target_framework, target_control_code, mapping_type)
+-- Parallel unnest in the select list zips the arrays row by row (PostgreSQL >= 10).
+SELECT unnest(@source_frameworks::text[]),
+       unnest(@source_control_codes::text[]),
+       unnest(@target_frameworks::text[]),
+       unnest(@target_control_codes::text[]),
+       unnest(@mapping_types::text[])
+ON CONFLICT DO NOTHING;
+
 -- ── CAPAs (Corrective and Preventive Actions) ───────────────────────────────
 
 -- name: CreateCKCAPA :one

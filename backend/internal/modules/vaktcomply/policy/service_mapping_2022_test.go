@@ -714,10 +714,11 @@ func TestISO27017BSIMappingsValid(t *testing.T) {
 func TestISO27017BSIMappingsCoversCloudBausteine(t *testing.T) {
 	covered := map[string]bool{}
 	for _, p := range iso27017BSIMappings {
-		covered[p.tgtCode] = true
+		covered[bsiBausteinOf(p.tgtCode)] = true
 	}
-	// Cloud-relevant BSI Bausteine must be covered
-	for _, code := range []string{"BSI-OPS.2.3", "BSI-CON.1", "BSI-NET.1.1", "BSI-SYS.1.6"} {
+	// Cloud-relevant BSI Bausteine must be covered (by at least one of their requirements)
+	// SYS.1.5 = Virtualisierung (VM segregation/hardening); SYS.1.6 is Containerisierung.
+	for _, code := range []string{"BSI-OPS.2.3", "BSI-CON.1", "BSI-NET.1.1", "BSI-SYS.1.5"} {
 		if !covered[code] {
 			t.Errorf("iso27017BSIMappings: missing cloud Baustein %s", code)
 		}
@@ -873,9 +874,9 @@ func TestCRABSIMappingsValid(t *testing.T) {
 func TestCRABSIMappingsCoversSecureDev(t *testing.T) {
 	covered := map[string]bool{}
 	for _, p := range craBSIMappings {
-		covered[p.tgtCode] = true
+		covered[bsiBausteinOf(p.tgtCode)] = true
 	}
-	// BSI TR-03183 Module H core Bausteine
+	// BSI TR-03183 Module H core Bausteine (by at least one of their requirements)
 	for _, code := range []string{"BSI-CON.8", "BSI-OPS.1.1.2", "BSI-CON.1", "BSI-DER.3.2"} {
 		if !covered[code] {
 			t.Errorf("craBSIMappings: missing BSI TR-03183 Baustein %s", code)

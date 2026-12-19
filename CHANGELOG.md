@@ -15,6 +15,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Kontrollen (#338).
 - **KI-Hinweis nennt den richtigen Artikel.** KI-erstellte Richtlinienentwürfe und E-Mail-Digests
   verweisen auf Art. 50 der EU-KI-Verordnung (VO 2024/1689) statt auf Art. 52 aus dem Entwurf (#338).
+- **Querverweise zu BSI IT-Grundschutz erscheinen wieder.** Bei C5, DORA, KRITIS, CRA, ISO 27017 und
+  NIS2 zeigten rund 140 Verweise auf einen ganzen BSI-Baustein (z. B. „ORP.1“) statt auf eine
+  Anforderung („ORP.1.A1“). Die Kontrollseite fand dafür nie ein Gegenstück. Die Verweise zeigen
+  jetzt auf die passende Anforderung; Paare ohne passende Anforderung sind entfernt (#341).
+- **C5 und KRITIS haben Gegenstücke in ISO 27001 und NIS2.** Sechs Mapping-Listen wurden nie
+  geschrieben, darunter C5↔ISO 27001 und KRITIS↔NIS2 (#341).
+- **Mappings werden bei jedem Start vollständig geschrieben**, unabhängig davon, welche Frameworks
+  aktiv sind (ein Statement, rund 1.500 Paare). Vorher kamen die meisten Listen nur beim Aktivieren
+  eines Frameworks in die Datenbank, Korrekturen erreichten bestehende Installationen also nie (#341).
+- **Migration 278** löscht die toten Verweise aus bestehenden Datenbanken und benennt den
+  Framework-Namen „AIACT“ in „EUAIACT“ um. Sie fasst keine Org-Daten an; der Rückweg ist ein
+  dokumentiertes No-op (#341).
 
 ---
 ## [0.46.21] — 2026-12-15

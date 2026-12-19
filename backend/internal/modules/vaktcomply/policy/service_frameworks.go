@@ -141,17 +141,10 @@ func (s *Service) EnableFramework(ctx context.Context, orgID, name, variant stri
 		}
 	}
 
-	// Seed cross-framework mappings via registry (S79-9).
-	// Each entry fires when the newly enabled framework matches either fwA or fwB.
-	for _, entry := range s.MappingRegistry() {
-		if name == entry.fwA || name == entry.fwB {
-			if seedErr := entry.fn(ctx, orgID); seedErr != nil {
-				log.Warn().Err(seedErr).
-					Str("fw_a", entry.fwA).Str("fw_b", entry.fwB).Str("framework", name).
-					Msg("failed to seed cross-framework mappings (non-critical)")
-			}
-		}
-	}
+	// Cross-framework mappings are not seeded here. SeedFrameworkMappings writes the whole
+	// catalogue into the global table at every API start, and an org can only enable a
+	// framework while the API runs — so the pairs already exist. Writing them again here would
+	// only repeat ON CONFLICT no-ops (2026-12-19).
 
 	return fw, nil
 }
@@ -317,281 +310,276 @@ func (s *Service) GetControlMappings(ctx context.Context, orgID, controlID strin
 	return mappings, nil
 }
 
-// SeedFrameworkMappings idempotently seeds the global ISO 27001 ↔ NIS2 and
-// ISO 27001 ↔ BSI cross-framework control mappings into ck_framework_control_mappings.
-// These are global text-code entries — no org_id required.
-// Called once on startup alongside ReseedBuiltinControls.
+// Global mappings seeded on every start by SeedFrameworkMappings (both directions).
+// Framework names must match the lower(name) LIKE '%<name>%' pattern used at query time.
+
+// ISO 27001:2022 ↔ NIS2 / §30 BISG bidirectional mappings.
+// Source: BSI Onepager "NIS-2 und ISO/IEC 27001:2022" (§30 Abs. 2 S. 2 Nr. 1–10).
+// §30 BISG Nr. = NIS2 Art. 21 §2 sub-clause (a)–(j); NIS2 control IDs as stored in DB.
+var startupISO27001NIS2Mappings = []frameworkPair{
+	// §30 Nr. 1 / §2(a) — Risikoanalyse + IT-Sicherheitskonzept → NIS2-A.1
+	{"ISO27001", "A.5.1", "NIS2", "NIS2-A.1", "equivalent"},  // Policies for IS
+	{"ISO27001", "A.5.2", "NIS2", "NIS2-A.1", "partial"},     // IS roles and responsibilities
+	{"ISO27001", "A.5.3", "NIS2", "NIS2-A.1", "partial"},     // Segregation of duties
+	{"ISO27001", "A.5.4", "NIS2", "NIS2-A.1", "partial"},     // Management responsibilities
+	{"ISO27001", "A.5.7", "NIS2", "NIS2-A.1", "partial"},     // Threat intelligence
+	{"ISO27001", "A.5.31", "NIS2", "NIS2-A.1", "partial"},    // Legal/regulatory requirements
+	{"ISO27001", "A.5.35", "NIS2", "NIS2-A.1", "partial"},    // Independent review of IS
+	{"ISO27001", "A.5.36", "NIS2", "NIS2-A.1", "equivalent"}, // Compliance with IS policies
+	{"ISO27001", "A.8.34", "NIS2", "NIS2-A.1", "partial"},    // Protection during audit testing
+
+	// §30 Nr. 2 / §2(b) — Bewältigung von Sicherheitsvorfällen → NIS2-B.1, NIS2-B.5
+	{"ISO27001", "A.5.24", "NIS2", "NIS2-B.1", "equivalent"}, // Incident management planning
+	{"ISO27001", "A.5.25", "NIS2", "NIS2-B.1", "partial"},    // Assessment of IS events
+	{"ISO27001", "A.5.26", "NIS2", "NIS2-B.1", "partial"},    // Response to IS incidents
+	{"ISO27001", "A.5.27", "NIS2", "NIS2-B.1", "partial"},    // Learning from incidents
+	{"ISO27001", "A.5.28", "NIS2", "NIS2-B.1", "partial"},    // Collection of evidence
+	{"ISO27001", "A.6.8", "NIS2", "NIS2-B.1", "partial"},     // IS event reporting
+	{"ISO27001", "A.8.15", "NIS2", "NIS2-B.1", "partial"},    // Logging (incident evidence)
+	{"ISO27001", "A.8.16", "NIS2", "NIS2-B.1", "partial"},    // Monitoring activities
+	{"ISO27001", "A.8.17", "NIS2", "NIS2-B.1", "partial"},    // Clock synchronisation
+	{"ISO27001", "A.6.8", "NIS2", "NIS2-B.5", "equivalent"},  // IS event reporting (24h-Meldung)
+	{"ISO27001", "A.5.24", "NIS2", "NIS2-B.5", "partial"},    // Incident planning includes notification
+
+	// §30 Nr. 3 / §2(c) — Business Continuity Management → NIS2-C.1, NIS2-C.4
+	{"ISO27001", "A.5.29", "NIS2", "NIS2-C.1", "equivalent"}, // IS during disruption
+	{"ISO27001", "A.5.30", "NIS2", "NIS2-C.1", "equivalent"}, // ICT readiness for BCM
+	{"ISO27001", "A.5.26", "NIS2", "NIS2-C.1", "partial"},    // Response to incidents (crisis)
+	{"ISO27001", "A.7.11", "NIS2", "NIS2-C.1", "partial"},    // Supporting utilities
+	{"ISO27001", "A.8.14", "NIS2", "NIS2-C.1", "partial"},    // Redundancy of processing
+	{"ISO27001", "A.8.13", "NIS2", "NIS2-C.4", "equivalent"}, // Information backup
+
+	// §30 Nr. 4 / §2(d) — Sichere Lieferkette → NIS2-D.1
+	{"ISO27001", "A.5.19", "NIS2", "NIS2-D.1", "equivalent"}, // IS in supplier relationships
+	{"ISO27001", "A.5.20", "NIS2", "NIS2-D.1", "equivalent"}, // IS in supplier agreements
+	{"ISO27001", "A.5.21", "NIS2", "NIS2-D.1", "partial"},    // IS in ICT supply chain
+	{"ISO27001", "A.5.22", "NIS2", "NIS2-D.1", "partial"},    // Supplier service monitoring
+	{"ISO27001", "A.8.30", "NIS2", "NIS2-D.1", "partial"},    // Outsourced development
+
+	// §30 Nr. 5 / §2(e) — Sicherheitsmaßnahmen + Schwachstellenmanagement → NIS2-E.3, NIS2-E.4
+	{"ISO27001", "A.8.8", "NIS2", "NIS2-E.3", "equivalent"}, // Technical vulnerability management
+	{"ISO27001", "A.8.9", "NIS2", "NIS2-E.3", "partial"},    // Configuration management
+	{"ISO27001", "A.8.7", "NIS2", "NIS2-E.3", "partial"},    // Protection against malware
+	{"ISO27001", "A.5.23", "NIS2", "NIS2-E.3", "partial"},   // IS for use of cloud services
+	{"ISO27001", "A.5.21", "NIS2", "NIS2-E.3", "partial"},   // IS in ICT supply chain
+	{"ISO27001", "A.7.3", "NIS2", "NIS2-E.3", "partial"},    // Securing offices, rooms, facilities
+	{"ISO27001", "A.7.5", "NIS2", "NIS2-E.3", "partial"},    // Protecting against physical threats
+	{"ISO27001", "A.7.13", "NIS2", "NIS2-E.3", "partial"},   // Equipment maintenance
+	{"ISO27001", "A.8.16", "NIS2", "NIS2-E.3", "partial"},   // Monitoring activities
+	{"ISO27001", "A.8.20", "NIS2", "NIS2-E.3", "partial"},   // Network security
+	{"ISO27001", "A.8.22", "NIS2", "NIS2-E.3", "partial"},   // Segregation of networks
+	{"ISO27001", "A.8.25", "NIS2", "NIS2-E.3", "partial"},   // Secure development life cycle
+	{"ISO27001", "A.8.29", "NIS2", "NIS2-E.3", "partial"},   // Security testing
+	{"ISO27001", "A.8.31", "NIS2", "NIS2-E.3", "partial"},   // Separation of dev/test/prod
+	{"ISO27001", "A.8.33", "NIS2", "NIS2-E.3", "partial"},   // Test information
+	{"ISO27001", "A.8.34", "NIS2", "NIS2-E.3", "partial"},   // Protection during audit testing
+	{"ISO27001", "A.8.8", "NIS2", "NIS2-E.4", "equivalent"}, // Vuln mgmt covers patching
+	{"ISO27001", "A.8.32", "NIS2", "NIS2-E.4", "partial"},   // Change management (patches)
+
+	// §30 Nr. 7 / §2(g) — Schulungen + Sensibilisierungsmaßnahmen → NIS2-G.2
+	{"ISO27001", "A.6.3", "NIS2", "NIS2-G.2", "equivalent"}, // IS awareness, education, training
+	{"ISO27001", "A.8.7", "NIS2", "NIS2-G.2", "partial"},    // Malware protection (user-behaviour)
+
+	// §30 Nr. 8 / §2(h) — Kryptografische Verfahren → NIS2-H.1
+	{"ISO27001", "A.8.24", "NIS2", "NIS2-H.1", "equivalent"}, // Use of cryptography
+	{"ISO27001", "A.5.31", "NIS2", "NIS2-H.1", "partial"},    // Legal requirements on cryptography
+
+	// §30 Nr. 9 / §2(i) — Personalsicherheit, Zugriffskontrolle + Assetmanagement
+	// Asset management → NIS2-A.8
+	{"ISO27001", "A.5.9", "NIS2", "NIS2-A.8", "equivalent"}, // Inventory of assets
+	{"ISO27001", "A.5.10", "NIS2", "NIS2-A.8", "partial"},   // Acceptable use of assets
+	{"ISO27001", "A.5.11", "NIS2", "NIS2-A.8", "partial"},   // Return of assets
+	{"ISO27001", "A.5.12", "NIS2", "NIS2-A.8", "partial"},   // Classification of information
+	{"ISO27001", "A.5.13", "NIS2", "NIS2-A.8", "partial"},   // Labelling of information
+	{"ISO27001", "A.5.14", "NIS2", "NIS2-A.8", "partial"},   // Information transfer
+	{"ISO27001", "A.7.10", "NIS2", "NIS2-A.8", "partial"},   // Storage media
+	// HR / people security → NIS2-A.6
+	{"ISO27001", "A.6.1", "NIS2", "NIS2-A.6", "equivalent"}, // Screening
+	{"ISO27001", "A.6.2", "NIS2", "NIS2-A.6", "partial"},    // Terms and conditions of employment
+	{"ISO27001", "A.6.4", "NIS2", "NIS2-A.6", "partial"},    // Disciplinary process
+	{"ISO27001", "A.6.5", "NIS2", "NIS2-A.6", "partial"},    // Responsibilities after termination
+	{"ISO27001", "A.7.1", "NIS2", "NIS2-A.6", "partial"},    // Physical security perimeters
+	{"ISO27001", "A.7.4", "NIS2", "NIS2-A.6", "partial"},    // Physical security monitoring
+	{"ISO27001", "A.7.7", "NIS2", "NIS2-A.6", "partial"},    // Clear desk and clear screen
+	// Access control → NIS2-F.1
+	{"ISO27001", "A.5.15", "NIS2", "NIS2-F.1", "equivalent"}, // Access control policy
+	{"ISO27001", "A.5.16", "NIS2", "NIS2-F.1", "equivalent"}, // Identity management
+	{"ISO27001", "A.5.17", "NIS2", "NIS2-F.1", "partial"},    // Authentication information
+	{"ISO27001", "A.5.18", "NIS2", "NIS2-F.1", "partial"},    // Access rights
+	{"ISO27001", "A.5.28", "NIS2", "NIS2-F.1", "partial"},    // Collection of evidence
+	{"ISO27001", "A.8.2", "NIS2", "NIS2-F.1", "partial"},     // Privileged access rights
+	{"ISO27001", "A.8.3", "NIS2", "NIS2-F.1", "partial"},     // Information access restriction
+	{"ISO27001", "A.8.18", "NIS2", "NIS2-F.1", "partial"},    // Use of privileged utility programs
+	{"ISO27001", "A.8.21", "NIS2", "NIS2-F.1", "partial"},    // Security of network services
+
+	// §30 Nr. 10 / §2(j) — Multi-Faktor-Authentisierung + gesicherte Kommunikation
+	// MFA → NIS2-F.1 (secure authentication is part of access control)
+	{"ISO27001", "A.8.5", "NIS2", "NIS2-F.1", "equivalent"}, // Secure authentication (incl. MFA)
+	// Secure communications → NIS2-E.8
+	{"ISO27001", "A.8.20", "NIS2", "NIS2-E.8", "equivalent"}, // Network security
+	{"ISO27001", "A.8.21", "NIS2", "NIS2-E.8", "equivalent"}, // Security of network services
+	{"ISO27001", "A.8.22", "NIS2", "NIS2-E.8", "partial"},    // Segregation of networks
+	{"ISO27001", "A.7.2", "NIS2", "NIS2-E.8", "partial"},     // Physical entry controls
+
+	// ENISA TIG v1.2 — additions: Req. 6.x (Secure Development) → NIS2-E.1
+	// Source: ENISA Technical Implementation Guidance EU 2024/2690, Req. 6.2.1
+	{"ISO27001", "A.8.26", "NIS2", "NIS2-E.1", "equivalent"}, // Application security requirements
+	{"ISO27001", "A.8.27", "NIS2", "NIS2-E.1", "partial"},    // Secure systems architecture
+	{"ISO27001", "A.8.28", "NIS2", "NIS2-E.1", "partial"},    // Secure coding
+	{"ISO27001", "A.5.8", "NIS2", "NIS2-E.1", "partial"},     // IS in project management
+
+	// ENISA TIG v1.2 — Req. 13.x (Physical Security) missing A.7.x entries
+	{"ISO27001", "A.7.8", "NIS2", "NIS2-E.3", "partial"},  // Workplace security (clean desk/area)
+	{"ISO27001", "A.7.12", "NIS2", "NIS2-E.3", "partial"}, // Cabling security
+}
+
+// ISO 27001:2022 ↔ BSI IT-Grundschutz bidirectional mappings.
+// BSI codes are requirement IDs (BSI-ORP.1.A1), never Baustein IDs — ck_controls holds only
+// requirements, and the lookup joins on the exact control_id.
+var startupISO27001BSIMappings = []frameworkPair{
+	{"ISO27001", "A.5.2", "BSI", "BSI-ORP.1.A1", "partial"},       // IS roles ↔ Organisation
+	{"ISO27001", "A.6.1", "BSI", "BSI-ORP.2.A1", "partial"},       // Screening ↔ Personnel
+	{"ISO27001", "A.6.2", "BSI", "BSI-ORP.2.A2", "partial"},       // Terms ↔ Personnel
+	{"ISO27001", "A.5.9", "BSI", "BSI-OPS.1.1.2.A2", "partial"},   // Asset inventory ↔ IT-Admin
+	{"ISO27001", "A.5.37", "BSI", "BSI-OPS.1.1.2.A2", "partial"},  // Documented procedures ↔ IT-Admin
+	{"ISO27001", "A.8.13", "BSI", "BSI-CON.3.A1", "equivalent"},   // Backup ↔ Data Backup Policy
+	{"ISO27001", "A.5.24", "BSI", "BSI-DER.2.1.A1", "equivalent"}, // Incident mgmt ↔ Incident Handling
+	{"ISO27001", "A.8.20", "BSI", "BSI-NET.1.1.A1", "equivalent"}, // Network security ↔ Network Architecture
+}
+
+// CIS Controls v8 (IG1) ↔ ISO 27001:2022 bidirectional mappings.
+// CIS group codes as stored in DB (e.g. "CIS-1.1") mapped to ISO 27001:2022 control IDs.
+var startupISO27001CISMappings = []frameworkPair{
+	// CIS 1 (Asset Inventory) ↔ ISO A.5.9 (Inventory of assets)
+	{"ISO27001", "A.5.9", "CIS", "CIS-1.1", "equivalent"},
+	{"ISO27001", "A.5.9", "CIS", "CIS-1.2", "partial"},
+	// CIS 2 (Software Inventory) ↔ ISO A.5.9
+	{"ISO27001", "A.5.9", "CIS", "CIS-2.1", "equivalent"},
+	// CIS 3 (Data Protection) ↔ ISO A.5.12 (Classification) + A.7.10 (Media)
+	{"ISO27001", "A.5.12", "CIS", "CIS-3.2", "equivalent"},
+	{"ISO27001", "A.7.10", "CIS", "CIS-3.3", "equivalent"},
+	// CIS 4 (Secure Configuration) ↔ ISO A.8.8 (Technical vulnerability mgmt / hardening)
+	{"ISO27001", "A.8.8", "CIS", "CIS-4.1", "equivalent"},
+	{"ISO27001", "A.8.8", "CIS", "CIS-4.4", "partial"},
+	// CIS 5 (Account Management) ↔ ISO A.5.16 (Identity management)
+	{"ISO27001", "A.5.16", "CIS", "CIS-5.1", "equivalent"},
+	{"ISO27001", "A.5.16", "CIS", "CIS-5.3", "equivalent"},
+	// CIS 6 (Access Control) ↔ ISO A.5.15 (Access control policy) + A.8.3 (Access restriction)
+	{"ISO27001", "A.5.15", "CIS", "CIS-6.1", "equivalent"},
+	{"ISO27001", "A.8.3", "CIS", "CIS-6.3", "equivalent"},
+	// CIS 7 (Vulnerability Management) ↔ ISO A.8.8
+	{"ISO27001", "A.8.8", "CIS", "CIS-7.1", "equivalent"},
+	{"ISO27001", "A.8.8", "CIS", "CIS-7.2", "equivalent"},
+	// CIS 8 (Audit Logs) ↔ ISO A.8.15 (Logging)
+	{"ISO27001", "A.8.15", "CIS", "CIS-8.2", "equivalent"},
+	{"ISO27001", "A.8.15", "CIS", "CIS-8.4", "equivalent"},
+	// CIS 9 (Email/Web) ↔ ISO A.6.3 (Awareness training covers email/web threats)
+	{"ISO27001", "A.6.3", "CIS", "CIS-9.3", "partial"},
+	// CIS 10 (Malware) ↔ ISO A.8.7 (Protection against malware)
+	{"ISO27001", "A.8.7", "CIS", "CIS-10.1", "equivalent"},
+	// CIS 11 (Data Recovery) ↔ ISO A.8.13 (Information backup)
+	{"ISO27001", "A.8.13", "CIS", "CIS-11.1", "equivalent"},
+	{"ISO27001", "A.8.13", "CIS", "CIS-11.2", "equivalent"},
+	{"ISO27001", "A.8.13", "CIS", "CIS-11.4", "partial"},
+	// CIS 12 (Network Infrastructure) ↔ ISO A.8.20 (Network security)
+	{"ISO27001", "A.8.20", "CIS", "CIS-12.1", "equivalent"},
+	// CIS 13 (Network Monitoring) ↔ ISO A.8.15 (Logging)
+	{"ISO27001", "A.8.15", "CIS", "CIS-13.1", "partial"},
+	// CIS 14 (Security Awareness) ↔ ISO A.6.3 (IS awareness, education and training)
+	{"ISO27001", "A.6.3", "CIS", "CIS-14.1", "equivalent"},
+	{"ISO27001", "A.6.3", "CIS", "CIS-14.2", "equivalent"},
+	{"ISO27001", "A.6.3", "CIS", "CIS-14.3", "partial"},
+	// CIS 15 (Service Provider Management) ↔ ISO A.5.19 (IS in supplier relationships)
+	{"ISO27001", "A.5.19", "CIS", "CIS-15.1", "equivalent"},
+	{"ISO27001", "A.5.19", "CIS", "CIS-15.2", "equivalent"},
+	// CIS 16 (Application Security) ↔ ISO A.8.26 (Application security requirements)
+	{"ISO27001", "A.8.26", "CIS", "CIS-16.1", "equivalent"},
+	{"ISO27001", "A.8.26", "CIS", "CIS-16.3", "partial"},
+	// CIS 17 (Incident Response) ↔ ISO A.5.24 (Incident management planning)
+	{"ISO27001", "A.5.24", "CIS", "CIS-17.1", "equivalent"},
+	{"ISO27001", "A.5.24", "CIS", "CIS-17.2", "partial"},
+	// CIS 18 (Penetration Testing) ↔ ISO A.8.8 (Vulnerability management)
+	{"ISO27001", "A.8.8", "CIS", "CIS-18.2", "informative"},
+}
+
+// SeedFrameworkMappings writes the complete cross-framework mapping catalogue into the global
+// table ck_framework_control_mappings. Called on every API start (cmd/api/routes.go).
+//
+// It runs regardless of which frameworks an org has enabled: the table is global (no org_id),
+// the lookup (GetMappingsForControl) only resolves pairs whose controls exist in the org, so a
+// pair for an inactive framework is inert. Running at start is what brings corrected pairs into
+// existing instances — before 2026-12-19 most lists were written only when a framework was
+// enabled, and Migration 278 deletes the dead pairs those lists used to contain.
+//
+// One statement for the whole catalogue (about 2,000 rows); existing pairs are skipped by
+// ON CONFLICT DO NOTHING. A failure is logged at error level and returned; the caller keeps
+// the API running, because missing mappings degrade the cross-reference view, not the ISMS.
 func (s *Service) SeedFrameworkMappings(ctx context.Context) error {
-	type entry struct {
-		srcFW, srcCode, tgtFW, tgtCode, mappingType string
-	}
-
-	// Framework slugs must match the lower(name) LIKE '%<slug>%' pattern used at query time.
-	// Use the exact framework names stored in ck_frameworks.
-	const (
-		iso  = "ISO27001"
-		nis2 = "NIS2"
-		bsi  = "BSI"
-	)
-
-	// ISO 27001:2022 ↔ NIS2 / §30 BISG bidirectional mappings.
-	// Source: BSI Onepager "NIS-2 und ISO/IEC 27001:2022" (§30 Abs. 2 S. 2 Nr. 1–10).
-	// §30 BISG Nr. = NIS2 Art. 21 §2 sub-clause (a)–(j); NIS2 control IDs as stored in DB.
-	isoNIS2 := []entry{
-		// §30 Nr. 1 / §2(a) — Risikoanalyse + IT-Sicherheitskonzept → NIS2-A.1
-		{iso, "A.5.1", nis2, "NIS2-A.1", "equivalent"},  // Policies for IS
-		{iso, "A.5.2", nis2, "NIS2-A.1", "partial"},     // IS roles and responsibilities
-		{iso, "A.5.3", nis2, "NIS2-A.1", "partial"},     // Segregation of duties
-		{iso, "A.5.4", nis2, "NIS2-A.1", "partial"},     // Management responsibilities
-		{iso, "A.5.7", nis2, "NIS2-A.1", "partial"},     // Threat intelligence
-		{iso, "A.5.31", nis2, "NIS2-A.1", "partial"},    // Legal/regulatory requirements
-		{iso, "A.5.35", nis2, "NIS2-A.1", "partial"},    // Independent review of IS
-		{iso, "A.5.36", nis2, "NIS2-A.1", "equivalent"}, // Compliance with IS policies
-		{iso, "A.8.34", nis2, "NIS2-A.1", "partial"},    // Protection during audit testing
-
-		// §30 Nr. 2 / §2(b) — Bewältigung von Sicherheitsvorfällen → NIS2-B.1, NIS2-B.5
-		{iso, "A.5.24", nis2, "NIS2-B.1", "equivalent"}, // Incident management planning
-		{iso, "A.5.25", nis2, "NIS2-B.1", "partial"},    // Assessment of IS events
-		{iso, "A.5.26", nis2, "NIS2-B.1", "partial"},    // Response to IS incidents
-		{iso, "A.5.27", nis2, "NIS2-B.1", "partial"},    // Learning from incidents
-		{iso, "A.5.28", nis2, "NIS2-B.1", "partial"},    // Collection of evidence
-		{iso, "A.6.8", nis2, "NIS2-B.1", "partial"},     // IS event reporting
-		{iso, "A.8.15", nis2, "NIS2-B.1", "partial"},    // Logging (incident evidence)
-		{iso, "A.8.16", nis2, "NIS2-B.1", "partial"},    // Monitoring activities
-		{iso, "A.8.17", nis2, "NIS2-B.1", "partial"},    // Clock synchronisation
-		{iso, "A.6.8", nis2, "NIS2-B.5", "equivalent"},  // IS event reporting (24h-Meldung)
-		{iso, "A.5.24", nis2, "NIS2-B.5", "partial"},    // Incident planning includes notification
-
-		// §30 Nr. 3 / §2(c) — Business Continuity Management → NIS2-C.1, NIS2-C.4
-		{iso, "A.5.29", nis2, "NIS2-C.1", "equivalent"}, // IS during disruption
-		{iso, "A.5.30", nis2, "NIS2-C.1", "equivalent"}, // ICT readiness for BCM
-		{iso, "A.5.26", nis2, "NIS2-C.1", "partial"},    // Response to incidents (crisis)
-		{iso, "A.7.11", nis2, "NIS2-C.1", "partial"},    // Supporting utilities
-		{iso, "A.8.14", nis2, "NIS2-C.1", "partial"},    // Redundancy of processing
-		{iso, "A.8.13", nis2, "NIS2-C.4", "equivalent"}, // Information backup
-
-		// §30 Nr. 4 / §2(d) — Sichere Lieferkette → NIS2-D.1
-		{iso, "A.5.19", nis2, "NIS2-D.1", "equivalent"}, // IS in supplier relationships
-		{iso, "A.5.20", nis2, "NIS2-D.1", "equivalent"}, // IS in supplier agreements
-		{iso, "A.5.21", nis2, "NIS2-D.1", "partial"},    // IS in ICT supply chain
-		{iso, "A.5.22", nis2, "NIS2-D.1", "partial"},    // Supplier service monitoring
-		{iso, "A.8.30", nis2, "NIS2-D.1", "partial"},    // Outsourced development
-
-		// §30 Nr. 5 / §2(e) — Sicherheitsmaßnahmen + Schwachstellenmanagement → NIS2-E.3, NIS2-E.4
-		{iso, "A.8.8", nis2, "NIS2-E.3", "equivalent"}, // Technical vulnerability management
-		{iso, "A.8.9", nis2, "NIS2-E.3", "partial"},    // Configuration management
-		{iso, "A.8.7", nis2, "NIS2-E.3", "partial"},    // Protection against malware
-		{iso, "A.5.23", nis2, "NIS2-E.3", "partial"},   // IS for use of cloud services
-		{iso, "A.5.21", nis2, "NIS2-E.3", "partial"},   // IS in ICT supply chain
-		{iso, "A.7.3", nis2, "NIS2-E.3", "partial"},    // Securing offices, rooms, facilities
-		{iso, "A.7.5", nis2, "NIS2-E.3", "partial"},    // Protecting against physical threats
-		{iso, "A.7.13", nis2, "NIS2-E.3", "partial"},   // Equipment maintenance
-		{iso, "A.8.16", nis2, "NIS2-E.3", "partial"},   // Monitoring activities
-		{iso, "A.8.20", nis2, "NIS2-E.3", "partial"},   // Network security
-		{iso, "A.8.22", nis2, "NIS2-E.3", "partial"},   // Segregation of networks
-		{iso, "A.8.25", nis2, "NIS2-E.3", "partial"},   // Secure development life cycle
-		{iso, "A.8.29", nis2, "NIS2-E.3", "partial"},   // Security testing
-		{iso, "A.8.31", nis2, "NIS2-E.3", "partial"},   // Separation of dev/test/prod
-		{iso, "A.8.33", nis2, "NIS2-E.3", "partial"},   // Test information
-		{iso, "A.8.34", nis2, "NIS2-E.3", "partial"},   // Protection during audit testing
-		{iso, "A.8.8", nis2, "NIS2-E.4", "equivalent"}, // Vuln mgmt covers patching
-		{iso, "A.8.32", nis2, "NIS2-E.4", "partial"},   // Change management (patches)
-
-		// §30 Nr. 7 / §2(g) — Schulungen + Sensibilisierungsmaßnahmen → NIS2-G.2
-		{iso, "A.6.3", nis2, "NIS2-G.2", "equivalent"}, // IS awareness, education, training
-		{iso, "A.8.7", nis2, "NIS2-G.2", "partial"},    // Malware protection (user-behaviour)
-
-		// §30 Nr. 8 / §2(h) — Kryptografische Verfahren → NIS2-H.1
-		{iso, "A.8.24", nis2, "NIS2-H.1", "equivalent"}, // Use of cryptography
-		{iso, "A.5.31", nis2, "NIS2-H.1", "partial"},    // Legal requirements on cryptography
-
-		// §30 Nr. 9 / §2(i) — Personalsicherheit, Zugriffskontrolle + Assetmanagement
-		// Asset management → NIS2-A.8
-		{iso, "A.5.9", nis2, "NIS2-A.8", "equivalent"}, // Inventory of assets
-		{iso, "A.5.10", nis2, "NIS2-A.8", "partial"},   // Acceptable use of assets
-		{iso, "A.5.11", nis2, "NIS2-A.8", "partial"},   // Return of assets
-		{iso, "A.5.12", nis2, "NIS2-A.8", "partial"},   // Classification of information
-		{iso, "A.5.13", nis2, "NIS2-A.8", "partial"},   // Labelling of information
-		{iso, "A.5.14", nis2, "NIS2-A.8", "partial"},   // Information transfer
-		{iso, "A.7.10", nis2, "NIS2-A.8", "partial"},   // Storage media
-		// HR / people security → NIS2-A.6
-		{iso, "A.6.1", nis2, "NIS2-A.6", "equivalent"}, // Screening
-		{iso, "A.6.2", nis2, "NIS2-A.6", "partial"},    // Terms and conditions of employment
-		{iso, "A.6.4", nis2, "NIS2-A.6", "partial"},    // Disciplinary process
-		{iso, "A.6.5", nis2, "NIS2-A.6", "partial"},    // Responsibilities after termination
-		{iso, "A.7.1", nis2, "NIS2-A.6", "partial"},    // Physical security perimeters
-		{iso, "A.7.4", nis2, "NIS2-A.6", "partial"},    // Physical security monitoring
-		{iso, "A.7.7", nis2, "NIS2-A.6", "partial"},    // Clear desk and clear screen
-		// Access control → NIS2-F.1
-		{iso, "A.5.15", nis2, "NIS2-F.1", "equivalent"}, // Access control policy
-		{iso, "A.5.16", nis2, "NIS2-F.1", "equivalent"}, // Identity management
-		{iso, "A.5.17", nis2, "NIS2-F.1", "partial"},    // Authentication information
-		{iso, "A.5.18", nis2, "NIS2-F.1", "partial"},    // Access rights
-		{iso, "A.5.28", nis2, "NIS2-F.1", "partial"},    // Collection of evidence
-		{iso, "A.8.2", nis2, "NIS2-F.1", "partial"},     // Privileged access rights
-		{iso, "A.8.3", nis2, "NIS2-F.1", "partial"},     // Information access restriction
-		{iso, "A.8.18", nis2, "NIS2-F.1", "partial"},    // Use of privileged utility programs
-		{iso, "A.8.21", nis2, "NIS2-F.1", "partial"},    // Security of network services
-
-		// §30 Nr. 10 / §2(j) — Multi-Faktor-Authentisierung + gesicherte Kommunikation
-		// MFA → NIS2-F.1 (secure authentication is part of access control)
-		{iso, "A.8.5", nis2, "NIS2-F.1", "equivalent"}, // Secure authentication (incl. MFA)
-		// Secure communications → NIS2-E.8
-		{iso, "A.8.20", nis2, "NIS2-E.8", "equivalent"}, // Network security
-		{iso, "A.8.21", nis2, "NIS2-E.8", "equivalent"}, // Security of network services
-		{iso, "A.8.22", nis2, "NIS2-E.8", "partial"},    // Segregation of networks
-		{iso, "A.7.2", nis2, "NIS2-E.8", "partial"},     // Physical entry controls
-
-		// ENISA TIG v1.2 — additions: Req. 6.x (Secure Development) → NIS2-E.1
-		// Source: ENISA Technical Implementation Guidance EU 2024/2690, Req. 6.2.1
-		{iso, "A.8.26", nis2, "NIS2-E.1", "equivalent"}, // Application security requirements
-		{iso, "A.8.27", nis2, "NIS2-E.1", "partial"},    // Secure systems architecture
-		{iso, "A.8.28", nis2, "NIS2-E.1", "partial"},    // Secure coding
-		{iso, "A.5.8", nis2, "NIS2-E.1", "partial"},     // IS in project management
-
-		// ENISA TIG v1.2 — Req. 13.x (Physical Security) missing A.7.x entries
-		{iso, "A.7.8", nis2, "NIS2-E.3", "partial"},  // Workplace security (clean desk/area)
-		{iso, "A.7.12", nis2, "NIS2-E.3", "partial"}, // Cabling security
-	}
-
-	// ISO 27001:2022 ↔ BSI IT-Grundschutz bidirectional mappings.
-	// BSI codes as stored in DB: BSI-ORP.1, BSI-ORP.2, BSI-DER.2.1, BSI-OPS.1.1.2, BSI-CON.3, BSI-NET.1.1, BSI-SYS.1.1.
-	isoBSI := []entry{
-		{iso, "A.5.1", bsi, "BSI-ORP.1", "equivalent"},     // Policies ↔ Organisation
-		{iso, "A.5.2", bsi, "BSI-ORP.1", "partial"},        // IS roles ↔ Organisation
-		{iso, "A.6.1", bsi, "BSI-ORP.2", "partial"},        // Screening ↔ Personnel
-		{iso, "A.6.2", bsi, "BSI-ORP.2", "partial"},        // Terms ↔ Personnel
-		{iso, "A.5.9", bsi, "BSI-OPS.1.1.2", "partial"},    // Asset inventory ↔ IT-Admin
-		{iso, "A.8.8", bsi, "BSI-OPS.1.1.2", "equivalent"}, // Vuln mgmt/patching ↔ IT-Admin
-		{iso, "A.5.37", bsi, "BSI-OPS.1.1.2", "partial"},   // Documented procedures ↔ IT-Admin
-		{iso, "A.8.13", bsi, "BSI-CON.3", "equivalent"},    // Backup ↔ Data Backup Policy
-		{iso, "A.8.24", bsi, "BSI-SYS.1.1", "informative"}, // Cryptography ↔ General Server
-		{iso, "A.5.24", bsi, "BSI-DER.2.1", "equivalent"},  // Incident mgmt ↔ Incident Handling
-		{iso, "A.5.15", bsi, "BSI-NET.1.1", "informative"}, // Access control policy ↔ Network Architecture
-		{iso, "A.8.20", bsi, "BSI-NET.1.1", "equivalent"},  // Network security ↔ Network Architecture
-	}
-
-	seed := func(entries []entry) error {
-		for _, e := range entries {
-			if err := s.repo.SeedGlobalControlMapping(ctx, e.srcFW, e.srcCode, e.tgtFW, e.tgtCode, e.mappingType); err != nil {
-				log.Warn().Err(err).
-					Str("src", e.srcFW+"/"+e.srcCode).
-					Str("tgt", e.tgtFW+"/"+e.tgtCode).
-					Msg("seed framework mapping failed (non-critical)")
-			}
-			// Reverse direction
-			if err := s.repo.SeedGlobalControlMapping(ctx, e.tgtFW, e.tgtCode, e.srcFW, e.srcCode, e.mappingType); err != nil {
-				log.Warn().Err(err).
-					Str("src", e.tgtFW+"/"+e.tgtCode).
-					Str("tgt", e.srcFW+"/"+e.srcCode).
-					Msg("seed reverse framework mapping failed (non-critical)")
-			}
-		}
-		return nil
-	}
-
-	// CIS Controls v8 (IG1) ↔ ISO 27001:2022 bidirectional mappings.
-	// CIS group codes as stored in DB (e.g. "CIS-1.1") mapped to ISO 27001:2022 control IDs.
-	const cis = "CIS"
-
-	isoCIS := []entry{
-		// CIS 1 (Asset Inventory) ↔ ISO A.5.9 (Inventory of assets)
-		{iso, "A.5.9", cis, "CIS-1.1", "equivalent"},
-		{iso, "A.5.9", cis, "CIS-1.2", "partial"},
-		// CIS 2 (Software Inventory) ↔ ISO A.5.9
-		{iso, "A.5.9", cis, "CIS-2.1", "equivalent"},
-		// CIS 3 (Data Protection) ↔ ISO A.5.12 (Classification) + A.7.10 (Media)
-		{iso, "A.5.12", cis, "CIS-3.2", "equivalent"},
-		{iso, "A.7.10", cis, "CIS-3.3", "equivalent"},
-		// CIS 4 (Secure Configuration) ↔ ISO A.8.8 (Technical vulnerability mgmt / hardening)
-		{iso, "A.8.8", cis, "CIS-4.1", "equivalent"},
-		{iso, "A.8.8", cis, "CIS-4.4", "partial"},
-		// CIS 5 (Account Management) ↔ ISO A.5.16 (Identity management)
-		{iso, "A.5.16", cis, "CIS-5.1", "equivalent"},
-		{iso, "A.5.16", cis, "CIS-5.3", "equivalent"},
-		// CIS 6 (Access Control) ↔ ISO A.5.15 (Access control policy) + A.8.3 (Access restriction)
-		{iso, "A.5.15", cis, "CIS-6.1", "equivalent"},
-		{iso, "A.8.3", cis, "CIS-6.3", "equivalent"},
-		// CIS 7 (Vulnerability Management) ↔ ISO A.8.8
-		{iso, "A.8.8", cis, "CIS-7.1", "equivalent"},
-		{iso, "A.8.8", cis, "CIS-7.2", "equivalent"},
-		// CIS 8 (Audit Logs) ↔ ISO A.8.15 (Logging)
-		{iso, "A.8.15", cis, "CIS-8.2", "equivalent"},
-		{iso, "A.8.15", cis, "CIS-8.4", "equivalent"},
-		// CIS 9 (Email/Web) ↔ ISO A.6.3 (Awareness training covers email/web threats)
-		{iso, "A.6.3", cis, "CIS-9.3", "partial"},
-		// CIS 10 (Malware) ↔ ISO A.8.7 (Protection against malware)
-		{iso, "A.8.7", cis, "CIS-10.1", "equivalent"},
-		// CIS 11 (Data Recovery) ↔ ISO A.8.13 (Information backup)
-		{iso, "A.8.13", cis, "CIS-11.1", "equivalent"},
-		{iso, "A.8.13", cis, "CIS-11.2", "equivalent"},
-		{iso, "A.8.13", cis, "CIS-11.4", "partial"},
-		// CIS 12 (Network Infrastructure) ↔ ISO A.8.20 (Network security)
-		{iso, "A.8.20", cis, "CIS-12.1", "equivalent"},
-		// CIS 13 (Network Monitoring) ↔ ISO A.8.15 (Logging)
-		{iso, "A.8.15", cis, "CIS-13.1", "partial"},
-		// CIS 14 (Security Awareness) ↔ ISO A.6.3 (IS awareness, education and training)
-		{iso, "A.6.3", cis, "CIS-14.1", "equivalent"},
-		{iso, "A.6.3", cis, "CIS-14.2", "equivalent"},
-		{iso, "A.6.3", cis, "CIS-14.3", "partial"},
-		// CIS 15 (Service Provider Management) ↔ ISO A.5.19 (IS in supplier relationships)
-		{iso, "A.5.19", cis, "CIS-15.1", "equivalent"},
-		{iso, "A.5.19", cis, "CIS-15.2", "equivalent"},
-		// CIS 16 (Application Security) ↔ ISO A.8.26 (Application security requirements)
-		{iso, "A.8.26", cis, "CIS-16.1", "equivalent"},
-		{iso, "A.8.26", cis, "CIS-16.3", "partial"},
-		// CIS 17 (Incident Response) ↔ ISO A.5.24 (Incident management planning)
-		{iso, "A.5.24", cis, "CIS-17.1", "equivalent"},
-		{iso, "A.5.24", cis, "CIS-17.2", "partial"},
-		// CIS 18 (Penetration Testing) ↔ ISO A.8.8 (Vulnerability management)
-		{iso, "A.8.8", cis, "CIS-18.2", "informative"},
-	}
-
-	if err := seed(isoNIS2); err != nil {
+	rows := globalMappingCatalogue()
+	inserted, err := seedGlobalMappings(ctx, s.repo, rows)
+	if err != nil {
+		log.Error().Err(err).Int("catalogue_pairs", len(rows)).
+			Msg("framework mapping catalogue NOT written — cross-framework references may be incomplete")
 		return err
 	}
-	if err := seed(isoBSI); err != nil {
-		return err
-	}
-	if err := seed(isoCIS); err != nil {
-		return err
-	}
-
-	// S75: additional DACH-market mappings (seeded globally, no org-check needed).
-	for _, p := range iso27001BSIMappings {
-		if err := s.repo.SeedGlobalControlMapping(ctx, p.src, p.srcCode, p.tgt, p.tgtCode, p.mtype); err != nil {
-			log.Warn().Err(err).Str("src", p.srcCode).Str("tgt", p.tgtCode).Msg("S75 ISO27001↔BSI seed failed")
-		}
-		if err := s.repo.SeedGlobalControlMapping(ctx, p.tgt, p.tgtCode, p.src, p.srcCode, p.mtype); err != nil {
-			log.Warn().Err(err).Msg("S75 ISO27001↔BSI reverse seed failed")
-		}
-	}
-	s75Pairs := append(append(append(append(append(append(
-		nis2BSIExtendedMappings,
-		dsgvoTOMNIS2Mappings...),
-		dsgvoTOMBSIMappings...),
-		cisISO27001Mappings...),
-		cisBSIMappings...),
-		tisaxBSIMappings...),
-		tisaxDSGVOTOMMappings...)
-	for _, p := range s75Pairs {
-		if err := s.repo.SeedGlobalControlMapping(ctx, p.src, p.srcCode, p.tgt, p.tgtCode, p.mtype); err != nil {
-			log.Warn().Err(err).Str("src", p.srcCode).Str("tgt", p.tgtCode).Msg("S75 mapping seed failed")
-		}
-		if err := s.repo.SeedGlobalControlMapping(ctx, p.tgt, p.tgtCode, p.src, p.srcCode, p.mtype); err != nil {
-			log.Warn().Err(err).Msg("S75 mapping reverse seed failed")
-		}
-	}
-	// S86: DER.4 ↔ ISO 27001:2022 + NIS2 + DORA cross-mappings
-	for _, p := range der4CrossMappings {
-		if err := s.repo.SeedGlobalControlMapping(ctx, p.src, p.srcCode, p.tgt, p.tgtCode, p.mtype); err != nil {
-			log.Warn().Err(err).Str("src", p.srcCode).Str("tgt", p.tgtCode).Msg("S86 DER.4 mapping seed failed")
-		}
-		if err := s.repo.SeedGlobalControlMapping(ctx, p.tgt, p.tgtCode, p.src, p.srcCode, p.mtype); err != nil {
-			log.Warn().Err(err).Msg("S86 DER.4 reverse mapping seed failed")
-		}
-	}
+	log.Info().Int64("inserted", inserted).Int("catalogue_pairs", len(rows)).
+		Msg("framework mapping catalogue written")
 	return nil
+}
+
+// seedGlobalMappings writes rows in one batch and returns the number of newly inserted rows.
+func seedGlobalMappings(ctx context.Context, repo *Repository, rows []frameworkPair) (int64, error) {
+	return repo.SeedGlobalControlMappingsBatch(ctx, rows)
+}
+
+// globalMappingCatalogue returns every mapping pair Vakt ships, deduplicated on the table's
+// UNIQUE key (source framework/code, target framework/code; first entry wins).
+//
+// Direction follows what each list was written as before: the start-up lists, the S75 DACH
+// lists and DER.4 in both directions, the registry lists as stored (one direction).
+// GetMappingsForControl reads both directions via UNION, so one direction resolves.
+func globalMappingCatalogue() []frameworkPair {
+	type key struct{ src, srcCode, tgt, tgtCode string }
+	seen := map[key]bool{}
+	var out []frameworkPair
+	add := func(p frameworkPair) {
+		k := key{p.src, p.srcCode, p.tgt, p.tgtCode}
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		out = append(out, p)
+	}
+	addBoth := func(p frameworkPair) {
+		add(p)
+		add(frameworkPair{src: p.tgt, srcCode: p.tgtCode, tgt: p.src, tgtCode: p.srcCode, mtype: p.mtype})
+	}
+	both := func(pairs []frameworkPair) {
+		for _, p := range pairs {
+			addBoth(p)
+		}
+	}
+
+	both(startupISO27001NIS2Mappings)
+	both(startupISO27001BSIMappings)
+	both(startupISO27001CISMappings)
+	// S75: DACH lists, historically seeded in both directions at start.
+	for _, pairs := range [][]frameworkPair{
+		iso27001BSIMappings, nis2BSIExtendedMappings, dsgvoTOMNIS2Mappings, dsgvoTOMBSIMappings,
+		cisISO27001Mappings, cisBSIMappings, tisaxBSIMappings, tisaxDSGVOTOMMappings,
+	} {
+		both(pairs)
+	}
+	// S86: DER.4 ↔ ISO 27001:2022 + NIS2 + DORA
+	for _, p := range der4CrossMappings {
+		addBoth(frameworkPair{src: p.src, srcCode: p.srcCode, tgt: p.tgt, tgtCode: p.tgtCode, mtype: p.mtype})
+	}
+	for _, e := range mappingRegistry() {
+		for _, p := range e.pairs {
+			add(p)
+		}
+	}
+	return out
 }
 
 // GetFramework returns a single framework by ID, enriched with catalog metadata where available.
