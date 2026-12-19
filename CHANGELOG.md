@@ -46,6 +46,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Migration 278** löscht die toten Verweise aus bestehenden Datenbanken und benennt den
   Framework-Namen „AIACT“ in „EUAIACT“ um. Sie fasst keine Org-Daten an; der Rückweg ist ein
   dokumentiertes No-op (#341).
+- **NIS2-Kontrollen nennen die deutsche Rechtsgrundlage.** Jede der 88 NIS2-Kontrollen nennt neben
+  dem Artikel der NIS2-Richtlinie den Paragraphen im BSIG n.F. (§§ 28, 30, 32, 33, 38). Die
+  DVO (EU) 2024/2690 steht nur noch als Orientierung mit der Nummer im Anhang da, weil sie nur
+  bestimmte digitale Dienste bindet. Kontroll-Detailseite und Compliance-PDF zeigen die
+  Rechtsgrundlage. Kontroll-IDs bleiben gleich (#339).
+- **C5 und KRITIS tragen die Version 2026.** Beim Aktivieren bekamen sie bisher die Version „1.0“
+  und galten nicht als eingebaut, Katalog-Korrekturen erreichten sie deshalb nie. **Migration 279**
+  hebt bereits aktivierte C5- und KRITIS-Frameworks auf Version 2026; Status, Verantwortliche und
+  Nachweise bleiben. Der Rückweg ist ein dokumentiertes No-op (#339).
 
 ---
 ## [0.46.21] — 2026-12-15
