@@ -152,7 +152,7 @@ const page = `
 ${html.join('\n')}
 
 <div class="foot">
-  Norvik Ops UG · vakt.norvikops.de · hello@norvikops.de · Dieses Dokument ist frei
+  NorvikOps (Einzelunternehmen) · vakt.norvikops.de · hello@norvikops.de · Dieses Dokument ist frei
   weitergebbar. Keine Anmeldung, keine E-Mail-Adresse nötig.
 </div>
 `
