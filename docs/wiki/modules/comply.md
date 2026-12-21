@@ -15,26 +15,32 @@ Mehr dazu: [Konfiguration → Archivierte Module](../configuration.md#archiviert
 
 ## Unterstützte Frameworks
 
-| Framework | Abdeckung |
-|-----------|-----------|
-| **NIS2** (EU 2022/2555) | Alle Maßnahmen Art. 21 Abs. 2 (a–j); Meldepflicht-Assistent mit T+24h/72h/30d-Fristen |
-| **ISO 27001:2022** | Alle 93 Annex-A-Controls trackbar |
-| **BSI IT-Grundschutz** | 38 Bausteine als Framework abbildbar |
-| **EU AI Act** (2024/1689) | KI-System-Inventar; Risikoklassen; technische Dokumentation nach Art. 11 / Annex IV |
-| **DSGVO Art. 32 TOM** | 13 TOMs mit ISO-27001-Deckungsanalyse |
-| **CRA** (Cyber Resilience Act) | Controls für Hersteller von Produkten mit digitalen Elementen |
-| **CIS Controls v8.1** | 61 IG1-Safeguards in 18 Kontrollgruppen mit CIS ↔ ISO 27001 Mapping |
-| **KRITIS-DachG** | Controls für Betreiber kritischer Anlagen nach dem KRITIS-Dachgesetz |
-| **BSI C5:2026** | Cloud-Computing-Kriterienkatalog des BSI |
-| **ISO 27017:2015** | Cloud-Security-Controls für CSP & CSC; 31 Controls inkl. CLD-Erweiterungen; Mapping ↔ ISO 27001/C5/BSI |
-| **ISO 27018:2019** | PII-Schutz in Public Clouds (Art.-28-DSGVO-Auftragsverarbeiter); Mapping ↔ DSGVO-TOM/C5/ISO 27001 |
+| Framework | Controls | Abdeckung | Lizenz |
+|-----------|---------:|-----------|---------|
+| **NIS2** (RL (EU) 2022/2555) | 88 | Alle Maßnahmen Art. 21 Abs. 2 (a–j); die Controls nennen Artikel der Richtlinie, Paragraf im BSIG n. F. (NIS2-Umsetzungsgesetz, in Kraft seit 06.12.2025; § 30 Abs. 2 Nr. 1–10) und, wo vorhanden, den Abschnitt im Anhang der DVO (EU) 2024/2690 | Community |
+| **ISO 27001:2022** | 93 | Alle 93 Annex-A-Controls | Community |
+| **BSI IT-Grundschutz** | 245 | 111 Bausteine des IT-Grundschutz-Kompendiums (Edition 2023) mit 245 ausgewählten Anforderungen in eigener Kurzbeschreibung | Pro |
+| **EU AI Act** (VO (EU) 2024/1689) | 33 | Risikomanagement, Daten, technische Dokumentation (Art. 11 / Annex IV), Aufsicht, QMS (Art. 17), Betreiberpflichten (Art. 26/27), GPAI (Art. 51–55) und Transparenzpflichten nach Art. 50 (Abs. 1, 2, 4); dazu KI-System-Inventar und Risiko-Klassifizierung | Pro |
+| **DSGVO Art. 32 TOM** | 13 | 13 TOMs mit ISO-27001-Deckungsanalyse | Pro |
+| **CRA** (Cyber Resilience Act) | 23 | Controls für Hersteller von Produkten mit digitalen Elementen | Pro |
+| **CIS Controls v8.1** | 61 | 61 IG1-Safeguards in 18 Kontrollgruppen mit CIS ↔ ISO 27001 Mapping | Pro |
+| **KRITIS-DachG** | 25 | Controls für Betreiber kritischer Anlagen nach dem KRITIS-Dachgesetz | Pro |
+| **BSI C5:2026** | 174 | Cloud-Computing-Kriterienkatalog des BSI | Pro |
+| **ISO 27017:2015** | 31 | Cloud-Security-Controls für CSP & CSC inkl. CLD-Erweiterungen; Mapping ↔ ISO 27001/C5/BSI | Pro |
+| **ISO 27018:2019** | 16 | PII-Schutz in Public Clouds (Art.-28-DSGVO-Auftragsverarbeiter); Mapping ↔ DSGVO-TOM/C5/ISO 27001 | Pro |
+
+Die Anzahl ist der Stand der Controls beim Aktivieren eines Frameworks (v0.46.22). Die harmonisierte
+Norm **EN 18286:2026** zum EU AI Act steht im Katalog nur als Hinweis: Vakt bildet sie noch nicht
+ab, sie lässt sich nicht aktivieren.
 
 > **Lizenz-Hinweis:** In der Community Edition enthalten sind **NIS2** und **ISO 27001**.
 >
-> **Pro** schaltet frei: DSGVO-TOM, CIS Controls v8, KRITIS-DachG, BSI C5, ISO 27017 und
+> **Pro** schaltet frei: DSGVO-TOM, CIS Controls v8.1, KRITIS-DachG, BSI C5:2026, ISO 27017 und
 > ISO 27018 (gemeinsam über `multi_framework`), den BSI-IT-Grundschutz-Workflow
-> (Modellierung, Grundschutz-Check, Cockpit, Referenzberichte), EU AI Act und CRA, außerdem das
-> Lieferanten-Register mit Lieferanten-Portal (`supplier_portal`).
+> (Modellierung, Grundschutz-Check, Cockpit, Referenzberichte), EU AI Act (mit Behörden-Verzeichnis)
+> und CRA, den NIS2-Meldungsassistenten (`nis2_reporting`), die PDF-Exporte und das Audit-Paket
+> (`audit_pdf`), außerdem das Lieferanten-Register mit Lieferanten-Portal (`supplier_portal`).
+> Das NIS2-Framework selbst mit allen Controls ist Community.
 >
 > Quelle der Wahrheit ist `frameworkFeatureGate` in
 > `backend/internal/modules/vaktcomply/handler.go` zusammen mit `ProTier` in
@@ -46,16 +52,18 @@ Mehrere Frameworks können gleichzeitig aktiv sein. Vakt zeigt pro Framework ein
 
 ## Controls tracken
 
-Jedes Framework besteht aus Controls — einzelnen Anforderungen, die umgesetzt werden müssen. Jedes Control hat einen Status:
+Jedes Framework besteht aus Controls — einzelnen Anforderungen, die umgesetzt werden müssen. Jedes Control hat einen Status. Ein manuell gesetzter Status geht dem berechneten vor:
 
 | Status | Bedeutung |
 |--------|-----------|
-| `covered` | Nachweis vorhanden und genehmigt |
-| `partial` | Teilweise abgedeckt |
-| `missing` | Kein Nachweis vorhanden |
-| `in_progress` | Umsetzung läuft |
+| `not_applicable` | Nicht relevant für diese Organisation (manuell, mit Begründung) |
 | `implemented` | Manuell als umgesetzt markiert |
-| `not_applicable` | Nicht relevant für diese Organisation |
+| `in_progress` | Manuell als „Umsetzung läuft“ markiert |
+| `covered` | Berechnet: zwei oder mehr Nachweise |
+| `partial` | Berechnet: ein Nachweis |
+| `missing` | Berechnet: kein Nachweis |
+
+Für die Berechnung zählen genehmigte und noch nicht geprüfte Nachweise, abgelehnte nicht. Im Readiness-Score zählt `covered`/`implemented` voll, `partial`/`in_progress` halb; nicht anwendbare Controls fallen heraus.
 
 Pro Control können beliebig viele Implementierungsaufgaben angelegt und abgehakt werden.
 
@@ -67,17 +75,17 @@ Optional kann das Vier-Augen-Prinzip für Control-Statusänderungen aktiviert we
 
 ## Nachweise (Evidence)
 
-Compliance-Evidenz kann auf vier Wegen in Vakt Comply gelangen:
+Compliance-Evidenz kann auf drei Wegen in Vakt Comply gelangen:
 
 1. **Manuell** — Text-Nachweis direkt eingeben (z. B. Link zu einem Dokument, Beschreibung einer Maßnahme).
 2. **Datei-Upload** — PDF, Screenshot oder Exportdatei hochladen.
-3. **Automatisch via Collector** — GitHub, AWS, Azure oder Active Directory als Datenquelle verbinden; Vakt sammelt Evidence selbst ein.
+3. **Automatisch via Collector** — eine Datenquelle verbinden, z. B. GitHub, GitLab, AWS, Azure/Entra ID, Hetzner, IONOS, LDAP/Active Directory, SonarQube oder Wazuh; Vakt sammelt Evidence selbst ein.
 
 Jede Evidence hat ein optionales Ablaufdatum. 30 Tage vor Ablauf verschickt Vakt eine Benachrichtigung.
 
 ### Reviewer-Workflow
 
-Evidence kann einem Reviewer zugewiesen werden. Der Reviewer genehmigt oder lehnt ab (mit Begründung). Nur genehmigte Evidence zählt für den Readiness-Score.
+Evidence kann einem Reviewer zugewiesen werden. Der Reviewer genehmigt oder lehnt ab (mit Begründung). Abgelehnte Evidence zählt nicht für den Control-Status und den Readiness-Score; genehmigte und noch ungeprüfte schon.
 
 ---
 
@@ -86,10 +94,9 @@ Evidence kann einem Reviewer zugewiesen werden. Der Reviewer genehmigt oder lehn
 Die Gap-Analyse zeigt, welche Controls noch nicht abgedeckt sind und warum:
 
 - `no_evidence` — Kein Nachweis vorhanden
-- `evidence_expiring` — Nachweis läuft bald ab
-- `review_pending` — Nachweis wartet auf Genehmigung
+- `evidence_expiring` — Nachweis läuft in den nächsten 30 Tagen ab
 
-Controls lassen sich nach Status filtern und sortieren. Der Export als ZIP enthält die rohen Control- und Evidence-Daten.
+Nicht anwendbare Controls erscheinen nicht als Lücke. Controls lassen sich nach Status filtern und sortieren. Exporte: siehe [Audit-Paket Export](#audit-paket-export).
 
 ---
 
@@ -107,27 +114,31 @@ Der Risk-Score hilft dabei zu priorisieren, welche Controls zuerst umgesetzt wer
 
 ## Vorfallsmanagement
 
-Das Vorfallsregister dokumentiert Sicherheitsvorfälle mit Schweregrad, Status und betroffenen Systemen.
+Das Vorfallsregister dokumentiert Sicherheitsvorfälle mit Schweregrad (low / medium / high / critical), Status und betroffenen Systemen.
 
-### NIS2-Meldungsassistent
+### NIS2-Meldungsassistent (Pro)
 
-Beim Anlegen eines Vorfalls führt ein Kurzfragebogen durch die Meldepflicht-Klassifizierung nach NIS2 Art. 23. Wenn Meldepflicht besteht, berechnet Vakt automatisch die Fristen:
+> **Pro-Funktion** (`nis2_reporting`): Meldepflicht-Prüfung, Fristen und Meldeformulare brauchen
+> eine Pro-Lizenz; ohne Pro antworten die Endpunkte mit HTTP 402. Das Vorfallsregister selbst ist
+> Community.
+
+Zu einem Vorfall führt ein Kurzfragebogen durch die Meldepflicht-Klassifizierung nach NIS2 Art. 23. Wenn Meldepflicht besteht, berechnet Vakt automatisch die Fristen:
 
 - **T+24h** — Frühwarnung an die Behörde
 - **T+72h** — Vollständige Meldung
 - **T+30d** — Abschlussbericht
 
-Der Frist-Status wird als Ampel dargestellt. 12 Stunden vor Ablauf einer Frist geht eine E-Mail-Benachrichtigung raus.
+Der Frist-Status wird als Ampel dargestellt. Eine Prüfung läuft alle 4 Stunden; sobald eine Frist in höchstens 12 Stunden abläuft, geht einmalig eine E-Mail an die Administratoren raus. Ist eine Frist überschritten, folgen bei jedem Lauf eine Benachrichtigung in der App und eine E-Mail, bis die Meldung als erledigt markiert ist.
 
-### Behörden-Verzeichnis
+### Behörden-Verzeichnis (Pro)
 
-Vakt kennt die zuständigen Behörden je nach Sektor der Organisation (BSI, BaFin, BNetzA, Luftfahrtbundesamt) und wählt automatisch die richtige Anlaufstelle aus.
+Vakt zeigt die zuständigen Behörden je nach Sektor der Organisation an (BSI, BaFin, BNetzA, Luftfahrt-Bundesamt); das BSI ist in jedem Sektor dabei. Das Verzeichnis gehört zum Pro-Baustein EU AI Act.
 
 ---
 
 ## Richtlinien-Management
 
-Vakt kommt mit 10 deutschen Richtlinien-Vorlagen:
+Vakt kommt mit 12 deutschen Richtlinien-Vorlagen:
 
 - Informationssicherheitsrichtlinie (ISMS)
 - Passwort-Richtlinie
@@ -139,6 +150,10 @@ Vakt kommt mit 10 deutschen Richtlinien-Vorlagen:
 - Zugangs- und Zugriffskontrollrichtlinie
 - Datensicherungsrichtlinie
 - Lieferanten- und Dienstleistersicherheit
+- Kryptographierichtlinie
+- Informationsklassifizierungsrichtlinie
+
+Daneben gibt es eine Vorlagenbibliothek mit weiteren Richtlinien-Texten, zwei DSFA-Vorlagen und einem AVV-Muster nach Art. 28 DSGVO.
 
 Richtlinien durchlaufen einen Status-Zyklus: Draft → Active → Archived. Jede Änderung erzeugt eine neue Version. Policy-Akzeptanz durch Mitarbeiter kann per E-Mail-Link eingeholt werden.
 
@@ -174,7 +189,10 @@ Externe Prüfer können ohne eigenen Vakt-Account auf einen zeitlich begrenzten,
 
 ## Audit-Paket Export
 
-Für die Übergabe an externe Prüfer oder zur Archivierung: ZIP-Download mit `control.json` und `evidence.json` pro Control oder als vollständiges Bundle.
+Für die Übergabe an externe Prüfer oder zur Archivierung:
+
+- **Je Control:** ZIP mit `control.json` und `evidence.json` (`GET /api/v1/vaktcomply/controls/:id/export`).
+- **Je Framework (Pro):** Audit-Paket als ZIP mit `INDEX.pdf`, `summary.json` und den Nachweisdateien je Control (`GET /api/v1/vaktcomply/frameworks/:id/audit-package.zip`).
 
 ---
 
@@ -189,7 +207,7 @@ Der Fragebogen-Builder unterstützt: Ja/Nein, Multiple Choice, Freitext, Datei-U
 
 ---
 
-## EU AI Act — KI-System-Compliance
+## EU AI Act — KI-System-Compliance (Pro)
 
 - **KI-System-Inventar** — Name, Anbieter, Einsatzbereich, Entscheidungsautonomie, Status
 - **Risiko-Klassifizierungs-Wizard** — Entscheidungsbaum nach Annex III (Verbote → Hochrisiko → Transparenzpflicht)
@@ -201,7 +219,7 @@ Der Fragebogen-Builder unterstützt: Ja/Nein, Multiple Choice, Freitext, Datei-U
 
 Der integrierte KI-Berater analysiert die aktuellen Compliance-Lücken der Organisation und beantwortet Fragen wie "Was sollten wir diese Woche priorisieren?" — bezogen auf die eigenen Daten, lokal auf dem eigenen Server.
 
-Standard: Ollama mit `qwen2.5:7b` (CPU-only, kein GPU nötig, braucht 8 GB RAM; auf kleinen VMs `qwen2.5:3b`). Alternativ: jeder OpenAI-kompatible Endpunkt (Mistral, OpenAI, Groq, LM Studio).
+Standard: Ollama mit `qwen2.5:7b` (CPU-only, kein GPU nötig, braucht 8 GB RAM; auf kleinen VMs `qwen2.5:3b`). Alternativ: jeder OpenAI-kompatible Endpunkt, lokal (z. B. LM Studio) oder bei einem externen Anbieter — dann verlassen die Inhalte der KI-Anfragen die Instanz (siehe [KI-Funktionen](../ai-features.md)).
 
 KI komplett deaktivieren: `VAKT_AI_PROVIDER=disabled`
 
@@ -212,5 +230,5 @@ KI komplett deaktivieren: `VAKT_AI_PROVIDER=disabled`
 | Job | Zeitplan | Beschreibung |
 |-----|----------|--------------|
 | `vaktcomply:evidence_expiry_alert` | Täglich | Warnung 30 Tage vor Ablauf von Evidence |
-| `vaktcomply:incident_deadline_check` | Stündlich | Prüft NIS2-Meldefristen; E-Mail 12h vor Ablauf |
-| `vaktcomply:supplier_cert_expiry` | Täglich | Warnung bei Lieferanten-Zertifikaten, die in 30 Tagen ablaufen |
+| `vaktcomply:incident_deadline_check` | Alle 4 Stunden | Prüft die Meldefristen von Vorfällen; E-Mail, sobald eine Frist in höchstens 12 h abläuft |
+| `vaktcomply:cert_expiry_check` | Täglich | Warnung bei Lieferanten-Zertifikaten, die in 30 Tagen ablaufen |

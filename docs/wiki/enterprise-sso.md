@@ -1,7 +1,21 @@
 # SSO, SCIM & SIEM — Setup-Guide
 
-**Gilt ab:** v0.16.0 · **S105-Updates:** v0.18.0  
+**Gilt ab:** v0.16.0, Ergänzungen ab v0.18.0 · **Stand:** v0.46.22  
 **Tier:** SAML Pro · OIDC/Casdoor Pro · SCIM/SIEM Pro
+
+> **Hinweis (2026-12-20): Grenzen des Anmelde-Wegs im Browser.** Diese Seite beschreibt, was der
+> Code heute tut (nur am Code geprüft, nicht live):
+> - **SAML:** Die Anmeldeseite zeigt keinen SAML-Button. Ein vom IdP gestarteter Login (Kachel im
+>   IdP-Portal) wird abgelehnt (`saml_assertion_invalid`), weil Vakt nur Antworten auf eine selbst
+>   gestartete Anfrage annimmt. Der Einstieg `GET /api/v1/auth/saml/initiate` gibt JSON zurück,
+>   keine Weiterleitung. Einen Anmelde-Weg per Klick gibt es damit derzeit nicht.
+> - **OIDC/Casdoor:** Der Login liest nur die Umgebungsvariablen `CASDOOR_*`. Die in der
+>   Oberfläche gespeicherte OIDC-Konfiguration wird beim Login nicht benutzt (Abschnitt 1b).
+>   Außerdem ruft der SSO-Button den Einstieg ohne Provider-Parameter auf, und die Oberfläche
+>   hat keine Seite für den Rückweg vom Provider (`/auth/callback`).
+>
+> Bis zur Korrektur: SSO vor dem Produktivbetrieb mit einem Testkonto prüfen
+> und den Passwort-Login für Admins behalten.
 
 ---
 
@@ -10,7 +24,7 @@
 | Feature | Tier | Endpunkt |
 |---------|------|----------|
 | SAML 2.0 SP (direkter IdP) | Pro | `/api/v1/auth/saml/*` |
-| OIDC/Casdoor DB-Konfiguration | Pro | `/api/v1/admin/org/oidc-config` |
+| OIDC/Casdoor | Pro | Umgebungsvariablen `CASDOOR_*` (die Oberflächen-Konfiguration `/api/v1/admin/org/oidc-config` wirkt beim Login nicht, siehe 1b) |
 | SCIM 2.0 Provisioning | Pro | `/api/v1/scim/v2/*` |
 | SIEM Audit-Forwarder | Pro | konfigurierbar über Admin-Settings |
 
@@ -32,7 +46,8 @@ Unterstützte IdPs: Azure Entra ID (Microsoft 365), Okta, OneLogin, Google Works
    - **Basic SAML Configuration:**
      - Identifier (Entity ID): `https://DEINE-DOMAIN/saml`
      - Reply URL (ACS URL): `https://DEINE-DOMAIN/api/v1/auth/saml/acs`
-     - Sign on URL: `https://DEINE-DOMAIN/api/v1/auth/saml/initiate`
+     - Sign on URL: leer lassen. `…/api/v1/auth/saml/initiate` eignet sich nicht, weil es JSON
+       zurückgibt statt weiterzuleiten (siehe 1.5).
 
 3. **IdP Metadata herunterladen**
    - Abschnitt *SAML Certificates* → **Federation Metadata XML** herunterladen
@@ -49,7 +64,10 @@ Unterstützte IdPs: Azure Entra ID (Microsoft 365), Okta, OneLogin, Google Works
 
 6. **Test** — Nutzer über Azure-App zuweisen, dann Login testen
 
-> **Attribute Mapping:** Vakt liest `email` und `displayName`. Azure liefert diese standardmäßig als `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress` und `displayName`.
+> **Attribute Mapping:** Vakt liest die E-Mail aus `email` oder dem Claim
+> `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress` und den Namen aus
+> `displayName` oder dem Claim `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/givenname`.
+> Azure sendet `emailaddress` und `givenname` standardmäßig.
 
 > **Pflicht: E-Mail-Attribut.** Der IdP muss die E-Mail als Attribut `email` (oder als Claim
 > `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress`) senden. Fehlt es, lehnt
@@ -58,7 +76,7 @@ Unterstützte IdPs: Azure Entra ID (Microsoft 365), Okta, OneLogin, Google Works
 >
 > **Bindung an die Organisation.** Direct-SAML meldet nur Konten an, die Mitglied der Organisation
 > sind, deren IdP die Assertion signiert hat. Gehört die NameID oder die E-Mail einem Konto einer
-> anderen Organisation, schlägt der Login mit `saml_provision_failed` fehl (R1-SEC-01). Die
+> anderen Organisation, schlägt der Login mit `saml_provision_failed` fehl. Die
 > NameID wird je Organisation gespeichert; dieselbe NameID in zwei Organisationen ergibt zwei
 > getrennte Konten. Grenze: Eine E-Mail-Adresse gibt es instanzweit nur einmal. Existiert sie
 > schon als Konto einer anderen Organisation, kann Direct-SAML dafür kein zweites Konto anlegen.
@@ -110,8 +128,7 @@ Unterstützte IdPs: Azure Entra ID (Microsoft 365), Okta, OneLogin, Google Works
 
 3. **Attribute mapping**
    - Primary email → `email`
-   - First name → `givenName`
-   - Last name → `surname`
+   - First name → `displayName` (optional; Vakt liest `givenName`/`surname` nicht)
 
 4. **IdP Metadata** → *Download Metadata* auf der "Google Identity Provider details"-Seite
 
@@ -119,13 +136,17 @@ Unterstützte IdPs: Azure Entra ID (Microsoft 365), Okta, OneLogin, Google Works
 
 ### 1.5 SP-initiierter Login (deep link)
 
-Das Frontend startet den SAML-Flow via:
+Der SP-initiierte Einstieg ist:
 ```
 GET /api/v1/auth/saml/initiate
-Authorization: Bearer <paseto>
 ```
-Backend gibt `{ "redirect_url": "https://idp.example.com/...?SAMLRequest=..." }` zurück.  
-Das Frontend folgt dem `redirect_url`.
+Er braucht kein Token; Vakt nimmt die Organisation der Instanz. Die Antwort ist JSON
+`{ "redirect_url": "https://idp.example.com/...?SAMLRequest=..." }` und setzt ein kurzlebiges
+Cookie, an das Vakt die Antwort des IdP bindet. Wer `redirect_url` im selben Browser öffnet,
+wird nach der Anmeldung beim IdP an die ACS-URL zurückgeleitet und angemeldet.
+
+Stand v0.46.22 ruft die Anmeldeseite diesen Einstieg nicht auf, und vom IdP gestartete Logins
+ohne vorherige Anfrage lehnt Vakt ab (siehe Hinweis oben).
 
 ---
 
@@ -180,24 +201,27 @@ SAML-ACS-Fehler werden als Browser-Redirects zurückgegeben:
 
 ---
 
-## 1b. OIDC/Casdoor — DB-Konfiguration (Pro, ab v0.18.0)
+## 1b. OIDC/Casdoor (Pro)
 
-Casdoor kann ab v0.18.0 über die Settings-UI konfiguriert werden, ohne Container-Neustart.
+**Konfiguration per Umgebungsvariable.** Der OIDC-Login liest ausschließlich diese drei Werte
+aus der `.env` (Übersicht: [Konfiguration](configuration.md)):
 
-**Admin → Einstellungen → Zugang → SSO / OIDC (Casdoor)**:
-- Provider URL (Casdoor-Basis-URL)
-- Client ID
-- Client Secret (verschlüsselt gespeichert mit `VAKT_SECRET_KEY`)
-- Aktivieren/Deaktivieren ohne Datenverlust
-
-Die DB-Konfiguration hat Vorrang vor den Env-Vars `CASDOOR_URL` / `CASDOOR_CLIENT_ID` / `CASDOOR_CLIENT_SECRET`. Bestehende Env-Var-Deployments funktionieren weiterhin als Fallback.
-
-**API:**
+```env
+CASDOOR_URL=https://auth.example.com
+CASDOOR_CLIENT_ID=<Client-ID der Vakt-Anwendung in Casdoor>
+CASDOOR_CLIENT_SECRET=<Client-Secret, nicht in Git>
 ```
-GET  /api/v1/admin/org/oidc-config   → aktuelle Konfiguration (client_secret nicht zurückgegeben)
-PUT  /api/v1/admin/org/oidc-config   → speichern/aktualisieren
-DELETE /api/v1/admin/org/oidc-config → deaktivieren
-```
+
+Danach `docker compose up -d` (die Werte werden beim Start gelesen). Ohne `CASDOOR_URL` antwortet
+`GET /api/v1/auth/oidc/initiate` mit `501 AUTH_OIDC_NOT_CONFIGURED`. Als Provider-Parameter
+nimmt der Einstieg `google`, `github` oder `keycloak` an (`?provider=…`).
+
+**Oberflächen-Konfiguration wirkt beim Login nicht.** Unter *Admin → Einstellungen* gibt es ein
+Formular „SSO / OIDC (Casdoor)“ mit Provider-URL, Client-ID und Client-Secret (verschlüsselt
+mit `VAKT_SECRET_KEY` gespeichert). Diese Werte liest der Login-Weg derzeit nicht. Eine dort
+aktivierte Konfiguration blendet aber den SSO-Button auf der Anmeldeseite ein. Die zugehörige
+API (`GET`/`PUT`/`DELETE /api/v1/admin/org/oidc-config`) speichert und liest nur diese Werte.
+Bis das behoben ist, die Konfiguration über die Umgebungsvariablen vornehmen.
 
 ---
 
@@ -210,9 +234,19 @@ SCIM ermöglicht automatisches Anlegen, Aktualisieren und Deaktivieren von Nutze
 
 ### 2.1 SCIM Token erstellen
 
-1. Vakt Admin → **Einstellungen** → **SCIM-Provisioning**
-2. **Token erstellen** → Name vergeben (z.B. "Okta Provisioning")
-3. Token **einmalig kopieren** — danach nicht mehr abrufbar
+Die Oberfläche hat dafür keinen Bereich; das Token wird als Admin über die API erzeugt:
+
+```
+POST /api/v1/admin/scim/tokens
+Content-Type: application/json
+
+{ "name": "Okta Provisioning", "expires_in_days": 365 }
+```
+
+Die Anfrage braucht eine Admin-Sitzung (mit CSRF-Header, siehe [API-Referenz](api-reference.md#authentication)).
+`expires_in_days: 0` heißt: läuft nicht ab. Die Antwort enthält das Feld `token` **genau einmal** —
+danach ist es nicht mehr abrufbar, gespeichert wird nur sein Hash. Auflisten:
+`GET /api/v1/admin/scim/tokens`, widerrufen: `DELETE /api/v1/admin/scim/tokens/:id`.
 
 ### 2.2 AzureAD SCIM-Setup
 
@@ -245,9 +279,13 @@ SCIM ermöglicht automatisches Anlegen, Aktualisieren und Deaktivieren von Nutze
 | Update User | `PUT /Users/:id` | Vollständiges Update |
 | Patch User | `PATCH /Users/:id` | Partial Update (active, displayName) |
 | Deactivate | `PATCH /Users/:id` `{"active":false}` | Entfernt Org-Mitgliedschaft |
+| Delete User | `DELETE /Users/:id` | |
 | List Groups | `GET /Groups` | |
+| Get Group | `GET /Groups/:id` | |
 | Create Group | `POST /Groups` | Erzeugt Rolle/Gruppe in Vakt |
+| Replace Group | `PUT /Groups/:id` | Vollständiges Update |
 | Patch Group | `PATCH /Groups/:id` | Mitglieder hinzufügen/entfernen |
+| Delete Group | `DELETE /Groups/:id` | |
 
 ### 2.5 ServiceProviderConfig
 
@@ -311,13 +349,14 @@ Optional: Bearer Token für Authentifizierung.
 
 ---
 
-## 4. Audit-Trail
+## 4. Anmelde-Historie
 
-Jeder SAML-Login erscheint im Audit-Log mit:
-- `source: "saml_direct"` (direkter SP) oder `source: "saml"` (Casdoor-Proxy)
-- `result: "ok"` oder Fehlercode
+SAML-Logins landen in der Anmelde-Historie (`login_history`), nicht im Audit-Log:
+- `source: "saml_direct"`
+- `result: "ok"` oder `"provision_failed"`
 
-SCIM-Operationen erscheinen als `actor: "scim_provisioner"` mit der jeweiligen Operation.
+Abgelehnte Assertions (`saml_assertion_invalid`) werden nur im Server-Log vermerkt.
+SCIM-Operationen schreiben derzeit keinen eigenen Audit-Log-Eintrag.
 
 ---
 

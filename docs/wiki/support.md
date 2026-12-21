@@ -112,17 +112,28 @@ dann sind seine Logs (`docker compose logs <service>`) der erste Anlaufpunkt.
 
 ### Frontend-/Browser-Fehler
 JavaScript-Fehler aus dem Browser werden serverseitig in der Tabelle
-`client_errors` gesammelt und sind als Admin über das Admin-Interface
-einsehbar. Zusätzlich hilft uns die Browser-Konsole (F12 → Console/Network) als
-Screenshot.
+`client_errors` gesammelt. Eine Seite dafür gibt es in der Oberfläche nicht;
+Admins lesen sie über die API `GET /api/v1/admin/client-errors` (Admin-Sitzung
+oder API-Key mit Scope `admin`). Zusätzlich hilft uns die Browser-Konsole
+(F12 → Console/Network) als Screenshot.
 
 ### Login funktioniert nicht / „IP gesperrt"
-Nach 10 fehlgeschlagenen Logins wird die IP 15 Minuten gesperrt (Anti-Abuse,
-kein Bug). Prüfen:
+Fehlgeschlagene Logins führen zu einer Sperre von 15 Minuten (Anti-Abuse, kein Bug):
+
+- Nach **10** Fehlversuchen für dieselbe Kombination aus IP und E-Mail ist nur
+  dieses Konto von dieser IP gesperrt. Kollegen hinter derselben IP können sich
+  weiter anmelden.
+- Nach **50** Fehlversuchen von einer IP (über alle E-Mails) ist die ganze IP
+  gesperrt. Der Wert lässt sich mit `VAKT_RATELIMIT_IP_MAX` ändern.
+
+Zähler ansehen (Redis läuft mit Passwort; der Befehl liest es aus der `.env`):
 
 ```bash
-docker compose exec redis redis-cli KEYS 'login_fail_ip:*'
+docker compose exec -e REDISCLI_AUTH="$(grep '^REDIS_PASSWORD=' .env | cut -d= -f2-)" \
+  redis redis-cli --scan --pattern 'login_fail_ip*'
 ```
+
+`login_fail_ip_email:<ip>:<email>` zählt je Konto und IP, `login_fail_ip:<ip>` je IP.
 
 Mehr dazu und weitere häufige Probleme in
 [Betrieb & Wartung](../operations.md#6-häufige-probleme).

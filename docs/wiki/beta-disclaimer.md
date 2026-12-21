@@ -7,8 +7,9 @@ im Fragebogen.
 
 ## Stabilität & Upgrades
 
-- **Funktionsumfang:** Vakt Comply mit Asset-Inventar (NIS2, ISO 27001:2022, BSI
-  IT-Grundschutz, DSGVO).
+- **Funktionsumfang:** Vakt Comply mit Asset-Inventar. Community enthält die
+  Frameworks NIS2 und ISO 27001:2022; Pro ergänzt u. a. BSI IT-Grundschutz und
+  DSGVO-TOM (vollständige Liste: [Vakt Comply](modules/comply.md)).
 - **Stabilität:** Kern-Pfade (Auth, Krypto, Migrationen, Audit-Log) sind getestet
   und durch CI-Gates abgesichert. Vor Produktivnutzung **Backups** einrichten
   (siehe unten).

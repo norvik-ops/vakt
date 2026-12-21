@@ -1,10 +1,15 @@
-# Vakt — Security-Selbstbewertung (Stand: 2026-05-24)
+# Vakt — Security-Selbstbewertung
+
+> **Stand der Tabellen „Authentifizierung“ bis „Datenschutz“: 2026-12-20**, statisch gegen den Code von
+> v0.46.22 geprüft (kein neuer Pentest). Die Pentest- und Verifikationsergebnisse weiter unten sind
+> **historisch (2026-05-24)** und beschreiben den damaligen Produktstand, zu dem noch die inzwischen
+> archivierten Module Vakt Scan und Vakt Vault gehörten.
 
 ## Zweck
 
 Diese Selbstbewertung dokumentiert den Sicherheitsstand von Vakt für Kunden, die ein Sicherheits-Assessment vor der Einführung durchführen.
 
-## Zuletzt überprüft: 2026-05-24
+## Historische Prüfungen (2026-05-24)
 
 - **Statische Code-Verifikation** — alle TOM-Claims gegen Implementierung geprüft
 - **Interner Pentest (Live)** — Black-Box-Test gegen die öffentliche Demo-Instanz; 14 Checks, 13 OK, 1 Infra-Finding (CDN/Demo-Umgebung)
@@ -27,15 +32,15 @@ Diese Selbstbewertung dokumentiert den Sicherheitsstand von Vakt für Kunden, di
 
 | Kriterium | Status | Details |
 |-----------|--------|---------|
-| Rate Limiting | OK | Redis-backed, Auth: 10/min, Setup: 5/min, Org: konfigurierbar |
+| Rate Limiting | OK | Redis-basiert. Login: 5/min je (IP, E-Mail) plus 30/min je IP; Registrierung und Passwort-Reset: 5/min je IP; übrige Auth-Endpunkte: 5/min je IP; Ersteinrichtung (`/setup`): 5 Versuche je 5 min und IP; angemeldete Anfragen: fest 300/min je Organisation (nicht konfigurierbar). Zusätzlich Login-Sperre 15 min nach 10 Fehlversuchen je (IP, E-Mail) bzw. 50 je IP (`VAKT_RATELIMIT_IP_MAX`) |
 | Input Validation | OK | go-playground/validator auf allen Inputs |
 | Org-Isolation | OK | Alle Queries filtern nach org_id |
-| RBAC | OK | Admin / SecurityAnalyst / Viewer / AuditorReadOnly |
+| RBAC | OK | Admin / SecurityAnalyst / Viewer / AuditorReadOnly / InternalAuditor |
 | CSP | OK | `script-src 'self'`; `style-src-elem 'self'`; `style-src-attr 'unsafe-inline'` (Inline-Styles für UI-Framework, keine Inline-Scripts) |
-| Security Headers | OK | HSTS (1 Jahr + preload), X-Frame-Options DENY (App-Code ✓; Demo-CF-Proxy sendet SAMEORIGIN — CF-Dashboard-Fix ausstehend), X-Content-Type-Options, Referrer-Policy |
+| Security Headers | OK | HSTS 1 Jahr auf API-Antworten über HTTPS (ohne `preload`), X-Frame-Options DENY, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, Cross-Origin-Opener-/Resource-Policy |
 | SQL Injection | OK | Parameterisierte Queries (pgx/sqlc), kein String-Concatenation bei Werten |
 | XSS | OK | React escaping + CSP `script-src 'self'`, keine `dangerouslySetInnerHTML` |
-| SSRF | OK | Scanner-Targets werden gegen RFC-1918- und Loopback-Ranges geprüft; opt-out via `VAKT_SCAN_ALLOW_PRIVATE=true` |
+| SSRF | OK | Webhooks und der Abruf von SAML-Metadaten lehnen Loopback, private Bereiche (RFC 1918/ULA) und Link-Local (inkl. Cloud-Metadaten-Adresse 169.254.169.254) ab; geprüft wird die aufgelöste Adresse beim Verbindungsaufbau (Schutz gegen DNS-Rebinding). Integrations-Collector (Wazuh, Prometheus, Keycloak, GitLab, SonarQube) nutzen denselben Schutz, private Ziele nur per Einstellung je Integration. KI-Endpunkt, SIEM- und Alarm-Ziele dürfen bewusst im internen Netz liegen (lokales Ollama im Standard) |
 | IP-Forwarding | OK | `X-Forwarded-For` wird nur ausgewertet wenn `VAKT_TRUSTED_PROXIES` explizit gesetzt ist; sonst direkte IP |
 
 ## Infrastruktur & Deployment
@@ -53,10 +58,10 @@ Diese Selbstbewertung dokumentiert den Sicherheitsstand von Vakt für Kunden, di
 |-----------|--------|---------|
 | Secrets-Verschlüsselung | OK | AES-256-GCM, Key aus VAKT_SECRET_KEY |
 | Verschlüsselung at-Rest | Operator-Entscheidung | Dokumentiert in `docs/encryption-at-rest.md`: LUKS-Volume (Bare-Metal), Cloud-Provider-Encryption oder optional pgcrypto. Eine der drei ist DSGVO-Art.-32-Pflicht und Teil der Installations-Checklist. |
-| CSRF-Schutz | OK | Double-Submit-Cookie auf allen state-ändernden Endpoints; SameSite=Strict zusätzlich |
+| CSRF-Schutz | OK | Double-Submit-Cookie auf allen state-ändernden Endpoints hinter der Anmeldung; SameSite=Strict zusätzlich. Ausgenommen sind Anfragen mit API-Key (`Bearer vakt_…`/`sk_…`), weil sie nicht aus dem Browser kommen |
 | Datenhaltung | OK | Vollständig self-hosted, keine Telemetrie, keine Nutzungsdaten. Einzige ausgehende Verbindung: Pro-Lizenz-Erneuerung (nur der Lizenz-Token, ~1×/Jahr, abschaltbar). Vollständige Liste in `SECURITY.md` |
-| Audit-Log | OK | Immutables Audit-Log mit konfigurierbarer Retention |
-| DSGVO | OK | VVT, DPIA, AVV, Breach-Notification integriert |
+| Audit-Log | OK | Hash-verkettetes Audit-Log je Organisation (Manipulation erkennbar, Prüfung mit `cmd/audit-verify`); Aufbewahrung über `VAKT_AUDIT_RETENTION_YEARS` (Standard 6 Jahre, `0` = nie löschen) |
+| DSGVO | Vorlagen | DSFA- und AVV-Vorlagen in der Vorlagenbibliothek, Framework DSGVO Art. 32 TOM (Pro). Verarbeitungsverzeichnis (VVT) und Datenpannen-Register gehörten zum archivierten Modul Vakt Privacy und sind nicht mehr enthalten |
 | Data Retention | OK | Konfigurierbares automatisches Löschen alter Daten |
 
 ## Statische Verifikation 2026-05-24
@@ -64,6 +69,13 @@ Diese Selbstbewertung dokumentiert den Sicherheitsstand von Vakt für Kunden, di
 > Hinweis (2026-12-05): Historischer Stand vom 2026-05-24. Die Belegstellen unter `vaktvault/` und
 > `vaktscan/` sowie die Vault-Prüfungen gehören zu den seit 2026-10-18 archivierten Modulen Vakt Vault
 > und Vakt Scan; dieser Code ist im aktuellen Produkt nicht mehr enthalten.
+>
+> Hinweis (2026-12-20): Weitere Zeilen sind überholt. Die Sperre je Konto (5 Fehlversuche) wurde
+> entfernt; heute gelten 10 Fehlversuche je (IP, E-Mail) und 50 je IP, die Rate-Limits stehen in der
+> Tabelle „API-Sicherheit“ oben. Der KI-Endpunkt darf heute bewusst private Ziele erreichen (siehe
+> SSRF oben). Mehrere Pfade haben sich geändert (z. B. `shared/ai/` → `services/ai/`,
+> `shared/middleware/csrf.go` → `auth/csrf.go`). Die beiden unten genannten Dokumente (TOM
+> und interner Pentest-Bericht) sind interne Unterlagen und liegen nicht im öffentlichen Repository.
 
 Alle Aussagen im TOM-Dokument (`docs/security/tom.md`) wurden gegen die Go-Implementierung geprüft. Ergebnisse:
 
@@ -119,11 +131,11 @@ Alle Aussagen im TOM-Dokument (`docs/security/tom.md`) wurden gegen die Go-Imple
 
 | Punkt | Status |
 |-------|--------|
-| Externer Pentest | Noch nicht durchgeführt — ein externer Pentest ist geplant, ein Termin steht noch nicht fest. Internes Review Mai 2026 abgeschlossen: 17/17 Findings behoben; statische Verifikation + vollständiger Live-Pentest 2026-05-24: alle TOM-Claims bestätigt, 14/14 Checks OK + 6 Low-Findings behoben, 1 Infra-Finding (CF-Demo, kein App-Bug). |
+| Externer Pentest | Noch nicht durchgeführt — ein externer Pentest ist geplant, ein Termin steht noch nicht fest. Historisch: internes Review Mai 2026 abgeschlossen: 17/17 Findings behoben; statische Verifikation + vollständiger Live-Pentest 2026-05-24: alle TOM-Claims bestätigt, 14/14 Checks OK + 6 Low-Findings behoben, 1 Infra-Finding (CF-Demo, kein App-Bug). |
 | SOC 2 | Nicht anwendbar (self-hosted) |
 | Bug-Bounty-Programm | In Planung |
-| Frontend Build-Tool-Advisory (esbuild `GHSA-gv7w-rqvm-qjhr`, high) | **Akzeptiert / Tech-Debt.** Betrifft nur das Build-Tool esbuild (transitiv via vite 6), **nicht das ausgelieferte Bundle** (`npm audit --omit=dev` ohne esbuild-Befund) und nicht ausnutzbar (Deno-only RCE-Vektor via `NPM_CONFIG_REGISTRY`; gebaut wird mit Node/npm). Fix erfordert vite 6→8 (zwei Majors, inkl. `@vitejs/plugin-react`) — ein erzwungenes `esbuild ^0.28.1` auf vite 6 bricht den Build (SRI-Plugin). Übrige Frontend-dev-dep-Advisories (js-yaml, redocly, babel, vite `fs.deny`) wurden 2026-06-16 (PR #58) gefixt. **Re-Check: 2026-12-16** (als eigener, voll E2E-getesteter vite-Major-PR). |
-| Frontend-Router-Advisories (react-router 6.x: GHSA-wrjc-x8rr-h8h6, GHSA-7m2v-44vx-v55w, GHSA-337j-9hxr-rhxg, GHSA-x8j4-g9rr-8j87 high) | **Befristet akzeptiert bis 2027-03-01** (Entscheid 2026-12-05, Ledger `R1-SEC-08`). Kein 6.x-Fix, erst react-router 7.18.3. In Vakt nicht ausnutzbar: kein Redirect-Parameter (`?redirect`/`next`/`returnTo`), alle dynamischen Navigationsziele mit festem Pfad-Präfix, kein `redirect()`/Loader, kein SSR; der ReDoS (x8j4) trifft höchstens den Browser-Tab des Opfers. CI nimmt genau diese vier IDs aus (`scripts/check_npm_audit.py`), jede andere high/critical-Lücke bleibt blockierend; Trivy führt x8j4 als CVE-2026-139998 in `.trivyignore` (`exp:2027-03-01`). Follow-up: Upgrade auf react-router v7 vor Ablauf. |
+| Frontend Build-Tool-Advisory (esbuild `GHSA-gv7w-rqvm-qjhr`, high) | **Akzeptiert / Tech-Debt.** Betrifft nur das Build-Tool esbuild (transitiv via vite 6), **nicht das ausgelieferte Bundle** (`npm audit --omit=dev` ohne esbuild-Befund) und nicht ausnutzbar (Deno-only RCE-Vektor via `NPM_CONFIG_REGISTRY`; gebaut wird mit Node/npm). Fix erfordert vite 6→8 (zwei Majors, inkl. `@vitejs/plugin-react`) — ein erzwungenes `esbuild ^0.28.1` auf vite 6 bricht den Build (SRI-Plugin). Übrige Frontend-dev-dep-Advisories (js-yaml, redocly, babel, vite `fs.deny`) wurden 2026-06-16 gefixt. **Re-Check überfällig:** geplant war 2026-12-16; Stand 2026-12-20 unverändert (vite 6, esbuild 0.25). Der Fix bleibt ein eigener, voll E2E-getesteter vite-Major-PR. |
+| Frontend-Router-Advisories (react-router 6.x: GHSA-wrjc-x8rr-h8h6, GHSA-7m2v-44vx-v55w, GHSA-337j-9hxr-rhxg, GHSA-x8j4-g9rr-8j87 high) | **Befristet akzeptiert bis 2027-03-01** (Entscheid 2026-12-05). Kein 6.x-Fix, erst react-router 7.18.3. In Vakt nicht ausnutzbar: kein Redirect-Parameter (`?redirect`/`next`/`returnTo`), alle dynamischen Navigationsziele mit festem Pfad-Präfix, kein `redirect()`/Loader, kein SSR; der ReDoS (x8j4) trifft höchstens den Browser-Tab des Opfers. CI nimmt genau diese vier IDs aus (`scripts/check_npm_audit.py`), jede andere high/critical-Lücke bleibt blockierend; Trivy führt x8j4 als CVE-2026-139998 in `.trivyignore` (`exp:2027-03-01`). Follow-up: Upgrade auf react-router v7 vor Ablauf. |
 
 ## Responsible Disclosure
 

@@ -2,13 +2,13 @@
 
 Vakt enthält einen **lokalen KI-Berater**, der auf deiner eigenen Infrastruktur läuft — **kein Cloud-API-Key, kein GPU**. **Im Standard (lokales Ollama) verlassen keine Daten die Instanz** (siehe ADR-0001, Design-Entscheidung im Entwicklungs-Repo).
 
-> **Achtung bei externer KI:** Das gilt nur für den Standard. Wer `VAKT_AI_PROVIDER=openai` setzt und `VAKT_AI_BASE_URL` auf einen externen Anbieter richtet, sendet die Inhalte jeder KI-Anfrage an diesen Anbieter — Kontrollen, Risiken, Vorfälle und die eigenen Fragen. Vakt zeigt dafür heute keine eigene Warnung an. Ohne AVV mit dem Anbieter (DSGVO Art. 28) solltest du das nicht einschalten. Details: [Datenschutz-Garantie](#datenschutz-garantie).
+> **Achtung bei externer KI:** Das gilt nur für den Standard. Wer `VAKT_AI_PROVIDER=openai` setzt und `VAKT_AI_BASE_URL` auf einen externen Anbieter richtet, sendet die Inhalte jeder KI-Anfrage an diesen Anbieter — Kontrollen, Risiken, Vorfälle und die eigenen Fragen. Vakt zeigt dafür heute keine Warnung und verlangt keine Bestätigung; im KI-Berater-Fenster erscheint lediglich ein kleines „Cloud“-Symbol mit Hinweis im Tooltip. Ohne AVV mit dem Anbieter (DSGVO Art. 28) solltest du das nicht einschalten. Details: [Datenschutz-Garantie](#datenschutz-garantie).
 
-> **Community-Feature:** Seit v0.6.x sind alle KI-Funktionen in jeder Vakt-Instanz enthalten — keine Pro-Lizenz nötig, und seit 2026-12-06 auch **ohne Mengengrenze** (vorher 25 Anfragen im Monat in Community). Ausnahme: der experimentelle KI-Agent (`/ai/agent/run`) ist als Ganzes Pro, auch für Läufe ohne Schreibzugriff. Mit dem Default-Modell `qwen2.5:7b` (Apache 2.0, ~4.5 GB RAM, CPU-tauglich, 8 GB RAM) läuft die KI lokal — auf VMs mit < 8 GB RAM alternativ `qwen2.5:3b` (~1.9 GB); ein Pro-Gate würde nur Marketing-Limit ohne echten Schutz bedeuten. **Premium-Compliance-Features** (NIS2-Meldungsassistent, EU AI Act, AuditPDF, SSO, API-Access, Granular-Permissions, Supplier-Portal) bleiben dem Pro-Plan vorbehalten.
+> **Community-Feature:** Seit v0.6.x sind alle KI-Funktionen in jeder Vakt-Instanz enthalten — keine Pro-Lizenz nötig, und seit 2026-12-06 auch **ohne Monatsgrenze** (vorher 25 Anfragen im Monat in Community). Zum Schutz des eigenen Servers gilt in jeder Edition ein Minutenlimit je Organisation (`VAKT_AI_RATE_LIMIT_RPM`, Standard 30); ein tägliches Token-Budget lässt sich zusätzlich setzen (`VAKT_AI_DAILY_TOKEN_LIMIT_PER_ORG`, Standard `0` = aus; siehe [Konfiguration](configuration.md)). Ausnahme: der experimentelle KI-Agent (`/ai/agent/run`) ist als Ganzes Pro, auch für Läufe ohne Schreibzugriff. Mit dem Default-Modell `qwen2.5:7b` (Apache 2.0, ~4.5 GB RAM, CPU-tauglich, 8 GB RAM) läuft die KI lokal — auf VMs mit < 8 GB RAM alternativ `qwen2.5:3b` (~1.9 GB); ein Pro-Gate würde nur Marketing-Limit ohne echten Schutz bedeuten. **Premium-Compliance-Features** (u. a. NIS2-Meldungsassistent, EU AI Act, PDF-Exporte, SSO, API-Keys, feingranulare Berechtigungen, Lieferanten-Portal) bleiben dem Pro-Plan vorbehalten.
 
 ---
 
-## Die 5 KI-Funktionen
+## Die KI-Funktionen im Überblick
 
 | Funktion | Endpoint | Wofür |
 |---|---|---|
@@ -16,7 +16,9 @@ Vakt enthält einen **lokalen KI-Berater**, der auf deiner eigenen Infrastruktur
 | **Bericht-Generator** | `POST /vaktcomply/ai/report` | Generiert Gap-Analyse, Risiko-Übersicht oder Executive Summary als Markdown — als Vorbereitung für Audit-Termine oder Management-Reviews. |
 | **Policy-Drafting** *(neu)* | `POST /vaktcomply/ai/draft-policy` | „Erstelle eine Passwort-Richtlinie für ISO 27001 A.5.17" — generiert einen Markdown-Entwurf in deutscher Sprache mit Standard-Abschnitten (Zweck, Geltungsbereich, Anforderungen, Verantwortlichkeiten). Admin reviewt und veröffentlicht. |
 | **Incident-Response-Guide** *(neu)* | `POST /vaktcomply/ai/incident-guide` | Aus einer Vorfalls-Beschreibung erzeugt die KI eine nummerierte Sofort-Checkliste mit gesetzlichen Fristen-Hinweisen (NIS2 T+24h / T+72h, DSGVO Art. 33 72 h). Direkt im UI per „KI-Sofortmaßnahmen"-Button anwendbar. |
-| **AI-System-Dokumentation** | (UI in EU AI Act-Modul) | Hilft beim Ausfüllen der technischen Dokumentation nach EU AI Act Art. 11 / Annex IV. |
+| **Lücken erklären** | `POST /vaktcomply/ai/controls/:id/explain` | Erklärt, was einem Control zur Umsetzung fehlt. |
+| **Risiko-Beschreibung** | `POST /vaktcomply/ai/risks/:id/narrative` | Formuliert eine Beschreibung zu einem Risiko und speichert sie am Risiko (Schreibrecht nötig). |
+| **AI-System-Dokumentation** *(Pro)* | (UI im EU-AI-Act-Bereich) | Hilft beim Ausfüllen der technischen Dokumentation nach EU AI Act Art. 11 / Annex IV. Der EU-AI-Act-Bereich ist Pro. |
 | **AI-Agent** *(experimentell / Beta, Pro)* | `POST /vaktcomply/ai/agent/run` | Plan/Execute/Reflect-Agent mit drei Tools: `list_stale_evidence` (veraltete Nachweise), `list_controls_without_evidence` (Controls ohne Nachweis) und `add_control_note` (Notiz an einem Control, schreibend). **Nur mit Pro** (`agent_write_tools`), Community-Instanzen bekommen HTTP 402. **Experimentell:** Das Backend kennzeichnet jede Antwort mit `X-Vakt-Status: experimental`, die UI zeigt ein Beta-Badge + KI-Disclaimer. Ergebnisse fachlich prüfen; das schreibende Tool läuft nur nach Freigabe (Approve-Before-Apply). |
 
 ---
@@ -37,16 +39,12 @@ Vakt enthält einen **lokalen KI-Berater**, der auf deiner eigenen Infrastruktur
 - Policy-Draft (~600 Tokens): **70–120 Sekunden**
 - Incident-Guide (~250 Tokens): **28–50 Sekunden**
 
-→ Faustregel: Wenn die KI 5–10× pro Tag genutzt wird, ist CPU-Inference tolerabel. Bei intensiver Nutzung lohnt eine GPU oder Mistral EU.
+→ Faustregel: Wenn die KI 5–10× pro Tag genutzt wird, ist CPU-Inference tolerabel. Bei intensiver Nutzung lohnt eine GPU. Ein externer Anbieter ist schneller, aber dann verlassen die Daten die Instanz (siehe oben).
 
-### Cloud-Modell (Mistral AI EU)
+### Externer KI-Anbieter
 
-| Setup | Geschwindigkeit | Daten-Standort |
-|-------|-----------------|----------------|
-| Mistral Small | 80–150 tok/s | EU (Frankreich, ISO 27001) |
-| Mistral Medium | 50–100 tok/s | EU |
-
-Konfiguration: siehe [Konfigurations-Abschnitt](#cloud-alternative-mistral-eu) unten.
+Geschwindigkeit und Datenstandort hängen vom Anbieter ab; Vakt macht dazu keine Zusagen.
+Konfiguration und Datenschutz-Folgen: siehe [Externer KI-Anbieter](#externer-ki-anbieter-opt-in) unten.
 
 ---
 
@@ -96,7 +94,7 @@ Modell schon im Volume ist, ist der Pull ein No-Op.
 
 ## Datenschutz-Garantie
 
-Im Standard bleibt alles auf deinem Server (ADR-0001). Mit einem externen Anbieter ändert sich das — die Tabelle zeigt den Unterschied:
+Im Standard bleibt alles auf deinem Server. Mit einem externen Anbieter ändert sich das — die Tabelle zeigt den Unterschied:
 
 | Lokales Modell (Default) | Cloud-Modell (opt-in) |
 |--------------------------|----------------------|
@@ -109,20 +107,23 @@ Das Kern-Versprechen ist: **wenn du das Default-Setup nutzt, sieht außer dir un
 
 ---
 
-## Cloud-Alternative: Mistral EU
+## Externer KI-Anbieter (opt-in)
 
-Für Kunden, denen Geschwindigkeit wichtiger ist als die Lokalität — Mistral AI ist DSGVO-konform (Sitz Frankreich, ISO 27001 zertifiziert):
+Jeder Endpunkt mit OpenAI-kompatiblem Protokoll lässt sich eintragen. Das Beispiel zeigt nur das
+Format, es ist keine Anbieter-Empfehlung:
 
 ```env
 VAKT_AI_PROVIDER=openai          # OpenAI-kompatibles Protokoll
-VAKT_AI_BASE_URL=https://api.mistral.ai/v1
-VAKT_AI_API_KEY=sk-...           # Mistral-Account anlegen
-VAKT_AI_MODEL=mistral-small-latest
+VAKT_AI_BASE_URL=https://ki-anbieter.example/v1
+VAKT_AI_API_KEY=<API-Key des Anbieters>
+VAKT_AI_MODEL=<Modellname des Anbieters>
 ```
 
-**Wichtig:** Vor dem Aktivieren AVV mit Mistral AI abschließen. Mistral bietet eine standardmäßige DSGVO-AVV-Vorlage auf https://mistral.ai/legal/.
-
-Andere OpenAI-kompatible EU-Anbieter funktionieren genauso (z.B. Hetzner AI, Aleph Alpha API). Anbieter außerhalb der EU (OpenAI, Anthropic) sind technisch nutzbar, erfordern aber zusätzliche Drittland-Übermittlungs-Maßnahmen (SCC, TIA).
+**Wichtig:** Mit dieser Einstellung gehen die Inhalte jeder KI-Anfrage an den Anbieter (siehe
+[Datenschutz-Garantie](#datenschutz-garantie)). Vorher mit dem Anbieter einen AVV nach DSGVO
+Art. 28 abschließen und dessen Bedingungen prüfen. Bei Anbietern außerhalb der EU kommen
+Maßnahmen für die Drittland-Übermittlung hinzu (z. B. Standardvertragsklauseln). Ob ein Anbieter
+für deine Daten geeignet ist, musst du selbst bewerten.
 
 ---
 
@@ -132,7 +133,7 @@ Andere OpenAI-kompatible EU-Anbieter funktionieren genauso (z.B. Hetzner AI, Ale
 VAKT_AI_PROVIDER=disabled
 ```
 
-Beim Start gibt Vakt einen klaren Log-Hinweis aus, dass KI deaktiviert ist. Im UI sind die KI-Buttons dann ausgeblendet.
+`/health` meldet dann unter `components.ai` den Status `disabled`, und die KI-Funktionen in der Oberfläche melden sich als nicht verfügbar.
 
 ---
 
@@ -143,8 +144,8 @@ Wenn die CPU-Inference zu langsam ist:
 1. **Modell kleiner wählen** — `llama3.2:1b` (1.3 GB) statt `qwen2.5:3b` (1.9 GB) — Qualität sinkt aber gering
 2. **mehr vCPU zuweisen** — Ollama profitiert deutlich von zusätzlichen Cores
 3. **GPU spendieren** — eine günstige RTX 4060 (~300 €) macht alles 5–10× schneller
-4. **Cloud nutzen** — Mistral EU für Geschwindigkeit, Datenschutz erhalten
-5. **Caching** — gleiche Anfragen kommen aus dem App-Cache (vakt cached Antworten 24h)
+4. **Externen Anbieter nutzen** — schneller, aber die Daten verlassen dann die Instanz (siehe [Externer KI-Anbieter](#externer-ki-anbieter-opt-in))
+5. **Caching** — gleiche Anfragen kommen aus dem App-Cache (Standard 1 Stunde, einstellbar mit `VAKT_AI_CACHE_TTL_SECONDS`, `0` = aus)
 
 ---
 
@@ -157,7 +158,7 @@ Ja. Die Anfragen sind etwas langsamer (sec statt ms), aber für die typischen 5-
 Für Compliance-Texte: `qwen2.5:7b` > `phi3.5:mini` > `qwen2.5:3b` > `llama3.2:3b`. Wenn du 4 GB Modell-RAM hast, lohnt qwen2.5:7b.
 
 **Q: Welches ist am schnellsten?**
-Lokal: `llama3.2:1b` (klein → schnell). Cloud: `mistral-small-latest`.
+Lokal: `llama3.2:1b` (klein → schnell). Bei externen Anbietern hängt das vom Anbieter ab.
 
 **Q: Was passiert mit dem Compliance-Kontext beim KI-Aufruf?**
 Vakt sendet kompakte Daten-Zusammenfassungen an die KI: z.B. „17 offene Controls, davon 3 überfällig, 5 kritische Risiken offen". Dazu kommen **im Klartext die Titel** der bis zu fünf schwerwiegendsten offenen Risiken und der bis zu fünf wichtigsten fehlenden Controls, so wie sie in Vakt eingetragen sind. Steht in einem Risikotitel etwas Vertrauliches oder ein Name, geht das mit an die KI. Audit-Log-Einträge werden nicht gesendet. Mit dem lokalen Standard (Ollama) bleibt das auf Ihrem Server; bei einem externen KI-Anbieter verlassen diese Titel Ihre Instanz. Die Prompts sind in [`backend/internal/services/ai/service.go`](../../backend/internal/services/ai/service.go) im Klartext nachlesbar.

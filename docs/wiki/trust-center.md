@@ -12,11 +12,16 @@ Konfigurierbar pro Organisation:
 
 | Bereich | Inhalt | Toggle |
 |---------|--------|--------|
-| Organisations-Info | Name, Beschreibung, Kontakt-E-Mail, Logo | — (immer sichtbar) |
-| Framework-Status | NIS2 / ISO 27001 / BSI / EU AI Act Compliance-Score in % | `show_frameworks` |
-| Zertifikate | hochgeladene Zertifikate (ISO 27001-Urkunde, BSI-Zertifikat, etc.) | `show_certs` |
-| Veröffentlichte Policies | Markdown-Policies die du explizit freigegeben hast | `show_policies` |
+| Organisations-Info | Name, Beschreibung, Kontakt-E-Mail, Logo (per URL) | — (immer sichtbar) |
+| Framework-Status | je aktiviertem Framework ein Score in % (siehe unten) | `show_frameworks` |
+| Zertifikate | eingetragene Zertifikate mit Name, Aussteller, Ausstellungs- und Ablaufdatum (kein Datei-Upload) | `show_certs` |
+| Veröffentlichte Policies | Titel und Beschreibung der Richtlinien, die du explizit freigegeben hast | `show_policies` |
 | Sub-Processor-Liste | Markdown-Liste deiner Auftragsverarbeiter | `subprocessors_md` |
+
+**Wie der Score zählt:** Er ist der Anteil der Controls eines Frameworks, die einen freigegebenen
+Nachweis haben. Controls, die nur manuell auf „umgesetzt“ stehen, zählen dabei derzeit nicht mit,
+und nicht anwendbare Controls stehen im Nenner. Der Wert kann deshalb niedriger sein als der
+Score im Dashboard.
 
 Nicht angezeigt werden **niemals**:
 
@@ -35,16 +40,16 @@ Nicht angezeigt werden **niemals**:
 3. Beschreibung + Kontakt-E-Mail ausfüllen
 4. Toggle-Switches für Frameworks/Policies/Zertifikate setzen
 5. Sub-Processor-Liste in Markdown hinterlegen (siehe Vorlage unten)
-6. Optional: Logo hochladen
+6. Optional: Logo-URL eintragen (eine `http(s)`-Adresse; einen Datei-Upload gibt es nicht)
 7. „Speichern"
 
-Die Seite ist sofort unter `/trust/<slug>` erreichbar. `slug` ist der URL-Identifier deiner Organisation (Einstellungen → Organisation → Slug).
+Die Seite ist sofort unter `/trust/<slug>` erreichbar. `slug` ist der URL-Identifier deiner Organisation. Die fertige Adresse zeigt **Einstellungen → Organisation & Branding** (`/settings/branding`), sobald das Trust Center aktiviert ist.
 
 ---
 
 ## Sub-Processor-Liste — Vorlage
 
-Diese Vorlage ist DSGVO-Art.-28-konform und kann als Startpunkt dienen. Anpassen an deine konkreten Auftragsverarbeiter:
+Diese Vorlage kann als Startpunkt dienen. Sie ist ein Beispiel, keine Rechtsprüfung — anpassen an deine konkreten Auftragsverarbeiter und rechtlich prüfen lassen:
 
 ```markdown
 # Sub-Processor-Übersicht
@@ -57,8 +62,8 @@ gemäß DSGVO Art. 28 abgeschlossen.
 
 | Anbieter | Zweck | Sitz | Datenschutz-Mechanismus |
 |----------|-------|------|--------------------------|
-| Hetzner Online GmbH | Hosting (Server, DB) | DE | AVV, ISO 27001 |
-| sendinblue / Brevo | Transaktions-E-Mail | FR | AVV, DSGVO-konform |
+| <Hosting-Anbieter> | Hosting (Server, DB) | <Land> | AVV |
+| <E-Mail-Dienst> | Transaktions-E-Mail | <Land> | AVV |
 | ... | ... | ... | ... |
 
 ## Drittland-Übermittlungen
@@ -89,7 +94,7 @@ Datenschutz-Kontaktadresse angekündigt.
 
 - **Kein Marketing-Funnel.** Es enthält keine Tracker, keine Lead-Capture-Formulare, keine Re-Targeting-Pixel.
 - **Kein Compliance-Beweis.** Es ist eine Selbst-Auskunft, kein Zertifikat. Wer auditiert werden will, braucht eine echte Zertifizierung (ISO 27001 etc.).
-- **Kein externer Service.** Die Seite läuft auf deinem self-hosted Vakt — keine Daten verlassen deine Infrastruktur (ADR-0001).
+- **Kein externer Service.** Die Seite läuft auf deinem self-hosted Vakt — keine Daten verlassen deine Infrastruktur.
 
 ---
 
@@ -97,7 +102,9 @@ Datenschutz-Kontaktadresse angekündigt.
 
 Wenn du das Trust Center nicht öffentlich, sondern nur für bestimmte IPs sichtbar machen willst:
 
-- nginx/Caddy-Layer: `location /trust/` mit IP-Allowlist oder HTTP-Basic-Auth davor
+- Im Reverse Proxy **beide** Pfade mit IP-Allowlist oder HTTP-Basic-Auth schützen: die Seite
+  `/trust/` **und** die Daten-API `/api/v1/trust/`. Wer nur `/trust/` sperrt, schützt nur die
+  HTML-Hülle; die Daten bleiben unter `/api/v1/trust/<slug>` öffentlich abrufbar.
 - Vakt selbst kennt keine Geo-/IP-Restriktionen auf öffentliche Endpoints
 
 ---
@@ -107,10 +114,11 @@ Wenn du das Trust Center nicht öffentlich, sondern nur für bestimmte IPs sicht
 Für SDK-/Automatisierungs-Zugriff:
 
 ```bash
-# Public read (no auth):
-curl https://vakt.acme.de/trust/acme
+# Public read (no auth) — JSON:
+curl https://vakt.acme.de/api/v1/trust/acme
+# (https://vakt.acme.de/trust/acme is the HTML page for people, not the data API)
 
-# Admin Settings (auth required):
+# Settings (auth required; changes via PATCH, Admin only):
 curl -H "Authorization: Bearer $TOKEN" \
      https://vakt.acme.de/api/v1/trust-center/settings
 ```

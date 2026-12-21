@@ -57,20 +57,20 @@ Datenbankmigrationen laufen automatisch beim Start.
 
 ## Features (Auswahl)
 
-- **Compliance-Frameworks** — NIS2, ISO 27001, BSI IT-Grundschutz, DSGVO TOM, CIS Controls v8, KRITIS, BSI C5, EU AI Act, CRA, ISO 27017, ISO 27018
-- **Scheduled Reports** — Compliance-, Findings- und Risk-Berichte automatisch per E-Mail planen (wöchentlich/monatlich/vierteljährlich)
-- **Excel-Export** — Findings, Risks und Controls als `.xlsx` exportieren
-- **CSV-Import** — Lieferanten, Assets und Controls per CSV-Datei importieren
-- **Webhooks** — Ausgehende Webhooks für `finding.created`, `finding.severity_changed`, `incident.created`, `incident.status_changed`, `control.status_changed`; HMAC-SHA256-signiert
+- **Compliance-Frameworks** — NIS2 und ISO 27001 (Community); BSI IT-Grundschutz, DSGVO TOM, CIS Controls v8.1, KRITIS-DachG, BSI C5:2026, EU AI Act, CRA, ISO 27017, ISO 27018 (Pro). Details: [Vakt Comply](modules/comply.md)
+- **Scheduled Reports** — Compliance-, Risiko- und Management-Berichte automatisch per E-Mail planen (wöchentlich/monatlich/vierteljährlich, als PDF oder CSV)
+- **Excel-Export** — Controls, Risiken und Richtlinien als `.xlsx` exportieren
+- **CSV-Import** — Assets per CSV-Datei importieren, Lieferanten (Pro) ebenso; dazu ein Import aus verinice
+- **Webhooks** — Ausgehende Webhooks für `incident.created`, `incident.status_changed` und `control.status_changed`; HMAC-SHA256-signiert
 
 ---
 
 ## Grundprinzipien
 
 - **Lokal first** — Keine Daten verlassen deinen Server. Keine Telemetrie, kein Usage-Tracking.
-  Die einzige Verbindung zu uns ist die Pro-Lizenz-Erneuerung: Läuft der Schlüssel ab, holt sich die Instanz einen neuen von `api.norvikops.de` (bei Jahreslizenz **etwa einmal pro Jahr**, dazwischen kein Aufruf). Übertragen wird **ausschließlich der Lizenz-Token** — keine Nutzungsdaten, keine Compliance-Inhalte. Abschaltbar mit `VAKT_LICENSE_AUTORENEW=false`; der Schlüssel kommt dann per Mail. **Die Community Edition ruft nie an.**
+  Die einzige Verbindung zu uns ist die Pro-Lizenz-Erneuerung: Gegen Ende der Laufzeit des Schlüssels (im letzten Viertel der Laufzeit, höchstens aber im letzten Monat) fragt die Instanz täglich bei `api.norvikops.de` nach dem nächsten Schlüssel, bis er da ist — bei Jahreslizenz also **etwa einmal pro Jahr**, dazwischen kein Aufruf. Übertragen wird **ausschließlich der Lizenz-Token** — keine Nutzungsdaten, keine Compliance-Inhalte. Abschaltbar mit `VAKT_LICENSE_AUTORENEW=false`; der Schlüssel kommt dann per Mail. **Die Community Edition ruft nie an.**
 - **Documentation-first** — Ziel ist auditreife Compliance-Evidenz, kein aktiver Sicherheitsbetrieb.
-- **Modular** — Jedes Modul kann einzeln aktiviert oder deaktiviert werden.
+- **Ein Modul** — Vakt Comply ist das einzige Modul und immer aktiv. Die früheren Module Scan, Vault, Aware, Privacy und HR sind archiviert.
 - **Selbstgehostet** — `docker compose up -d` reicht. Kein Kubernetes erforderlich.
 
 ---
@@ -84,7 +84,7 @@ Datenbankmigrationen laufen automatisch beim Start.
 | Queue / Cache | Redis 7 |
 | Frontend | React 18 + TypeScript (Vite) |
 | UI | shadcn/ui + Tailwind CSS |
-| Auth | Paseto-Token, OIDC/SAML via Casdoor |
+| Auth | Paseto-Token; SAML 2.0 direkt, OIDC über Casdoor (beide Pro, siehe [SSO](enterprise-sso.md)) |
 | Deployment | Docker Compose, Helm (Kubernetes) |
 
 ---
