@@ -254,6 +254,32 @@ Was du tun musst:
 - Richtlinien, die du früher aus einer Vorlage übernommen hast, sind Kopien und ändern sich nicht. Die
   aktualisierten Vorlagen (z. B. Passwort-Richtlinie) übernimmst du bei der nächsten Überprüfung selbst.
 
+### Rechte für Export und Audit-Log, CSV-Formelschutz (ab v0.46.23)
+
+Keine Migration. Das Update ändert, wer zwei Funktionen nutzen darf:
+
+- **Gesamt-Export** (`GET /api/v1/export` und `/export/full`, Karte „Daten exportieren“ in den
+  Einstellungen): nur noch Admins. Alle anderen Rollen bekommen `403` (`AUTH_INSUFFICIENT_ROLE`), die
+  Karte erscheint für sie nicht mehr.
+- **Audit-Log** (`GET /api/v1/audit-log`): nur noch Admin, AuditorReadOnly und InternalAuditor. Viewer
+  und SecurityAnalyst bekommen `403`. Die beiden Auditor-Rollen finden das Audit-Log jetzt als eigenen
+  Eintrag in der Seitenleiste. Neu ist eine Obergrenze beim Blättern: `offset` über 50 000 wird mit
+  `400` (`AUDIT_LOG_OFFSET_TOO_LARGE`) abgelehnt, `limit` bleibt bei höchstens 500.
+
+Neu in allen CSV-Exporten: Eine Zelle, die mit `=`, `+`, `-` oder `@` beginnt (auch nach Leerzeichen
+oder nach einem eingebetteten Komma, Semikolon, Tab oder Zeilenumbruch), bekommt einen
+vorangestellten Apostroph `'`. So führt eine Tabellenkalkulation den Inhalt nicht als Formel aus.
+Werte, die nur aus einer Zahl bestehen (`-5`), bleiben unverändert. Werte mit Semikolon werden jetzt
+in Anführungszeichen gesetzt.
+
+Was du tun musst:
+- In der Oberfläche: nichts. Wer bisher ohne Admin-Rolle exportiert oder das Audit-Log gelesen hat,
+  braucht künftig die passende Rolle.
+- **Nur wenn du externe Skripte gegen die API betreibst:** Ein Skript, das `/export` oder `/audit-log`
+  mit dem Token eines Kontos ohne diese Rolle abruft, bekommt jetzt `403`. Gib dem Konto die Rolle
+  oder nutze ein anderes Konto. Ein Skript, das CSV-Exporte weiterverarbeitet, muss den
+  vorangestellten Apostroph bei solchen Zellen entfernen, wenn es den Originalwert braucht.
+
 ### MFA wird zum echten zweiten Faktor (ab v0.42.35)
 
 Bis v0.42.34 war MFA **enrollment-only**: ein korrektes Passwort stellte sofort

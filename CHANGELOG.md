@@ -6,6 +6,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+---
+## [0.46.23] — 2026-12-21
+
+> **Upgrade-Hinweis:** Keine Migration. Verhaltensänderung: Den Gesamt-Export rufen nur noch Admins
+> ab, das Audit-Log lesen nur noch Admin, AuditorReadOnly und InternalAuditor; alle anderen Rollen
+> bekommen `403`. CSV-Zellen, die mit einem Formelzeichen beginnen, haben jetzt einen
+> vorangestellten Apostroph. Details: `docs/UPGRADE.md`, Abschnitt „Rechte für Export und Audit-Log,
+> CSV-Formelschutz (ab v0.46.23)“.
+
 ### Sicherheit
 - **Der Gesamt-Export ist nur noch für Admins abrufbar.** Bisher konnte jedes Mitglied einer
   Organisation, auch mit der Rolle Viewer, AuditorReadOnly oder InternalAuditor, über
@@ -43,6 +52,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `docs/wiki/data-export.md`: beschreibt, wer exportieren darf, welche Tabellen fehlen (u. a.
   Asset-Inventar, Lieferanten, SoA, Nachweis-Dateien) und dass für einen vollständigen Umzug das
   Backup der richtige Weg ist. Die Format-Version 2 gilt ab v0.43.0, nicht ab v0.42.50.
+- **Öffentliche Doku am Code geprüft und berichtigt.** Website und Blog: Versions-Badge mit
+  festem Datum statt „vor N Tagen“, NIS2-Artikel nach BSIG n. F., Kostenangaben als Schätzung
+  gekennzeichnet; Download-PDFs neu erzeugt (#349, #350). Wiki: API-Referenz, SSO, Funktionsumfang
+  von Vakt Comply, Trust Center, Support und KI-Funktionen (#352). README, `SECURITY.md` und
+  Installationsdoku: Demo-Weg, Anfrage-Limits und Login-Sperren, Konfiguration, Updates per
+  `update.sh` statt Watchtower (#354). Betrieb und Restore: Backup-Inhalt, Restore mit
+  `--dry-run`, Schlüssel aus dem Archiv zurückholen, Rollback in eine neu angelegte Datenbank,
+  Migrations-Rollback, Schlüssel-Rotation im Compose-Stack, Redis Sentinel wird nicht unterstützt
+  (#353).
+- **Pro-Lizenz gilt je Vakt-Instanz.** Bestellformular, Preiskarte und FAQ nennen die Einheit
+  einheitlich: ein Schlüssel je Installation, für alle Organisationen dieser Instanz (#349).
+
+### Public Mirror
+- **`cmd/rotate-key` liegt jetzt im öffentlichen Repo.** Self-Hosted-Betreiber können den
+  `VAKT_SECRET_KEY` damit selbst rotieren; der Ablauf steht in der Betriebsdoku (#353).
 
 ---
 ## [0.46.22] — 2026-12-19
