@@ -40,17 +40,17 @@ docker compose run --rm migrate up
 #    Konfigurationen von caddy/postgres/redis/pgbouncer auch greifen
 docker compose up -d
 
-# 6. Verify
+# 6. Verify (mit eigener Domain: https://<domain>/health)
 docker compose ps
-curl http://localhost/health | jq '.status, .version'
+curl -skL http://localhost/health | jq '.status, .version'
 ```
 
 Der `migrate`-Service führt alle ausstehenden Migrationen aus, bevor API und Worker starten.
 Das Entkoppeln von Migration und Container-Start ist bewusst: So bleibt Rollback sauber
 (kein Image-Swap der gleichzeitig eine Migration auslöst) und ein fehlgeschlagenes `migrate up`
-bricht den Deploy sofort ab statt einer API-Restart-Loop — genau das Muster das die historischen
-Demo-Outages (Migration 128/129) verursacht hat. CI-Lint blockiert beide SQL-Fehlerklassen
-(NOW()-in-Index-Predicate, CONCURRENTLY ohne no-transaction-Direktive).
+bricht den Deploy sofort ab statt einer API-Restart-Loop. Die CI blockiert zwei bekannte
+SQL-Fehlerklassen in Migrationen (NOW() in einem Partial-Index, CONCURRENTLY ohne
+no-transaction-Direktive).
 
 > **`AUTO_MIGRATE=true` — nur für Dev und lokalen Quickstart.**  
 > Diese Einstellung startet die Migration automatisch im API-Container-Start und ist in
@@ -75,37 +75,52 @@ helm upgrade vakt ./helm/vakt \
   --wait
 ```
 
-Helm führt den `migrate`-Job als init-Container vor dem API-Rollout aus.
+Helm führt den `migrate`-Job als Hook-Job (`pre-install`/`pre-upgrade`) vor dem API-Rollout aus.
 
 ---
 
 ## Rollback
 
-Falls ein Upgrade schief geht:
+Falls ein Upgrade schief geht. Grundregel: Ein älteres Image startet nicht gegen ein
+neueres Schema, denn sein `migrate`-Schritt kennt die neueren Migrationen nicht. Erst
+die Datenbank zurück, dann das alte Image.
 
-### Option A — Migration rückgängig machen
+### Empfohlen — Backup-Restore in eine leere Datenbank
+
+Das Backup von vor dem Upgrade einspielen. Das **ersetzt alle Daten seit dem Backup**.
+Nicht einfach `restore.sh` über die bestehende Datenbank laufen lassen: Es entfernt nur
+Objekte aus dem Dump. Was die neuen Migrationen angelegt haben, bliebe liegen, und das
+nächste Upgrade scheiterte an „already exists“.
+
+Der sichere Ablauf (jetzigen Stand sichern, Datenbank umbenennen, leer neu anlegen,
+restaurieren, `VAKT_TAG` auf die alte Version, starten) steht in
+[Restore auf einen Stand vor einem Upgrade](../backup-restore.md#restore-auf-einen-stand-vor-einem-upgrade).
+
+### Nur für Fachleute — Migrationen zurückrollen
+
+`/migrate down <n>` rollt die letzten `n` Migrationen zurück. Das kann Spalten und
+Tabellen mitsamt Daten löschen und ist nicht umkehrbar. Vorher ein Backup erstellen.
 
 ```bash
-# Eine Migration zurück
-docker compose run --rm migrate down 1
+# 1. App-Dienste anhalten
+docker compose stop api worker
 
-# Dann alten Image-Tag starten
+# 2. Aktuellen Schema-Stand ansehen
+docker compose exec postgres psql -U vakt -d vakt -c "SELECT version, dirty FROM schema_migrations;"
+
+# 3. Mit dem NEUEN Image zurückrollen (nur es kennt die .down.sql der neuen Migrationen).
+#    n = Anzahl der Migrationen, die das Upgrade hinzugefügt hat.
+docker compose run --rm migrate down <n>
+
+# 4. ERST JETZT VAKT_TAG in der .env auf die alte Version setzen, dann:
+docker compose pull
 docker compose up -d
 ```
 
-### Option B — Vollständiger Backup-Restore
-
-```bash
-# Stack stoppen
-docker compose down
-
-# Backup wiederherstellen (siehe docs/operations/backup-restore.md)
-./scripts/restore.sh /backups/vakt/<datei.tar.gz>
-
-# Alten Image-Tag in docker-compose.yml oder .env eintragen
-# Stack neu starten
-docker compose up -d
-```
+Wer Schritt 4 vor Schritt 3 macht oder `VAKT_TAG` nicht ändert, startet mit
+`docker compose up -d` wieder das neue Image — dessen `migrate`-Dienst migriert sofort
+wieder hoch. Mehr zu `down`, dem dirty-Flag und Grenzen:
+[`migrations-rollback.md`](migrations-rollback.md).
 
 ---
 
@@ -116,7 +131,7 @@ Bei Upgrades über eine Major-Version hinweg (z.B. v0.x → v1.0) vor dem Upgrad
 - [ ] **CHANGELOG.md lesen** — alle Versionen zwischen aktuellem Stand und Zielversion durchlesen
 - [ ] **UPGRADE.md lesen** — versionsspezifische Hinweise und manuelle Schritte
 - [ ] **ENV-Variablen prüfen** — neue Pflicht-Variablen? Umbenannte Variablen? (z.B. `AUTO_MIGRATE` war in v0.6.0 neu)
-- [ ] **Nginx-Konfiguration prüfen** — neue Pfade erfordern u.U. neue `location`-Blöcke (z.B. SSE-Streams seit v0.10.0: `proxy_buffering off`)
+- [ ] **Eigenen Reverse-Proxy prüfen** (falls vor dem mitgelieferten Caddy einer steht) — neue Pfade erfordern u.U. neue Regeln (z.B. SSE-Streams: Pufferung aus, siehe [`docs/wiki/reverse-proxy.md`](../wiki/reverse-proxy.md))
 - [ ] **Helm-Values prüfen** — geänderte Default-Werte (z.B. `redis.auth.enabled` auf `true` seit v0.7.0)
 - [ ] **Prometheus-Metriken** — bei Prefix-Änderungen Grafana-Dashboards anpassen (v0.6.0: `sechealth_` → `vakt_`)
 - [ ] **Backup erstellt** — immer, auch wenn keine Breaking Changes dokumentiert sind
@@ -125,10 +140,10 @@ Bei Upgrades über eine Major-Version hinweg (z.B. v0.x → v1.0) vor dem Upgrad
 
 ## Migrationsicherheit
 
-- Migrationen sind vorwärtskompatibel: v0.N → v0.N+1 sicher
-- Rückwärts-Migrationen (`.down.sql`) existieren für Notfälle — `migrate down 1`
-- Breaking Changes werden in Major-Versionen (v1.0, v2.0) angekündigt
-- Jede Migration hat `up` und `down` — bei Fehler: `migrate down 1` ausführen
+- Migrationen laufen beim Upgrade automatisch vorwärts (`migrate up`).
+- Zu jeder Migration gibt es eine `.down.sql`; `migrate down <n>` existiert für Notfälle,
+  ist in Produktion aber der zweite Weg nach dem Backup-Restore (siehe „Rollback“).
+- Breaking Changes und manuelle Schritte stehen in [`docs/UPGRADE.md`](../UPGRADE.md).
 
 ### Bekannte SQL-Fehlerquellen in Migrationen
 
@@ -137,7 +152,10 @@ Zwei Klassen von SQL-Fehlern haben in der Vergangenheit Outages verursacht und s
 1. **`NOW()` in Partial-Index WHERE** — SQLSTATE 42P17 (volatile function nicht IMMUTABLE)
 2. **`CREATE INDEX CONCURRENTLY` ohne `-- migrate: no transaction`** — SQLSTATE 25001 (CONCURRENTLY in Transaktion verboten)
 
-Falls eine Migration fehlschlägt: `docker compose logs migrate` lesen, SQLSTATE identifizieren, dann `.down.sql` ausführen.
+Falls eine Migration fehlschlägt: `docker compose logs migrate` lesen und SQLSTATE
+identifizieren. Die Datenbank steht dann meist auf „dirty“ — Vorgehen in
+[`migrations-rollback.md`](migrations-rollback.md). Die `.down.sql` nicht von Hand
+ausführen.
 
 ---
 

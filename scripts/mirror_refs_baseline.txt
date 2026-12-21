@@ -26,9 +26,6 @@
 docs/SECURITY-ASSESSMENT.md::docs/security/pentest-intern.md
 docs/SECURITY-ASSESSMENT.md::docs/security/tom.md
 docs/UPGRADE.md::docs/concepts/api-key-scopes.md
-docs/operations.md::backend/cmd/rotate-key
-docs/operations.md::docs/roadmap-langfristig.md
 docs/wiki/admin-cli.md::backend/cmd/admin/main.go
-docs/wiki/admin-cli.md::docs/GLOSSARY.md
 docs/wiki/admin-cli.md::docs/concepts/rbac-model.md
 frontend/README.md::docs/dev/api-contract-checklist.md

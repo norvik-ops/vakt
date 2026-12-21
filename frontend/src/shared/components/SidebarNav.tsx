@@ -1,7 +1,8 @@
 import { Link } from 'react-router-dom'
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { LayoutDashboard, LayoutList, Settings, ShieldAlert, Plug, ChevronDown, ChevronRight } from 'lucide-react'
+import { LayoutDashboard, LayoutList, Settings, ShieldAlert, Plug, ChevronDown, ChevronRight, ScrollText } from 'lucide-react'
+import { useCanReadAuditLog } from '../hooks/useCanWrite'
 import { useTranslation } from 'react-i18next'
 import { ProBadge } from './ProBadge'
 import { isPathVisible } from '../moduleVisibility'
@@ -51,6 +52,7 @@ export function SidebarNav({
   overdueCount, autoEvidenceCount, pendingApprovalCount, onNavigate,
 }: SidebarNavProps) {
   const { t } = useTranslation()
+  const canReadAuditLog = useCanReadAuditLog()
   const [manual, setManual] = useState<Partial<Record<string, boolean>>>(loadManualSections)
   const activeSection = sectionForPath(pathname)
 
@@ -166,6 +168,8 @@ export function SidebarNav({
     { to: '/settings',     icon: Settings,    label: t('nav.settings'),      exact: true },
     { to: '/integrations', icon: Plug,        label: t('nav.integrations') },
     ...(isAdminOrOwner ? [{ to: '/admin', icon: ShieldAlert, label: t('nav.administration') }] : []),
+    // The auditor roles read the audit log but not the admin hub, where admins find it.
+    ...(canReadAuditLog && !isAdminOrOwner ? [{ to: '/settings/audit-log', icon: ScrollText, label: t('auditLog.title') }] : []),
   ]
 
   // Dashboard und Comply-Übersicht stehen über den Bereichen. Die Übersicht nutzt den

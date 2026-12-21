@@ -18,7 +18,7 @@
 package csvsafe
 
 import (
-	"strconv"
+	"regexp"
 	"strings"
 )
 
@@ -28,25 +28,59 @@ import (
 // Zelltrenner wirken und den naechsten Wert an den Zellanfang schieben.
 const dangerous = "=+-@\t\r"
 
+// separators sind die Zeichen, an denen irgendeine Tabellenkalkulation eine
+// Zelle oder Zeile beginnen laesst: Komma, Semikolon (deutsches Excel),
+// Tabulator, CR, LF.
+const separators = ",;\t\r\n"
+
+// signedNumber erkennt eine schlichte Zahl mit Vorzeichen ("-5", "+3.5",
+// "1e-3"). Bewusst kein strconv.ParseFloat: das nimmt auch "-Inf", "NaN" und
+// Hex-Werte an, und "-Inf" liest Excel als Formel. Geprueft wird der Rohwert
+// ohne TrimSpace, damit "\t5" oder " -5" nicht als Zahl durchrutschen.
+var signedNumber = regexp.MustCompile(`^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$`)
+
 // Cell gibt s so zurueck, dass eine Tabellenkalkulation den Wert als Text
-// liest. Faengt s mit einem der Formelzeichen an, wird ein einfaches
-// Anfuehrungszeichen vorangestellt — die uebliche Entschaerfung, die den Wert
-// beim Lesen sichtbar laesst und beim erneuten Speichern wieder verschwindet.
+// liest. Vor ein Formelzeichen am Anfang eines Abschnitts kommt ein einfaches
+// Anfuehrungszeichen — die uebliche Entschaerfung, die den Wert beim Lesen
+// sichtbar laesst.
 //
-// Zahlen bleiben unangetastet: "-5" und "+3.5" sind Messwerte, keine Formeln.
-// Ohne diese Ausnahme wuerde der Schutz jede negative Zahl in einen Textwert
-// verwandeln und damit Summen in fertigen Auswertungen kaputtmachen.
+// Ein Abschnitt beginnt am Feldanfang UND nach jedem eingebetteten Trenner
+// (separators), jeweils nach fuehrenden Leerzeichen und Anfuehrungszeichen.
+// Grund ist ein Parser-Unterschied: Deutsches Excel oeffnet eine
+// komma-getrennte Datei, trennt am ';' und beachtet Anfuehrungszeichen nur am
+// Feldanfang. Aus der Zeile abc,"x;=cmd" wird dort die Zelle =cmd" — eine
+// Formel, obwohl das Feld gequotet ist. Quoten allein reicht also nicht.
+//
+// Zahlen bleiben unangetastet, wenn der ganze Wert eine Zahl ist: "-5" und
+// "+3.5" sind Messwerte, keine Formeln. Ohne diese Ausnahme wuerde der Schutz
+// jede negative Zahl in Text verwandeln und Summen in Auswertungen
+// kaputtmachen.
 func Cell(s string) string {
-	if s == "" {
+	if s == "" || signedNumber.MatchString(s) {
 		return s
 	}
-	if !strings.ContainsRune(dangerous, rune(s[0])) {
-		return s
+	var b strings.Builder
+	b.Grow(len(s) + 2)
+	atStart := true
+	// Alle Steuer- und Formelzeichen sind ASCII; Folgebytes von UTF-8
+	// (>= 0x80) kollidieren mit keinem davon, byteweises Lesen ist also sicher.
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case atStart && (c == ' ' || c == '"'):
+			// Zellanfang bleibt offen: " =1" und "\"=1" sind ebenso gefaehrlich.
+		case atStart && strings.IndexByte(dangerous, c) >= 0:
+			b.WriteByte('\'')
+			// Tab und CR sind selbst Trenner, danach beginnt wieder ein Abschnitt.
+			atStart = c == '\t' || c == '\r'
+		case strings.IndexByte(separators, c) >= 0:
+			atStart = true
+		default:
+			atStart = false
+		}
+		b.WriteByte(c)
 	}
-	if _, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil {
-		return s
-	}
-	return "'" + s
+	return b.String()
 }
 
 // Row wendet Cell auf jedes Feld an und gibt eine neue Zeile zurueck.

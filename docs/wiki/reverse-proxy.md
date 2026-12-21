@@ -1,6 +1,15 @@
 # Reverse-Proxy-Konfiguration (nginx)
 
-Vakt nutzt Server-Sent Events (SSE) für Realtime-Updates (siehe ADR-0019, Design-Entscheidung im Entwicklungs-Repo). Damit SSE-Streams sauber durch nginx kommen, müssen drei Punkte beachtet werden — sonst werden Frames gepuffert und der User sieht erst nach Sekunden/Minuten die Live-Updates.
+Vakt nutzt Server-Sent Events (SSE) für Realtime-Updates und KI-Antworten. Damit
+SSE-Streams sauber durch nginx kommen, müssen drei Punkte beachtet werden — sonst
+werden Frames gepuffert und der User sieht erst nach Sekunden/Minuten die Live-Updates.
+
+> **Standard-Stack:** Die mitgelieferte `docker-compose.yml` bringt Caddy als Frontdoor
+> auf Port 80/443 mit; Caddy reicht SSE ohne Zusatzkonfiguration durch. Diese Seite
+> gilt, wenn Sie Caddy durch einen eigenen nginx ersetzen. Der nginx muss dann im
+> Docker-Netz des Stacks hängen (`<projekt>_app-net`), damit er die Dienste `api`
+> und `frontend` über ihre Namen erreicht. Ein `./scripts/update.sh` aktualisiert nur
+> die mitgelieferten Dateien — Ihre eigene Proxy-Konfiguration pflegen Sie selbst.
 
 ## Minimal-Konfig für nginx
 
@@ -16,8 +25,8 @@ server {
 
     # ...TLS, security headers etc. ...
 
-    # SSE-Streams: nginx-Puffer DEAKTIVIEREN für alle /stream-Endpoints.
-    location ~ ^/api/v1/.+/stream$ {
+    # SSE-Streams: nginx-Puffer DEAKTIVIEREN für alle SSE-Endpoints (Liste unten).
+    location ~ ^/api/v1/(dashboard/notifications/stream|vaktcomply/ai/(chat/stream|agent/run|controls/[^/]+/explain))$ {
         proxy_pass http://vakt_api;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -32,8 +41,8 @@ server {
         chunked_transfer_encoding on;   # Chunked muss erlaubt sein
     }
 
-    # Default-Block für alle anderen API-Endpoints.
-    location /api/ {
+    # Default-Block für alle anderen API-Endpoints und /health.
+    location ~ ^/(api/|health) {
         proxy_pass http://vakt_api;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -43,10 +52,11 @@ server {
         # Standard-Buffering ist hier OK; SSE-Pfade matchen den Block oben.
     }
 
-    # Frontend (statisches Build aus frontend/dist).
+    # Frontend (Container "frontend", liefert das statische Build selbst aus).
     location / {
-        root /var/www/vakt/dist;
-        try_files $uri $uri/ /index.html;
+        proxy_pass http://frontend:80;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
     }
 }
 ```
@@ -57,18 +67,25 @@ server {
 |---|---|---|---|
 | `proxy_buffering` | on | **off** | nginx puffert sonst die Response, der Browser sieht erste Frames erst, wenn der Buffer voll ist. Mit `proxy_buffering off` werden Frames byte-by-byte durchgereicht. |
 | `proxy_cache` | off (Default) | off | SSE darf nicht gecached werden. Standardmäßig OK, aber explizit klargestellt. |
-| `proxy_read_timeout` | 60s | **1h** | Default reicht nicht. AI-Streaming, Scan-Progress oder Notifications können viele Minuten lebende Connections sein. |
+| `proxy_read_timeout` | 60s | **1h** | Default reicht nicht. KI-Antworten und Notifications können viele Minuten lebende Connections sein. |
 | `chunked_transfer_encoding` | on | on (default) | SSE läuft über chunked-transfer-encoding. Default in nginx, aber bei Custom-Config nicht vergessen. |
 
-Vakt setzt zusätzlich den Response-Header `X-Accel-Buffering: no` — das ist eine zweite Sicherung gegen nginx-Buffering. Bei korrektem `location`-Block oben ist es redundant, aber stört nicht.
+Vakt setzt auf den Notification- und KI-Chat-Streams zusätzlich den Response-Header
+`X-Accel-Buffering: no` — eine zweite Sicherung gegen nginx-Buffering. Bei korrektem
+`location`-Block oben ist es redundant, aber stört nicht.
+
+Außerdem muss die API die echte Client-IP sehen (Rate-Limits, Login-Sperren): Steht
+Ihr nginx in einem anderen Netz als `172.16.0.0/12`, dessen Adresse in
+`VAKT_TRUSTED_PROXIES` eintragen.
 
 ## Test: läuft SSE durch?
 
 Nach Deploy gegen den Live-Stack testen:
 
 ```bash
-# Klassischer Endpoint: dashboard-Notifications. Erfordert valides Auth-Cookie.
-curl -N -i -b "vakt_session=$YOUR_SESSION_TOKEN" \
+# Klassischer Endpoint: dashboard-Notifications. Erfordert ein gültiges Sitzungs-Cookie
+# (Cookie "access_token", aus den Entwicklerwerkzeugen des Browsers nach dem Login).
+curl -N -i -b "access_token=$YOUR_SESSION_TOKEN" \
      https://vakt.example.com/api/v1/dashboard/notifications/stream
 ```
 
@@ -85,21 +102,21 @@ Wenn die Ping-Frames erst gebündelt nach Sekunden ankommen: `proxy_buffering of
 - **Caddy:** SSE läuft out-of-the-box, kein Config-Aufwand. Caddy puffert nicht standardmäßig.
 - **Traefik:** läuft standardmäßig SSE-fähig, achten auf `RequestTimeout` und `IdleTimeout` (Default 0 = unlimited, was OK ist).
 - **HAProxy:** `option http-server-close` + `timeout server 1h` setzen. Buffering ist per Default off.
-- **Cloudflare:** funktioniert mit Free-Tier, hat aber **100-Sekunden-Limit für SSE-Connections** (HTTP/2 nur, HTTP/3 erlaubt länger). Workaround: Client-seitiges Auto-Reconnect (in `useNotificationStream` mit 1-s-Backoff implementiert).
+- **Cloudflare:** bricht Verbindungen ab, auf denen rund 100 Sekunden lang nichts ankommt. Die Ping-Frames alle 30 Sekunden halten den Notification-Stream offen; reißt er trotzdem ab, verbindet der Browser nach 1 Sekunde neu.
 
 ## Liste aller SSE-Endpoints in Vakt
 
-Stand: Sprint 17 (v0.10.0). Pfad-Pattern matcht `^/api/v1/.+/stream$` im nginx-Beispiel oben.
+Alle diese Pfade matcht der SSE-`location`-Block im nginx-Beispiel oben. Ein einfaches
+Muster wie `/stream$` reicht **nicht** — zwei Endpunkte enden nicht auf `/stream`.
 
-| Endpoint | Modul | Eingeführt in |
-|---|---|---|
-| `GET /api/v1/dashboard/notifications/stream` | Cross-Module | Sprint 17 S17-1 |
-| `POST /api/v1/vaktcomply/ai/chat/stream` | Vakt Comply (AI) | Sprint 15 S15-5 |
-
-Weitere geplant in Sprint 18+ (Agent-Run-Stream).
+| Endpoint | Bereich |
+|---|---|
+| `GET /api/v1/dashboard/notifications/stream` | Benachrichtigungen |
+| `POST /api/v1/vaktcomply/ai/chat/stream` | KI-Berater (Chat) |
+| `POST /api/v1/vaktcomply/ai/agent/run` | KI-Agent (Pro) |
+| `POST /api/v1/vaktcomply/ai/controls/:id/explain` | KI-Erklärung zu einem Control |
 
 ## Referenzen
 
-- ADR-0019 — SSE statt WebSocket (Design-Entscheidung im Entwicklungs-Repo)
 - nginx-Doku: <https://nginx.org/en/docs/http/ngx_http_proxy_module.html>
 - HTML5-Spec SSE: <https://html.spec.whatwg.org/multipage/server-sent-events.html>

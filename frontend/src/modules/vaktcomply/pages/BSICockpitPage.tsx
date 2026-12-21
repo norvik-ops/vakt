@@ -9,6 +9,7 @@ import { ProGate } from '../../../shared/components/ProGate'
 import { Button } from '../../../components/ui/button'
 import { Badge } from '../../../components/ui/badge'
 import { useBSICockpit, useBSIGapReport } from '../hooks/useBSICheck'
+import { csvRow } from '../../../lib/csv'
 
 // ── Gauge ──────────────────────────────────────────────────────────────────────
 
@@ -142,10 +143,10 @@ function useGapCSVDownload() {
 
   return function download() {
     if (!report) return
-    const header = 'baustein_id,anforderung_id,anforderung_title,zielobjekt,umsetzungsstatus\n'
+    const header = csvRow(['baustein_id', 'anforderung_id', 'anforderung_title', 'zielobjekt', 'umsetzungsstatus']) + '\n'
     const rows = report.gaps
       .map((g) =>
-        `${g.baustein_id},${g.anforderung_id},"${g.anforderung_title.replace(/"/g, '""')}","${g.zielobjekt.replace(/"/g, '""')}",${g.umsetzungsstatus}`,
+        csvRow([g.baustein_id, g.anforderung_id, g.anforderung_title, g.zielobjekt, g.umsetzungsstatus]),
       )
       .join('\n')
     const blob = new Blob([header + rows], { type: 'text/csv' })

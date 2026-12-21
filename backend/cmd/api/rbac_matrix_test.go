@@ -165,3 +165,110 @@ func seedUserWithRole(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sec
 	require.NoError(t, err, "issue token")
 	return token
 }
+
+// TestRBACMatrix_DataExportAdminOnly runs the role matrix for the full data
+// export (GET /export and its alias /export/full) against the REAL setupEcho()
+// tree. The archive holds the full audit log and the raw personal data of the
+// archived modules, so only Admin may pull it. Before the fix the group had no
+// RequireRole at all and every org member got the ZIP.
+//
+// Every non-Admin role of the role model is listed explicitly (allowlist, not
+// denylist): SecurityAnalyst is the editor role, AuditorReadOnly and
+// InternalAuditor are read-only auditor roles. The Admin row is the non-vacuity
+// control and asserts a real 200 with a ZIP body, not just "not 403".
+func TestRBACMatrix_DataExportAdminOnly(t *testing.T) {
+	dbURL := os.Getenv("VAKT_DB_URL")
+	secret := os.Getenv("VAKT_SECRET_KEY")
+	if dbURL == "" || secret == "" || os.Getenv("VAKT_REDIS_URL") == "" {
+		t.Skip("needs VAKT_DB_URL + VAKT_REDIS_URL + VAKT_SECRET_KEY (CI sets all three)")
+	}
+
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dbURL)
+	require.NoError(t, err, "connect")
+	defer pool.Close()
+
+	e, _ := setupEcho(ctx, testConfig())
+
+	roles := []struct {
+		platformRole string
+		usersRole    string
+		want         int
+	}{
+		{"Viewer", "viewer", http.StatusForbidden},
+		{"SecurityAnalyst", "editor", http.StatusForbidden},
+		{"AuditorReadOnly", "viewer", http.StatusForbidden},
+		{"InternalAuditor", "viewer", http.StatusForbidden},
+		{"Admin", "admin", http.StatusOK},
+	}
+
+	for _, r := range roles {
+		tok := seedUserWithRole(ctx, t, pool, secret, r.platformRole, r.usersRole)
+		for _, path := range []string{"/api/v1/export", "/api/v1/export/full"} {
+			t.Run(r.platformRole+" GET "+path, func(t *testing.T) {
+				rec := doRBACReq(e, http.MethodGet, path, tok)
+				require.Equal(t, r.want, rec.Code, "body: %s", rec.Body.String())
+				if r.want == http.StatusOK {
+					assert.Equal(t, "application/zip", rec.Header().Get("Content-Type"))
+					assert.Equal(t, "PK", rec.Body.String()[:2], "body must be a ZIP archive")
+				} else {
+					assert.Contains(t, rec.Body.String(), "AUTH_INSUFFICIENT_ROLE")
+				}
+			})
+		}
+	}
+}
+
+// TestRBACMatrix_AuditLogReadRoles runs the role matrix for GET /audit-log
+// against the REAL setupEcho() tree. Decision of the owner (2026-12-21): Admin,
+// AuditorReadOnly and InternalAuditor read the audit log; Viewer and
+// SecurityAnalyst get 403. Before, the group had no RequireRole and every org
+// member got 200 — the frontend only hid the page. The allowed rows assert a
+// real 200 with the list body, so the test cannot pass by rejecting everyone.
+// The offset cap is checked on the same tree with an allowed role.
+func TestRBACMatrix_AuditLogReadRoles(t *testing.T) {
+	dbURL := os.Getenv("VAKT_DB_URL")
+	secret := os.Getenv("VAKT_SECRET_KEY")
+	if dbURL == "" || secret == "" || os.Getenv("VAKT_REDIS_URL") == "" {
+		t.Skip("needs VAKT_DB_URL + VAKT_REDIS_URL + VAKT_SECRET_KEY (CI sets all three)")
+	}
+
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dbURL)
+	require.NoError(t, err, "connect")
+	defer pool.Close()
+
+	e, _ := setupEcho(ctx, testConfig())
+
+	roles := []struct {
+		platformRole string
+		usersRole    string
+		want         int
+	}{
+		{"Viewer", "viewer", http.StatusForbidden},
+		{"SecurityAnalyst", "editor", http.StatusForbidden},
+		{"Admin", "admin", http.StatusOK},
+		{"AuditorReadOnly", "viewer", http.StatusOK},
+		{"InternalAuditor", "viewer", http.StatusOK},
+	}
+
+	for _, r := range roles {
+		tok := seedUserWithRole(ctx, t, pool, secret, r.platformRole, r.usersRole)
+		t.Run(r.platformRole+" GET /api/v1/audit-log", func(t *testing.T) {
+			rec := doRBACReq(e, http.MethodGet, "/api/v1/audit-log", tok)
+			require.Equal(t, r.want, rec.Code, "body: %s", rec.Body.String())
+			if r.want == http.StatusOK {
+				assert.Contains(t, rec.Body.String(), `"entries"`)
+			} else {
+				assert.Contains(t, rec.Body.String(), "AUTH_INSUFFICIENT_ROLE")
+			}
+		})
+		if r.platformRole == "AuditorReadOnly" {
+			t.Run("offset above cap -> 400", func(t *testing.T) {
+				rec := doRBACReq(e, http.MethodGet, "/api/v1/audit-log?offset=50001", tok)
+				require.Equal(t, http.StatusBadRequest, rec.Code, "body: %s", rec.Body.String())
+				assert.Contains(t, rec.Body.String(), "AUDIT_LOG_OFFSET_TOO_LARGE")
+			})
+		}
+	}
+}

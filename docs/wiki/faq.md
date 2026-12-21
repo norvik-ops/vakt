@@ -10,7 +10,7 @@ Vakt gibt es in zwei frei bestellbaren Editionen — Community und Pro:
 
 **Community Edition (CE)** — kostenlos, ohne Ablaufdatum. Das ISMS in der Basis: Assets, Risiken, Vorfälle, Richtlinien und interne Audits mit Freigaben, Versionen und ZIP-Export aller Belege; NIS2 & ISO 27001 mit Statement of Applicability (auch als PDF); KI-Berater lokal via Ollama ohne Mengengrenze; IP-Allowlist und 2FA für sensible Aktionen. Die früheren Zusatzmodule (Scan, Vault, Aware, Privacy, HR) sind seit 2026-10-18 archiviert. Kein Ablaufdatum, keine Kreditkarte, keine Registrierung. Einzige Voraussetzung: eigener Server.
 
-**Pro** — 299 €/Monat oder 2.990 €/Jahr, jeweils netto\*. Schaltet spezialisierte Frameworks und erweiterte Workflows frei: BSI IT-Grundschutz (Modellierung, Grundschutz-Check, 200-3-Risiken, Cockpit, Berichte), EU AI Act, CRA, DSGVO-TOM, CIS Controls v8, KRITIS-DachG, BSI C5, ISO 27017/27018, Prüfberichte als PDF (Framework-, Audit- und BSI-Referenzberichte, Executive Summary) und SoA als Word/Excel, NIS2-Meldungsassistent, Lieferantenportal, SSO (OIDC/SAML), SCIM-Provisionierung, SIEM-Export, granulare Berechtigungen und API-Zugang. Nach dem Kauf erhältst du automatisch einen Lizenzschlüssel per E-Mail.
+**Pro** — 299 €/Monat oder 2.990 €/Jahr, jeweils netto\*. Schaltet spezialisierte Frameworks und erweiterte Workflows frei: BSI IT-Grundschutz (Modellierung, Grundschutz-Check, 200-3-Risiken, Cockpit, Berichte), EU AI Act, CRA, DSGVO-TOM, CIS Controls v8.1, KRITIS-DachG, BSI C5, ISO 27017/27018, Prüfberichte als PDF (Framework-, Audit- und BSI-Referenzberichte, Executive Summary) und SoA als Word/Excel, NIS2-Meldungsassistent, Lieferantenportal, SSO (OIDC/SAML), SCIM-Provisionierung, SIEM-Export, granulare Berechtigungen und API-Zugang. Nach dem Kauf erhältst du automatisch einen Lizenzschlüssel per E-Mail.
 
 
 Nicht erlaubt: Vakt als gehosteten oder verwalteten Service an Dritte verkaufen — außer IT-Dienstleistern mit einer eigenen Instanz je Kunde nach der [Zusatzerlaubnis für IT-Dienstleister](../../LICENSE-ZUSATZ-IT-DIENSTLEISTER.md) (mehr dazu unter [Was ist ELv2?](#was-ist-elv2)).
@@ -57,7 +57,7 @@ Standardmäßig keine Nutzungs- oder Geschäftsdaten. Vakt arbeitet lokal:
 
 Standardmäßig baut Vakt **keine** externe Verbindung auf. Optional aktivierst du mit `VAKT_UPDATE_CHECK=true` eine tägliche, rein lesende Prüfung auf neue Releases gegen die öffentliche GitHub-API — sie sendet keine Daten (kein Instanz-Identifier). Ohne diese Variable bleibt die Instanz vollständig offline.
 
-Der KI-Berater ist standardmäßig aktiv und läuft lokal auf deinem Server — im Standard verlassen keine Daten die Instanz. **Das ändert sich, wenn du einen externen KI-Anbieter einträgst** (`VAKT_AI_PROVIDER=openai` mit `VAKT_AI_BASE_URL` auf z. B. Mistral oder OpenAI): Dann gehen die Inhalte jeder KI-Anfrage — Kontrollen, Risiken, Vorfälle, deine Fragen — an diesen Anbieter. Dafür brauchst du einen AVV mit ihm (DSGVO Art. 28). Vakt warnt in der Oberfläche heute nicht davor. Wer keine KI möchte, setzt `VAKT_AI_PROVIDER=disabled`.
+Der KI-Berater ist standardmäßig aktiv und läuft lokal auf deinem Server — im Standard verlassen keine Daten die Instanz. **Das ändert sich, wenn du einen externen KI-Anbieter einträgst** (`VAKT_AI_PROVIDER=openai` mit `VAKT_AI_BASE_URL` auf z. B. Mistral oder OpenAI): Dann gehen die Inhalte jeder KI-Anfrage — Kontrollen, Risiken, Vorfälle, deine Fragen — an diesen Anbieter. Dafür brauchst du einen AVV mit ihm (DSGVO Art. 28). Vakt zeigt dann im KI-Berater nur ein passives „Cloud“-Abzeichen mit Hinweis-Tooltip, aber keine Warnung, die man bestätigen muss. Wer keine KI möchte, setzt `VAKT_AI_PROVIDER=disabled`.
 
 ---
 
@@ -109,19 +109,19 @@ Setze `VAKT_UPDATE_CHECK=true` in deiner `.env`. Vakt prüft dann einmal täglic
 ./scripts/update.sh    # Backup, Auslieferungs-Dateien, Images, Migration, Neustart
 ```
 
-Datenbankmigrationen führt im Produktions-Setup der dedizierte `migrate`-Container aus (`docker compose run --rm migrate up`) — `AUTO_MIGRATE` bleibt dort auf dem Default `false`. `AUTO_MIGRATE=true` (API migriert selbst beim Start) ist nur für lokale Entwicklungsumgebungen ohne `migrate`-Container gedacht. Details: [Installation → Migrationen](installation.md). Bei kritischen Produktionssystemen vorher ein Backup erstellen.
+Datenbankmigrationen führt im Produktions-Setup der dedizierte `migrate`-Container aus (automatisch bei jedem `docker compose up -d`, von Hand mit `docker compose run --rm migrate`) — `AUTO_MIGRATE` bleibt dort auf dem Default `false`. `AUTO_MIGRATE=true` (API migriert selbst beim Start) ist nur für lokale Entwicklungsumgebungen ohne `migrate`-Container gedacht. Details: [Installation → Migrationen](installation.md). Bei kritischen Produktionssystemen vorher ein Backup erstellen.
 
-Vakt prüft automatisch, ob eine neue Version verfügbar ist, und zeigt es im Dashboard an (via GitHub Releases API, keine Daten werden übermittelt).
+Mit `VAKT_UPDATE_CHECK=true` zeigt Vakt Administratoren an, wenn eine neue Version verfügbar ist (via GitHub Releases API, keine Daten werden übermittelt). Standardmäßig ist die Prüfung aus.
 
 ---
 
 ### Kann ich Benutzerrechte auf bestimmte Module einschränken?
 
-In der **Community Edition** haben Benutzer feste Rollen (Admin, Analyst, Viewer, Auditor), die für alle Module gelten.
+In der **Community Edition** haben Benutzer feste Rollen (Admin, SecurityAnalyst, Viewer, AuditorReadOnly, InternalAuditor), die für alle Module gelten.
 
 Mit **Vakt Pro** lassen sich Berechtigungen granular pro Modul vergeben: Jeder Benutzer erhält separat `can_read` und `can_write` je Modul (heute nur Vakt Comply). Damit kann z. B. ein Analyst Lesezugriff auf Vakt Comply erhalten, ohne Schreibrechte zu bekommen.
 
-Verwaltung: **Einstellungen → Benutzerverwaltung → Shield-Icon** neben dem jeweiligen Benutzer.
+Verwaltung: **Einstellungen → Team** (`/settings/team`), Schild-Symbol neben dem jeweiligen Benutzer.
 
 ---
 
@@ -135,29 +135,31 @@ mehr dafür. Details: [Archivierte Module](configuration.md#archivierte-module).
 
 ### Was passiert, wenn ich den VAKT_SECRET_KEY ändere?
 
-Alle verschlüsselten Daten in der Datenbank werden unlesbar. Das betrifft:
+Tauschst du den Key einfach in der `.env` aus, werden alle damit verschlüsselten Daten unlesbar. Das betrifft:
 
 - TOTP-Seeds (2FA)
-- Gespeicherte SMTP-Passwörter, Integrations- und Webhook-Secrets und API-Keys
+- SSO-Client-Secrets, SMTP- und LDAP-Passwörter, Zugangsdaten des Backup-Ziels und Webhook-Secrets
 
-Den Key vor dem ersten Start generieren (`openssl rand -hex 32`), sicher aufbewahren und danach nie mehr ändern. Wenn der Key verloren geht oder versehentlich geändert wurde, gibt es keinen Weg, die verschlüsselten Daten wiederherzustellen.
+Außerdem werden alle Benutzer abgemeldet, weil auch der Sitzungsschlüssel aus dem Key abgeleitet wird. Passwörter und API-Keys sind nur gehasht und bleiben gültig.
+
+Den Key vor dem ersten Start generieren (`openssl rand -hex 32`) und sicher aufbewahren. Ein geplanter Wechsel geht nur über das Rotations-Werkzeug, das die Daten umschlüsselt: [Schlüssel-Rotation](../operations.md#3-schlüssel-rotation-vakt_secret_key). Ist der Key verloren, steckt er passphrase-verschlüsselt in jedem Archiv von `scripts/backup.sh` ([Key aus dem Archiv zurückholen](../backup-restore.md#key-aus-dem-archiv-zurückholen)). Ohne Key und ohne ein solches Backup lassen sich die verschlüsselten Daten nicht wiederherstellen.
 
 ---
 
 ### Wie sichere ich meine Vakt-Instanz?
 
-Vakt speichert alle Daten in PostgreSQL. Backup-Strategie:
+Vakt speichert seine Daten an zwei Stellen: in PostgreSQL und im Volume mit den
+Evidence-Dateien (`<projekt>_uploads_data`, bei einer Installation in `/opt/vakt` also
+`vakt_uploads_data`). Das mitgelieferte Skript sichert beides, dazu den
+`VAKT_SECRET_KEY` — verschlüsselt und signiert:
 
 ```bash
-# Datenbankdump
-docker compose exec postgres pg_dump -U vakt vakt > backup-$(date +%Y%m%d).sql
-
-# Evidence-Anhänge (Docker-Volume uploads_data exportieren)
-docker run --rm -v uploads_data:/data:ro -v "$(pwd)":/backup \
-  alpine:latest tar czf /backup/uploads-$(date +%Y%m%d).tar.gz -C /data .
+make backup    # ruft scripts/backup.sh auf; fragt nach einer Backup-Passphrase (mind. 12 Zeichen)
 ```
 
-Beide Backups sicher aufbewahren — idealerweise verschlüsselt und auf einem separaten System.
+Das Archiv `backups/vakt-backup-<datum>_<uhrzeit>.tar.gz` (plus `.sig`) auf ein separates
+System kopieren und die Passphrase getrennt davon aufbewahren. Zeitplan, Offsite-Kopie
+und Wiederherstellung: [Backup & Restore](../backup-restore.md).
 
 ---
 
@@ -169,7 +171,7 @@ Es gibt kein Limit. Vakt hat keine Benutzer-basierte Lizenzierung.
 
 ### Unterstützt Vakt Single Sign-On?
 
-Ja, über [Casdoor](https://casdoor.org) als OIDC/SAML-Proxy. Damit lassen sich Azure AD, Okta, Keycloak und Google Workspace einbinden. Casdoor muss separat deployt werden. Außerdem unterstützt Vakt LDAP/Active Directory-Synchronisierung.
+Ja. Vakt spricht SAML 2.0 direkt mit deinem Identity Provider und bindet OIDC-Anbieter ein (etwa Microsoft Entra ID, Okta, Keycloak, Google Workspace oder Casdoor). Außerdem unterstützt Vakt LDAP/Active Directory-Synchronisierung. Details: [Enterprise-SSO](enterprise-sso.md).
 
 **SSO ist ein Pro-Feature** und erfordert einen aktiven Pro-Lizenzschlüssel.
 
@@ -191,7 +193,7 @@ Ja, vollständig. Alle Funktionen arbeiten lokal. Die einzigen optionalen Verbin
 
 ### Für welche Frameworks ist Vakt geeignet?
 
-Vakt Comply unterstützt: NIS2, ISO 27001:2022, BSI IT-Grundschutz, EU AI Act, DSGVO Art. 32 TOM, CRA (Cyber Resilience Act).
+Vakt Comply unterstützt: NIS2, ISO 27001:2022, BSI IT-Grundschutz, EU AI Act, DSGVO Art. 32 TOM, CRA (Cyber Resilience Act), CIS Controls v8.1, KRITIS-DachG, BSI C5:2026, ISO/IEC 27017 und ISO/IEC 27018. Welche davon Pro brauchen, steht unter [Kostet Vakt etwas?](#kostet-vakt-etwas).
 
 Mehrere Frameworks können gleichzeitig aktiv sein.
 

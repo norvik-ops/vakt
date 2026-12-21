@@ -3,7 +3,6 @@
 package admin
 
 import (
-	"encoding/csv"
 	"net/http"
 	"strconv"
 
@@ -58,7 +57,7 @@ func (h *Handler) ListAuditLogs(c echo.Context) error {
 	if c.QueryParam("format") == "csv" {
 		c.Response().Header().Set("Content-Disposition", `attachment; filename="audit-logs.csv"`)
 		c.Response().Header().Set("Content-Type", "text/csv")
-		w := csv.NewWriter(c.Response().Writer)
+		w := csvsafe.NewWriter(c.Response().Writer)
 		if err := w.Write([]string{
 			"id", "org_id", "user_id", "action", "resource_type",
 			"resource_id", "ip_address", "timestamp",

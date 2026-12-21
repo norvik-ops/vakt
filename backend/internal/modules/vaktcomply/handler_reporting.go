@@ -2,7 +2,6 @@ package vaktcomply
 
 import (
 	"context"
-	"encoding/csv"
 	"errors"
 	"fmt"
 	"net/http"
@@ -223,7 +222,7 @@ func (h *Handler) GetSoACSV(c echo.Context) error {
 	c.Response().Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename=%q`, filename))
 	c.Response().Header().Set("Content-Type", "text/csv; charset=utf-8")
 
-	w := csv.NewWriter(c.Response().Writer)
+	w := csvsafe.NewWriter(c.Response().Writer)
 	_ = w.Write([]string{"Framework", "Domain", "Kontrolle", "Anwendbar", "Status", "Begründung (Anwendbar)", "Begründung (Nicht anwendbar)"})
 	for _, e := range entries {
 		applicable := "Nein"
@@ -537,7 +536,7 @@ func (h *Handler) ExportDedicatedSoA(c echo.Context) error {
 		filename := fmt.Sprintf("vakt-soa-%s.csv", time.Now().UTC().Format("2006-01-02"))
 		c.Response().Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename=%q`, filename))
 		c.Response().Header().Set("Content-Type", "text/csv; charset=utf-8")
-		w := csv.NewWriter(c.Response().Writer)
+		w := csvsafe.NewWriter(c.Response().Writer)
 		for _, row := range rows {
 			_ = w.Write(csvsafe.Row(row))
 		}

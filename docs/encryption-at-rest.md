@@ -1,9 +1,11 @@
 # Verschlüsselung at-Rest
 
-Vakt selbst verschlüsselt alle anwendungssensitiven Geheimnisse mit AES-256-GCM
-(VAKT_SECRET_KEY → OIDC-Refresh-Tokens, TOTP-Seeds, Integrations-Secrets, etc.). Die
-**rohe Datenbank** — Compliance-Daten, Risiken, Findings, Audit-Logs — speichert
-PostgreSQL standardmäßig **unverschlüsselt** auf dem Volume.
+Vakt selbst verschlüsselt gespeicherte Geheimnisse mit AES-256-GCM und Schlüsseln, die
+aus dem `VAKT_SECRET_KEY` abgeleitet werden (TOTP-Seeds, SSO-Client-Secrets, SMTP- und
+LDAP-Passwörter, Zugangsdaten des Backup-Ziels, Webhook-Secrets). Die **rohe
+Datenbank** — Compliance-Daten, Risiken, Audit-Logs — speichert PostgreSQL
+standardmäßig **unverschlüsselt** auf dem Volume, ebenso liegen die Evidence-Dateien
+unverschlüsselt im Volume `<projekt>_uploads_data`.
 
 Diese Seite beschreibt die drei Wege, at-Rest-Verschlüsselung für deine Vakt-Instanz
 herzustellen, geordnet nach Aufwand und Schutzwirkung.
@@ -19,7 +21,8 @@ herzustellen, geordnet nach Aufwand und Schutzwirkung.
 | Einzelne hochsensible Spalten | Optional `pgcrypto` (Spalten-Level, bereits in Postgres enthalten) |
 
 Für ISO 27001 / NIS2 reicht **eine** dieser Maßnahmen — sie wird als
-TOM gemäß DSGVO Art. 32 dokumentiert (Vakt Comply → Framework "DSGVO-TOM").
+TOM gemäß DSGVO Art. 32 dokumentiert (Vakt Comply → Framework "DSGVO-TOM",
+Maßnahme TOM-10 „Verschlüsselung“).
 
 ---
 
@@ -41,7 +44,9 @@ mount /dev/mapper/vakt-data /var/lib/vakt
 echo "/dev/mapper/vakt-data /var/lib/vakt ext4 defaults 0 2" >> /etc/fstab
 ```
 
-Dann das Docker-Compose-Volume auf `/var/lib/vakt` umbiegen:
+Dann die Docker-Compose-Volumes für Datenbank **und** Evidence-Dateien auf
+`/var/lib/vakt` umbiegen (die Verzeichnisse vorher anlegen:
+`mkdir -p /var/lib/vakt/postgres /var/lib/vakt/uploads`):
 
 ```yaml
 # docker-compose.override.yml
@@ -52,7 +57,17 @@ volumes:
       type: none
       device: /var/lib/vakt/postgres
       o: bind
+  uploads_data:
+    driver: local
+    driver_opts:
+      type: none
+      device: /var/lib/vakt/uploads
+      o: bind
 ```
+
+Das wirkt nur für Volumes, die es noch nicht gibt. Bei einer bestehenden Installation
+erst ein Backup erstellen, dann umziehen. Einfachere Alternative: das ganze
+Docker-Datenverzeichnis (`/var/lib/docker`) auf das LUKS-Volume legen.
 
 ### Beim Reboot
 
@@ -85,8 +100,7 @@ Master-Keys, gibt es Rotation, gibt es Customer-Managed-Keys.
 
 `pgcrypto` ist eine Postgres-Extension, die symmetrische Verschlüsselung auf
 Spalten-Ebene erlaubt. Anwendungsfall: einzelne, besonders sensible Felder
-(z.B. DSR-Antragsteller-PII, Breach-Notification-Details) verschlüsseln,
-**ohne** den gesamten Server umzustellen.
+in eigenen Tabellen verschlüsseln, **ohne** den gesamten Server umzustellen.
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
@@ -100,10 +114,11 @@ SELECT name, pgp_sym_decrypt(encrypted_data::bytea, current_setting('app.pgcrypt
 FROM sensitive_table;
 ```
 
-> **Hinweis:** Vakt nutzt `pgcrypto` aktuell nicht von sich aus — es ist ein
-> Mechanismus für Kunden mit spezifischen vertraglichen Anforderungen
-> ("schreib mir genau dieses Feld verschlüsselt in die DB"). In der Regel ist
-> Variante 1 oder 2 ausreichend und einfacher zu betreiben.
+> **Hinweis:** Vakt nutzt `pgcrypto` nicht von sich aus und liest keine
+> pgcrypto-verschlüsselten Spalten. Die Tabellen von Vakt selbst lassen sich damit
+> **nicht** verschlüsseln, ohne dass die Anwendung bricht. Für die Daten von Vakt ist
+> deshalb Variante 1 oder 2 der Weg; `pgcrypto` deckt die Anforderung
+> „Datenbank verschlüsselt“ für Vakt nicht ab.
 
 ---
 
@@ -111,18 +126,22 @@ FROM sensitive_table;
 
 | Datentyp | Verfahren | Wo |
 |----------|-----------|----|
-| Altdaten des archivierten Vakt Vault | AES-256-GCM | `secret_values.encrypted_value` |
-| OIDC-Client-Secrets | AES-256-GCM | `auth_oidc_configs.encrypted_client_secret` |
-| API-Keys (Lookup) | bcrypt (cost 12) | `api_keys.key_hash` |
-| TOTP-Secrets | AES-256-GCM | `users.totp_secret_encrypted` |
-| TOTP-Recovery-Codes | bcrypt | `auth_recovery_codes.code_hash` |
-| Session-Tokens | bcrypt (Hash) | `refresh_sessions.token_hash` |
+| TOTP-Secrets | AES-256-GCM | `totp_secrets.secret` |
+| TOTP-Backup-Codes | bcrypt (Hash) | `totp_secrets.backup_codes` |
+| SSO-Client-Secrets (OIDC) | AES-256-GCM | `org_oidc_configs.client_secret_enc` |
+| SAML-SP-Schlüssel | AES-256-GCM | `org_saml_configs.key_pem` |
+| SMTP-/LDAP-Passwort, Backup-Passphrase und -Ziel | AES-256-GCM | `organizations.*_enc` |
+| Webhook-Secrets | AES-256-GCM | `webhooks.secret` |
+| Altdaten des archivierten Vakt Vault | AES-256-GCM | `so_secrets.encrypted_value` |
+| API-Keys (Lookup) | SHA-256 (Hash) | `api_keys` |
+| Refresh-Token | SHA-256 (Hash) | `refresh_sessions.token_hash` |
 | Passwörter | bcrypt (cost 12) | `users.password_hash` |
 
-Die Master-Encryption-Key (`VAKT_SECRET_KEY`) wird **nur über Umgebungsvariablen
-oder einen externen KMS** an die App gereicht — niemals in der Datenbank
-gespeichert. Bei kompromittiertem DB-Backup ohne den Key sind alle obigen
-Datenpunkte weiterhin sicher.
+Der Master-Schlüssel (`VAKT_SECRET_KEY`) wird über die Umgebung bzw. als Datei
+(`VAKT_SECRET_KEY_FILE`, im Compose-Stack als Docker-Secret) an die App gereicht —
+niemals in der Datenbank gespeichert. Bei einem kompromittierten Datenbank-Dump ohne
+den Key bleiben die verschlüsselten Werte oben geschützt; die gehashten Werte
+lassen sich nicht zurückrechnen.
 
 ---
 
@@ -130,11 +149,13 @@ Datenpunkte weiterhin sicher.
 
 Vor dem Go-Live bestätigen:
 
-- [ ] Eine der drei Varianten (LUKS / Cloud-Volume / pgcrypto) ist aktiv
+- [ ] Variante 1 (LUKS) oder 2 (Cloud-Volume) ist für Datenbank und Evidence-Dateien aktiv
 - [ ] `VAKT_SECRET_KEY` wurde mit `openssl rand -hex 32` generiert
-- [ ] `VAKT_SECRET_KEY` liegt **nicht** im Git, nicht im Image, nicht im Backup
-- [ ] Datenbank-Backups werden separat verschlüsselt (`scripts/backup.sh` macht das automatisch)
-- [ ] TOM-Eintrag in Vakt Comply (Framework "DSGVO-TOM" → TOM-3 "Datenträger-Verschlüsselung")
+- [ ] `VAKT_SECRET_KEY` liegt **nicht** im Git und nicht im Image. Im Backup-Archiv von
+      `scripts/backup.sh` liegt er nur passphrase-verschlüsselt (`secret.key.enc`); die
+      Backup-Passphrase wird getrennt vom Archiv aufbewahrt
+- [ ] Datenbank-Backups sind verschlüsselt (`scripts/backup.sh` macht das automatisch)
+- [ ] TOM-Eintrag in Vakt Comply (Framework "DSGVO-TOM" → TOM-10 „Verschlüsselung“)
 
 ---
 

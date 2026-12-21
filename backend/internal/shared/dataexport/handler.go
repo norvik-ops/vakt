@@ -21,6 +21,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
 	"github.com/rs/zerolog/log"
+
+	"github.com/matharnica/vakt/internal/auth"
 )
 
 // exportFormatVersion identifies the layout of the archive and is written to
@@ -102,7 +104,29 @@ func ExportedTables() []string {
 	return append(out, awareTargetsEntry.table, awareCompletionsEntry.table, auditEntry.table)
 }
 
+// ExportRole is the only role allowed to pull the archive. The archive holds the
+// full audit log and the raw personal data of the archived modules (HR and
+// awareness directories; the archived modules have no other read path left).
+// Same rule as the other admin-only audit-log exports (/admin/audit-log/export.*).
+const ExportRole = "Admin"
+
+// callerMayExport is the handler's own role check. The route mount in
+// cmd/api/routes.go carries auth.RequireRole(ExportRole) as well; the check here
+// keeps the endpoint closed if it is ever mounted without that middleware
+// (authz invariant 1: the handler authorises itself, middleware is convenience).
+func callerMayExport(c echo.Context) bool {
+	roles, _ := c.Get("roles").([]string)
+	for _, r := range roles {
+		if r == ExportRole {
+			return true
+		}
+	}
+	return false
+}
+
 // ExportHandler returns an Echo handler that streams a full-data ZIP to the client.
+// Only an Admin may call it (see ExportRole); everyone else gets the same 403
+// body as auth.RequireRole.
 // The archive always contains every module's tables, also for modules switched off via
 // VAKT_MODULES_ENABLED: switching a module off hides it but keeps its data, and an
 // Art. 20 export must not silently drop personal data that is still stored (R1-KW-15
@@ -114,6 +138,13 @@ func ExportHandler(db *pgxpool.Pool, version string) echo.HandlerFunc {
 		orgID, ok := c.Get("org_id").(string)
 		if !ok || orgID == "" {
 			return c.JSON(http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		}
+		if !callerMayExport(c) {
+			return c.JSON(http.StatusForbidden, auth.InsufficientRoleResponse{
+				Error:         "forbidden: requires role " + ExportRole,
+				Code:          "AUTH_INSUFFICIENT_ROLE",
+				RequiredRoles: []string{ExportRole},
+			})
 		}
 
 		ctx := c.Request().Context()

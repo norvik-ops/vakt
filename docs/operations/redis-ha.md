@@ -1,82 +1,44 @@
-# Redis HA — Sentinel Setup
+# Redis HA
 
-For deployments requiring Redis high-availability (e.g., MSP environments
-with uptime SLAs), Vakt supports Redis Sentinel out of the box.
-No code changes are needed — go-redis v9 and Asynq both support Sentinel natively.
+> **Correction (2026-12-20):** This page used to describe a Redis Sentinel setup with
+> `VAKT_REDIS_URL=redis+sentinel://…` and claimed it worked without code changes.
+> **That is not the case.** Vakt parses `VAKT_REDIS_URL` with go-redis `ParseURL`,
+> which only accepts `redis://`, `rediss://` and `unix://`. A `redis+sentinel://` URL
+> is rejected, and the API and worker cannot talk to Redis. Vakt has no Sentinel
+> client configuration today.
 
-## When You Need This
+## What works today
 
-Single-node Redis is fine for most self-hosted KMU deployments.
-Consider Sentinel when:
-- Uptime SLA > 99.9% (Sentinel detects failure within ~30s and promotes a replica)
-- You run on-premise with manual failover being unacceptable
-- Compliance framework requires no single point of failure for the job queue
+Vakt needs **one** Redis endpoint (`redis://:<password>@<host>:<port>` or `rediss://…`
+for TLS). High availability therefore has to sit behind a single, stable address:
 
-## Architecture
+- **Managed Redis** with a failover-aware endpoint (the provider keeps the address
+  stable and moves it to the new primary on failover).
+- **A TCP proxy in front of a Sentinel-managed group** (for example HAProxy with a
+  health check that only routes to the node reporting `role:master`). Vakt connects to
+  the proxy; the proxy follows the failover.
 
-```
-                    ┌─────────────┐
-                    │  Sentinel 1  │
-                    └──────┬──────┘
-                           │ monitor
-┌─────────┐   replication  ▼
-│ Primary │ ──────────────► Replica 1
-│  :6379  │
-└─────────┘ ──────────────► Replica 2
-                           │
-                    ┌──────┴──────┐
-                    │  Sentinel 2  │
-                    └─────────────┘
-```
+In both cases, set the URL in the `api` and `worker` services. In the shipped
+`docker-compose.yml` these services build `VAKT_REDIS_URL` from `REDIS_PASSWORD` and the
+bundled `redis` service; to point them elsewhere, override `VAKT_REDIS_URL` in a
+`docker-compose.override.yml` for both services.
 
-Minimum setup: 1 primary + 1 replica + 3 sentinels (quorum = 2).
+## When you need this
 
-## Docker Compose Snippet
+Single-node Redis is fine for most self-hosted KMU deployments. Losing Redis costs the
+job queue contents and active sessions (users log in again), not compliance data —
+see [`redis-failure.md`](redis-failure.md). Consider an HA endpoint when:
 
-```yaml
-services:
-  redis-primary:
-    image: redis:7-alpine
-    command: redis-server --requirepass "${REDIS_PASSWORD}" --masterauth "${REDIS_PASSWORD}"
-    volumes:
-      - redis_primary:/data
-
-  redis-replica:
-    image: redis:7-alpine
-    command: >
-      redis-server
-      --replicaof redis-primary 6379
-      --requirepass "${REDIS_PASSWORD}"
-      --masterauth "${REDIS_PASSWORD}"
-    depends_on:
-      - redis-primary
-
-  redis-sentinel:
-    image: redis:7-alpine
-    command: >
-      sh -c "echo 'sentinel monitor vakt redis-primary 6379 2
-      sentinel auth-pass vakt ${REDIS_PASSWORD}
-      sentinel down-after-milliseconds vakt 5000
-      sentinel failover-timeout vakt 60000
-      sentinel parallel-syncs vakt 1' > /tmp/sentinel.conf
-      && redis-sentinel /tmp/sentinel.conf"
-    depends_on:
-      - redis-primary
-    deploy:
-      replicas: 3
-```
-
-## VAKT_REDIS_URL for Sentinel
-
-```
-VAKT_REDIS_URL=redis+sentinel://:${REDIS_PASSWORD}@redis-sentinel:26379/vakt
-```
-
-The `vakt` at the end is the sentinel master name (matches `sentinel monitor vakt ...`).
+- your uptime target does not tolerate a Redis restart, or
+- your compliance framework requires no single point of failure for the job queue.
 
 ## Verification
 
+After switching the URL, check that the API reaches Redis:
+
 ```bash
-redis-cli -h redis-sentinel -p 26379 sentinel masters
-# Should show vakt master with status=ok
+curl -skL http://localhost/health | jq .components.redis
+# {"status": "ok", ...} expected
 ```
+
+Then trigger a failover on your HA setup and repeat the check; logins must keep working.

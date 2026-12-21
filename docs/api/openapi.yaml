@@ -14017,6 +14017,9 @@ paths:
   /audit-log:
     get:
       summary: Query the organisation's audit log
+      description: >-
+        Only the roles Admin, AuditorReadOnly and InternalAuditor; Viewer and
+        SecurityAnalyst get 403.
       tags:
       - admin
       parameters:
@@ -14029,9 +14032,11 @@ paths:
           maximum: 500
       - name: offset
         in: query
+        description: Entries to skip (default 0, at most 50000; larger values get 400)
         schema:
           type: integer
           default: 0
+          maximum: 50000
       - name: from
         in: query
         description: RFC3339 timestamp — created_at >= from
@@ -14105,8 +14110,20 @@ paths:
                 required:
                 - entries
                 - total
+        '400':
+          description: offset above 50000 (code AUDIT_LOG_OFFSET_TOO_LARGE)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized
+        '403':
+          description: Requires role Admin, AuditorReadOnly or InternalAuditor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InsufficientRoleError'
         '500':
           description: Fetch failed
           content:
@@ -15084,6 +15101,9 @@ paths:
   /export:
     get:
       summary: Export all org data as a ZIP of JSON files
+      description: >-
+        Admin only. The archive holds the full audit log and personal data;
+        every other role gets 403.
       tags:
       - admin
       responses:
@@ -15096,10 +15116,19 @@ paths:
                 format: binary
         '401':
           description: Unauthorized
+        '403':
+          description: Admin role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InsufficientRoleError'
 
   /export/full:
     get:
       summary: Export all org data as a ZIP of JSON files (alias of /export)
+      description: >-
+        Admin only. The archive holds the full audit log and personal data;
+        every other role gets 403.
       tags:
       - admin
       responses:
@@ -15112,6 +15141,12 @@ paths:
                 format: binary
         '401':
           description: Unauthorized
+        '403':
+          description: Admin role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InsufficientRoleError'
 
   /feedback:
     get:

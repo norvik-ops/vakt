@@ -700,11 +700,16 @@ func registerRoutes(lifecycleCtx context.Context, e *echo.Echo, internal *echo.E
 	log.Info().Msg("notification preferences routes registered")
 
 	// Audit log — compliance event history
-	audit.RegisterRoutes(protected.Group("/audit-log"), pool)
+	// Read access: Admin and the two auditor roles only (audit.ReadRoles); the
+	// handler checks again. Before, any org member could read the whole log.
+	audit.RegisterRoutes(protected.Group("/audit-log", auth.RequireRole(audit.ReadRoles...)), pool)
 	log.Info().Msg("audit log routes registered")
 
-	// Full data export — DSGVO Art. 20 portability + migration safety
-	dataexport.RegisterRoutes(protected.Group("/export"), pool, cfg.Version)
+	// Full data export — DSGVO Art. 20 portability + migration safety.
+	// Admin-only: the archive holds the full audit log and the raw personal data
+	// of the archived modules. Before, any org member (also Viewer/Auditor) could
+	// pull it. The handler checks the role again (dataexport.ExportRole).
+	dataexport.RegisterRoutes(protected.Group("/export", auth.RequireRole(dataexport.ExportRole)), pool, cfg.Version)
 	log.Info().Msg("data export routes registered")
 
 	// Auditor portal — invite management (admin) + public accept route

@@ -26,6 +26,7 @@ import {
 import type { BSIUmsetzungsstatus, BSICheckResult } from '../types'
 import { useCanWrite } from '../../../shared/hooks/useCanWrite'
 import { ReadOnlyHint } from '../../../shared/components/ReadOnlyHint'
+import { csvRow } from '../../../lib/csv'
 
 // ── stufe helpers ─────────────────────────────────────────────────────────────
 
@@ -213,9 +214,9 @@ export default function BSICheckSheetPage() {
   }, [filteredSheet])
 
   function handleDownloadCSV() {
-    const header = 'baustein_id,anforderung_id,anforderung_title,umsetzungsstatus\n'
+    const header = csvRow(['baustein_id', 'anforderung_id', 'anforderung_title', 'umsetzungsstatus']) + '\n'
     const rows = sheet
-      .map((r) => `${r.baustein_id},${r.anforderung_id},"${r.anforderung_title}",${r.umsetzungsstatus}`)
+      .map((r) => csvRow([r.baustein_id, r.anforderung_id, r.anforderung_title, r.umsetzungsstatus]))
       .join('\n')
     const blob = new Blob([header + rows], { type: 'text/csv' })
     const url = URL.createObjectURL(blob)

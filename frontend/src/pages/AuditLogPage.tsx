@@ -16,7 +16,8 @@ import {
   TableCell,
 } from '../components/ui/table'
 import { Skeleton } from '../components/ui/skeleton'
-import { useAuthStore } from '../shared/stores/auth'
+import { useCanReadAuditLog } from '../shared/hooks/useCanWrite'
+import { csvRow } from '../lib/csv'
 import { ErrorState } from '../shared/components/ErrorState'
 import { useAuditLog, fetchAllAuditLogEntries, type AuditLogEntry } from '../hooks/useAuditLog'
 import { useFormatDate } from '../shared/hooks/useFormatDate'
@@ -70,13 +71,6 @@ function detailsText(entry: AuditLogEntry): string {
   return parts.join(' ') || entry.resource_id || '–'
 }
 
-function escapeCsvCell(value: string): string {
-  if (value.includes(',') || value.includes('"') || value.includes('\n')) {
-    return `"${value.replace(/"/g, '""')}"`
-  }
-  return value
-}
-
 function exportCsv(entries: AuditLogEntry[], formatDateTime: (v: string) => string, t: (key: string) => string) {
   // Six columns are written per row, so six are named. The header list used to
   // stop at five while the rows carried an IP as well — every IP in the file
@@ -90,16 +84,16 @@ function exportCsv(entries: AuditLogEntry[], formatDateTime: (v: string) => stri
     t('auditLog.csvHeaderDetails'),
     t('auditLog.csvHeaderIp'),
   ]
-  const rows = entries.map((e) => [
+  const rows = entries.map((e) => csvRow([
     formatDateTime(e.created_at),
     e.user_email ?? e.user_id ?? 'System',
     e.action,
     e.resource_type,
     detailsText(e),
     e.ip_address ?? '',
-  ].map(escapeCsvCell).join(','))
+  ]))
 
-  const csv = [headers.join(','), ...rows].join('\n')
+  const csv = [csvRow(headers), ...rows].join('\n')
   const bom = '\ufeff'
   const blob = new Blob([bom + csv], { type: 'text/csv;charset=utf-8;' })
   const url = URL.createObjectURL(blob)
@@ -131,8 +125,8 @@ function SkeletonRows() {
 
 export default function AuditLogPage() {
   const { t } = useTranslation()
-  const { user } = useAuthStore()
-  const isAdminOrOwner = user?.roles.includes('Admin') ?? false
+  // Admin, AuditorReadOnly and InternalAuditor — the roles GET /audit-log admits.
+  const canReadAuditLog = useCanReadAuditLog()
   const { formatDateTime } = useFormatDate()
 
   // Filter state — persisted across page reloads via localStorage
@@ -160,7 +154,7 @@ export default function AuditLogPage() {
     ...activeFilters,
     limit:  PAGE_SIZE,
     offset,
-  })
+  }, canReadAuditLog)
 
   const entries = data?.entries ?? []
   const total   = data?.total   ?? 0
@@ -202,7 +196,7 @@ export default function AuditLogPage() {
     setPage(0)
   }
 
-  if (!isAdminOrOwner) {
+  if (!canReadAuditLog) {
     return (
       <div className="flex flex-col h-full">
         <PageHeader

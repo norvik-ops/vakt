@@ -5,10 +5,12 @@
 > Companion docs: [backup-restore.md](../backup-restore.md) (mechanics) ·
 > [encryption-at-rest.md](../encryption-at-rest.md) (key model).
 
-This playbook closes a P2 gap surfaced by the 2026-05-27 AUDITOS audit
-(outputs/final_audit.md, Top-3 #3): backup mechanics existed but no
-end-to-end Disaster Recovery walkthrough — RTO / RPO targets, Master-Key
-rotation during recovery, and failure-scenario decision tree.
+This playbook is the end-to-end Disaster Recovery walkthrough: RTO / RPO
+targets, Master-Key handling during recovery, and a failure-scenario decision tree.
+
+Service names below are those of the shipped `docker-compose.yml`: `api`,
+`worker`, `postgres`, `redis`, `caddy`. Run all commands from the installation
+directory (where `.env` lives).
 
 ---
 
@@ -16,9 +18,9 @@ rotation during recovery, and failure-scenario decision tree.
 
 | Metric | Target | How it's met |
 |--------|--------|--------------|
-| RPO (Recovery Point Objective) | **≤ 24 h** | Daily 02:00 UTC `pg_dump --format=custom` |
+| RPO (Recovery Point Objective) | **≤ 24 h** | Daily 02:00 `scripts/backup.sh` (`pg_dump --format=custom` + evidence files + encrypted key) |
 | RTO (Recovery Time Objective) | **≤ 4 h** | Full restore on warm hardware: ~30 min DB + 30 min image pull + 30 min DNS + reserve |
-| Backup retention | 30 d daily + 12 weekly | Cron + `find -mtime` rotation |
+| Backup retention | 30 d daily | `scripts/backup-cron.sh` rotation (`VAKT_BACKUP_RETENTION_DAYS`, default 30) |
 | Restore test cadence | Quarterly | ISO 27001 A.8.13, recorded in Vakt Comply → Interne Audits |
 
 A customer who needs faster RPO/RTO needs PITR (WAL streaming) or a hot
@@ -28,7 +30,7 @@ default compose. They are documented at the bottom under
 
 ---
 
-## Verified restore drills (S89-1)
+## Verified restore drills
 
 | Date | Scope | Result | Measured RTO |
 |------|-------|--------|--------------|
@@ -49,27 +51,43 @@ default compose. They are documented at the bottom under
 
 1. **Take a backup** on the live (or a representative) host:
    `./scripts/backup.sh /backups/vakt`
-2. **Start the clock.** On a fresh VM/container with Docker + Compose but no Vakt
-   data, clone the deployment repo and place the backup archive + `.sig`.
-3. **Verify + restore:**
+2. **Start the clock.** On a fresh VM with Docker + Compose but no Vakt
+   data, clone the deployment repo, place the backup archive + `.sig`, and
+   create a `.env` whose `VAKT_SECRET_KEY` is the key that was active when the
+   backup was taken (restore.sh verifies the signature with it).
+3. **Start the database only:** `docker compose up -d postgres`
+4. **Verify + restore:**
    `./scripts/restore.sh /backups/vakt/vakt-backup-<DATE>.tar.gz`
    (passphrase via `VAKT_BACKUP_PASSPHRASE` / `VAKT_BACKUP_PASSPHRASE_FILE` for
    automation, or interactive prompt).
-4. **Boot the stack:** `docker compose up -d`.
-5. **Stop the clock** when `curl -fsS http://localhost/health` returns `200`.
+5. **Boot the stack:** `docker compose up -d`.
+6. **Stop the clock** when `curl -fskL http://localhost/health` returns `200`
+   (with your own domain: `https://<domain>/health`).
    That elapsed time is your measured **RTO** — record it above.
-6. **Negative test:** corrupt a copy of the archive (append a byte) and confirm
+7. **Negative test:** corrupt a copy of the archive (append a byte) and confirm
    `restore.sh` **rejects** it on the HMAC check (`signature mismatch`).
 
-### Master-Key handling during restore (hardened, S89-1)
+### Master-Key handling during restore
 
-`restore.sh` decrypts the backed-up Master Key only to verify the passphrase and
-never echoes it to stdout/logs (not even in `--dry-run`). When the recovered key
-differs from the one in `.env` (key rotation), it is handed over via a **`0600`
-temp file that is `shred`-deleted on every script exit** (success, error, or
-abort) — the operator copies it into `.env` during an interactive pause, after
-which it is securely removed. A `umask 077` at the top of the script protects all
-temp files it creates. No plaintext key ever lingers in `/tmp`.
+`restore.sh` needs `VAKT_SECRET_KEY` in `.env` **before** it starts: the archive
+signature (`.tar.gz.sig`) is an HMAC derived from the key that was active at
+backup time. With a different key the script stops with `HMAC signature mismatch`
+and touches nothing. In practice this means: the `.env` must carry the backup's
+key, and the copy of the key inside the archive (`secret.key.enc`) is not used
+to recover a lost key automatically.
+
+If the key is lost, extract it by hand with the backup passphrase, then run
+`restore.sh`:
+
+```bash
+tar -xzf vakt-backup-<DATE>.tar.gz ./secret.key.enc
+openssl enc -d -aes-256-cbc -pbkdf2 -in secret.key.enc   # prompts for the passphrase
+shred -u secret.key.enc
+```
+
+`restore.sh` itself decrypts the backed-up key only to verify the passphrase and
+never echoes it to stdout/logs (not even in `--dry-run`). A `umask 077` at the
+top of the script protects all temp files it creates.
 
 ---
 
@@ -93,15 +111,25 @@ The DB still has all data; the app or worker is sick.
 
 ```bash
 docker compose ps                                # which containers are unhealthy?
-docker compose logs --tail 200 vakt-api
-docker compose pull vakt-api vakt-worker         # if a bad image was rolled out
-docker compose up -d --force-recreate vakt-api vakt-worker
-curl -sk https://localhost/health | jq          # 200 + demo:false + version:vX.Y
+docker compose logs --tail 200 api
+docker compose pull api worker                   # if a bad image was rolled out
+docker compose up -d --force-recreate api worker
+curl -skL http://localhost/health | jq           # 200 + demo:false + version:vX.Y
 ```
 
-If the issue is a bad migration: roll back the image tag to the previous
-release (`vX.Y-1`) in `.env` (`VAKT_IMAGE_TAG`), restart, then file an
-issue. Do NOT run `migrate down` blindly — Vakt migrations are forward-only.
+If the issue is a bad migration: an older image cannot start against the newer
+schema (its `migrate` step does not know the newer migrations). Roll back by
+restoring the pre-upgrade backup **into a freshly created, empty database** and
+pinning the previous release in `.env` (`VAKT_TAG=v0.x.y`), then
+`docker compose pull && docker compose up -d`. Do not run `restore.sh` over the
+upgraded database: `pg_restore --clean --if-exists` only drops objects that are in
+the dump, so tables and types created by the newer migrations stay behind, and the
+next upgrade fails with "already exists" and a dirty schema. Procedure (back up,
+rename the current DB, create an empty one, restore, keep the old DB until
+verified): [backup-restore.md](../backup-restore.md#restore-auf-einen-stand-vor-einem-upgrade).
+Every migration ships a `.down.sql` and `/migrate down <n>` exists, but do NOT
+run it blindly in production — a down migration can drop columns and their data.
+The backup is the supported way back. Then file an issue.
 
 ---
 
@@ -110,8 +138,8 @@ issue. Do NOT run `migrate down` blindly — Vakt migrations are forward-only.
 Host is fine, DB is corrupt / dropped / rolled back too far.
 
 ```bash
-# 1. Stop API + Worker so they don't write during restore.
-docker compose stop vakt-api vakt-worker
+# 1. Stop API + Worker so they don't write during restore. postgres keeps running.
+docker compose stop api worker
 
 # 2. Pick the freshest verified backup. The passphrase is REQUIRED: backup.sh
 #    always encrypts the dump, so without it backup-verify.sh cannot check the
@@ -120,16 +148,18 @@ ls -lt /backups/vakt/vakt-backup-*.tar.gz | head -5
 VAKT_BACKUP_PASSPHRASE_FILE=/etc/vakt/backup.key \
   ./scripts/backup-verify.sh /backups/vakt/vakt-backup-<DATE>.tar.gz
 
-# 3. Restore. Prompts for the passphrase that wraps the Master Key.
+# 3. Restore. Needs the backup's VAKT_SECRET_KEY in .env (see "Master-Key
+#    handling" above), prompts for the backup passphrase, then asks [y/N].
+#    This DROPS the current database objects and replaces them with the backup.
 ./scripts/restore.sh /backups/vakt/vakt-backup-<DATE>.tar.gz
 
-# 4. If the printed VAKT_SECRET_KEY differs from .env, copy it in (.env line
-#    VAKT_SECRET_KEY=…) and re-export. If it matches, do nothing.
-
-# 5. Bring the app back.
+# 4. Bring the app back (migrate runs first and lifts the schema if needed).
 docker compose up -d
-curl -sk https://localhost/health | jq
+curl -skL http://localhost/health | jq
 ```
+
+If the backup predates the last upgrade, use the empty-database procedure from
+section 1 instead of step 3 — otherwise objects from the newer migrations remain.
 
 Data loss window = time since the last 02:00 UTC dump (≤ 24 h).
 Document the restore as an audit record in Vakt Comply.
@@ -138,32 +168,41 @@ Document the restore as an audit record in Vakt Comply.
 
 ## 3. Host rebuild
 
-Whole VM lost. The recovery hardware must reach the same DNS name + cert.
+Whole VM lost. Point the DNS name at the new host; Caddy requests a new
+Let's Encrypt certificate on first start (the old `caddy_data` volume is gone).
 
 ```bash
-# 1. Provision the new host: same Ubuntu version, same Docker + Compose,
-#    same hostname, same TLS cert (LE or your own CA).
+# 1. Provision the new host with Docker + Compose.
 # 2. Clone the deployment repo.
-git clone git@github.com:norvik-ops/vakt.git /opt/vakt && cd /opt/vakt
+git clone https://github.com/norvik-ops/vakt.git /opt/vakt && cd /opt/vakt
 
-# 3. Place the freshest backup on the new host and restore.
-scp old-backup-host:/backups/vakt/vakt-backup-<DATE>.tar.gz /backups/vakt/
+# 3. Recreate .env from your copy of the old one (same VAKT_SECRET_KEY,
+#    POSTGRES_PASSWORD, REDIS_PASSWORD, VAKT_DOMAIN, …). No copy of the key?
+#    Extract it from the archive first (see "Master-Key handling" above).
+cp .env.example .env && chmod 600 .env
+nano .env   # old values: VAKT_SECRET_KEY (same as in the backup), POSTGRES_PASSWORD, REDIS_PASSWORD, VAKT_DOMAIN
+
+# 4. Place the freshest backup AND its .sig on the new host.
+mkdir -p /backups/vakt
+scp old-backup-host:/backups/vakt/vakt-backup-<DATE>.tar.gz* /backups/vakt/
+
+# 5. Start only the database, verify, restore.
+docker compose up -d postgres
 #    backup-verify.sh needs the passphrase (see §2) — without it: exit 1.
 VAKT_BACKUP_PASSPHRASE_FILE=/etc/vakt/backup.key \
   ./scripts/backup-verify.sh /backups/vakt/vakt-backup-<DATE>.tar.gz
 ./scripts/restore.sh        /backups/vakt/vakt-backup-<DATE>.tar.gz
-#    -> writes a .env with the recovered VAKT_SECRET_KEY
 
-# 4. Boot the stack.
+# 6. Boot the stack.
 docker compose pull
 docker compose up -d
-curl -sk https://<host>/health
+curl -skL https://<host>/health
 ```
 
 DNS / TLS / firewall is half the work — keep an infra-as-code (Ansible /
 Terraform) copy of the host configuration. The Vakt repo only ships the
-application; the host posture (UFW rules, fail2ban, Caddy / Nginx config,
-node_exporter, Zabbix agent) is the operator's responsibility.
+application; the host posture (firewall rules, fail2ban, any reverse proxy in
+front of the bundled Caddy, monitoring agents) is the operator's responsibility.
 
 Smoke-test after rebuild: `curl -sk https://<host>/health | jq '.status, .version'`,
 then log in through the UI and open the dashboard.
@@ -174,36 +213,32 @@ then log in through the UI and open the dashboard.
 
 Master Key (VAKT_SECRET_KEY) leaked, suspected leaked, or rotated on schedule.
 
-The key encrypts TOTP seeds, integration and webhook secrets, SAML keys and the
-left-over data of the archived Vault module (so_secrets). Rotation re-wraps every ciphertext under a new key in a single
-transaction.
+The key encrypts TOTP seeds, SSO/SMTP/LDAP credentials, backup destination
+credentials, webhook secrets, SAML keys and the left-over data of the archived
+Vault module (so_secrets). The rotation tool (`backend/cmd/rotate-key`)
+decrypts each value with the old key and re-encrypts it with the new one.
+There is **no global transaction**: rows are committed one by one, so the run is
+an offline operation (API and worker stopped) and an interrupted run is resumed
+by re-running with the **same** key pair.
 
-```bash
-# 1. Generate a new key.
-NEW_KEY=$(openssl rand -hex 32)
-echo "NEW VAKT_SECRET_KEY: $NEW_KEY"   # store in your secrets manager NOW
+`rotate-key` is **not** part of the container image, and in the Compose stack
+the database is not reachable from the host. The full, step-by-step procedure
+(build the tool in a Go container, run it inside the stack's database network)
+is in [`docs/operations.md` → Schlüssel-Rotation](../operations.md#3-schlüssel-rotation-vakt_secret_key).
+Outline:
 
-# 2. Take a fresh backup BEFORE rotation (you'll want this restore point if
-#    rotation aborts).
-./scripts/backup.sh /backups/vakt
-
-# 3. Run the rotation tool. It enumerates every encrypted column, decrypts
-#    under the OLD key, re-encrypts under the NEW key, COMMITs only if every
-#    row round-trips. Backed by HKDF-derived sub-keys (per service, per
-#    project) — see backend/internal/shared/crypto.
-docker compose exec vakt-api ./rotate-key \
-    --old-key "$OLD_KEY" --new-key "$NEW_KEY"
-
-# 4. Swap the env var.
-sed -i "s/^VAKT_SECRET_KEY=.*/VAKT_SECRET_KEY=$NEW_KEY/" .env
-docker compose up -d --force-recreate vakt-api vakt-worker
-
-# 5. Verify: log in with a 2FA-enabled account; the TOTP code must be accepted.
-# 6. Take ANOTHER backup with the new key.
-./scripts/backup.sh /backups/vakt
-# 7. Securely destroy the old key from any operator-side store
-#    (HashiCorp Vault revoke, 1Password archive + version-purge).
-```
+1. Take a fresh backup BEFORE rotation (`./scripts/backup.sh /backups/vakt`).
+   It can only be restored with the OLD key in `.env`.
+2. `docker compose stop api worker`
+3. Generate a new key (`openssl rand -hex 32`) and store it in your secrets manager.
+4. Build and run `rotate-key` with `VAKT_OLD_SECRET_KEY` / `VAKT_NEW_SECRET_KEY`
+   until it reports `all stages completed`.
+5. Set `VAKT_SECRET_KEY` in `.env` to the new key, `docker compose up -d`.
+   All users are signed out (the session-token key is derived from the master key).
+6. Verify: log in with a 2FA-enabled account; the TOTP code must be accepted.
+7. Take ANOTHER backup with the new key (`./scripts/backup.sh /backups/vakt`).
+8. Destroy the old key from operator-side stores once no backup taken with it
+   is needed any more.
 
 Regression coverage: `backend/internal/integration_test/rotate_key_real_test.go`
 boots a real Postgres, seeds every encrypted column, runs `cmd/rotate-key`
@@ -245,25 +280,27 @@ For customers with stricter RPO / RTO targets than the defaults.
 | Geo-redundancy | Two-region active-passive: WAL ship + standby in second region, fail over via DNS. | Customer-specific; out of bundled scope |
 
 These postures need ops work outside the Vakt repo (storage, network,
-monitoring). The Vakt app itself is stateless beyond Postgres and the
-master key, so any vanilla Postgres HA pattern works.
+monitoring). The Vakt app itself is stateless beyond Postgres, the uploads
+volume (evidence files) and the master key, so any vanilla Postgres HA pattern
+works — the uploads volume needs its own replication or backup.
 
 ---
 
 ## Quarterly DR exercise
 
-Every 90 days, on a staging instance:
+Every 90 days, on a staging instance. Its `.env` needs the production
+`VAKT_SECRET_KEY` for the restore (signature check):
 
 ```bash
-# 1. Pull yesterday's production backup.
-scp prod:/backups/vakt/vakt-backup-<DATE>.tar.gz staging:/tmp/
+# 1. Pull yesterday's production backup and its .sig.
+scp 'prod:/backups/vakt/vakt-backup-<DATE>.tar.gz*' /tmp/
 # 2. Run the full restore path (section 2).
 ./scripts/restore.sh /tmp/vakt-backup-<DATE>.tar.gz
-# 3. Compare counts.
-docker compose exec vakt-db psql -U vakt -c \
+# 3. Compare counts with production.
+docker compose exec postgres psql -U vakt -c \
   "SELECT (SELECT COUNT(*) FROM ck_controls) AS controls,
           (SELECT COUNT(*) FROM ck_evidence) AS evidence,
-          (SELECT COUNT(*) FROM so_secrets) AS secrets;"
+          (SELECT COUNT(*) FROM ck_risks) AS risks;"
 ```
 
 Record the run in Vakt Comply → Interne Audits with the date, who ran it,

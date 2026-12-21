@@ -10,6 +10,7 @@ import {
 } from '../../components/ui/dialog'
 import { Progress } from '../../components/ui/progress'
 import { apiFetch } from '../../api/client'
+import { csvRow } from '../../lib/csv'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -64,7 +65,7 @@ function parseCSV(text: string): string[][] {
 // ─── Template Download ────────────────────────────────────────────────────────
 
 function downloadTemplate(columns: string[], entityLabel: string) {
-  const csv = columns.join(',') + '\n'
+  const csv = csvRow(columns) + '\n'
   const blob = new Blob([csv], { type: 'text/csv' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')

@@ -2890,7 +2890,7 @@
     "title": "Auditlogboek",
     "description": "Bekijk alle beveiligingsgerelateerde acties en wijzigingen in uw organisatie.",
     "noAccess": "Geen toegang",
-    "noAccessDesc": "Deze pagina is alleen toegankelijk voor beheerders.",
+    "noAccessDesc": "Deze pagina is alleen toegankelijk voor beheerders en auditors.",
     "refresh": "Vernieuwen",
     "exportCsv": "CSV exporteren",
     "filterFrom": "Van",

@@ -26,11 +26,11 @@ RAM-Bedarf auf ~2–3 GB — die Go-App selbst ist schlank.
 - **Bis ~100 Parallelnutzer: vertikal skalieren.** Mehr vCPU/RAM auf einer Instanz ist
   einfacher zu betreiben und reicht für nahezu alle Self-Hosted-KMU.
 - **Darüber: horizontal** (mehrere API-Replicas hinter einem Load-Balancer) — **aber erst
-  nachdem** die Notifications-SSE auf Push umgestellt ist (siehe nächster Abschnitt).
+  nachdem** die Voraussetzungen im nächsten Abschnitt geprüft sind.
 
-## Voraussetzung für Multi-Instance: SSE-Push (S98-5)
+## Voraussetzung für Multi-Instance: SSE-Push
 
-Der Notifications-SSE-Stream nutzt seit S98-5 **Redis Pub/Sub** (Push) statt eines
+Der Notifications-SSE-Stream nutzt **Redis Pub/Sub** (Push) statt eines
 2-s-DB-Polls. Das ist die Bedingung für horizontale Skalierung: Beim alten Poll hätte
 **jede** API-Replica die DB-Grundlast pro offenem Tab multipliziert. Mit Pub/Sub bleibt
 die DB-Last **O(Events)** statt O(Nutzer × Replicas).
@@ -45,11 +45,11 @@ Vakt hält **keinen** Sitzungs-State im Prozess-Memory. Alles, was zwischen Requ
 
 | State | Wo | Konsequenz für LB |
 |-------|----|--------|
-| Auth-Sessions | Paseto-Token (clientseitig) | kein Sticky-Session nötig |
+| Auth-Sessions | Paseto-Token (clientseitig), Refresh-Token in Redis | kein Sticky-Session nötig |
 | Rate-Limiter | Redis | geteilt über alle Replicas |
 | Cache (Dashboard-Aggregate, Score) | Redis | geteilt, mit Invalidierung |
 | Notifications | Postgres + Redis Pub/Sub | Push an alle Replicas |
-| Datei-Uploads (Evidence) | Volume `uploads_data` | **gemeinsames Volume / Objektspeicher** mounten |
+| Datei-Uploads (Evidence) | Volume `<projekt>_uploads_data` | **gemeinsames Volume** für alle Replicas mounten |
 
 **Load-Balancer:** Sticky-Sessions sind nicht nötig. Einzige Beachtung: SSE-Verbindungen
 (`/notifications/stream`) sind langlebig — Idle-Timeout des LB großzügig setzen und Buffering
@@ -67,7 +67,10 @@ RAM-Zahlen **mit** lokaler KI (Ollama). Ohne KI jeweils ~4,5 GB abziehen.
 
 ## Worker-Skalierung
 
-Der Asynq-Worker ist aktuell als Single-Instance ausgelegt (Scheduler + Processor in
-einem Prozess). Für sehr große Installationen ist horizontale Worker-Skalierung
-(Leader-Election oder separater Scheduler-Pod) als v1.0-Track-Item vorgemerkt
-(OPS-H03 im Backlog) — für KMU-Lasten nicht erforderlich.
+Scheduler und Job-Verarbeitung laufen im selben Worker-Prozess. Mehrere Worker sind
+im Compose-Stack möglich (`WORKER_REPLICAS=3 docker compose up -d`, Details in
+[`docs/wiki/monitoring.md`](../wiki/monitoring.md#worker-skalieren)). Dabei läuft der
+Scheduler in jeder Replica; dass ein geplanter Job dadurch nicht mehrfach ausgeführt
+wird, verhindert die Eindeutigkeits-Sperre von Asynq (`asynq.Unique`). Eine
+Leader-Election gibt es nicht. Das Helm-Chart rät deshalb von
+`worker.replicaCount` > 1 ab. Für KMU-Lasten reicht ein Worker.

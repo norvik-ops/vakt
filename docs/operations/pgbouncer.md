@@ -1,15 +1,19 @@
 # pgBouncer — Connection Pooling
 
-pgBouncer ships in the Docker Compose stack since v1.0.0. It sits between the
-Vakt API/worker and PostgreSQL, multiplexing application connections into a
-smaller server-side pool.
+pgBouncer is part of the shipped Docker Compose stack. It sits between the
+Vakt API/worker and PostgreSQL (both connect to `pgbouncer`, set via
+`VAKT_DB_HOST: pgbouncer` in `docker-compose.yml`), multiplexing application
+connections into a smaller server-side pool. The `migrate` service connects to
+`postgres` directly.
 
 ## Why it matters
 
-pgxpool opens up to 15 connections per process by default (API + worker = 30
-total; tunable via `VAKT_DB_MAX_CONNS`). An MSP running several customer
-instances on one Postgres server would otherwise exceed Postgres's default
-`max_connections = 100`. pgBouncer caps this at `DEFAULT_POOL_SIZE` (20 by default).
+pgxpool opens up to 25 connections per process by default (`VAKT_DB_MAX_CONNS`),
+so API + worker can ask for 50. The bundled Postgres runs with
+`max_connections = 50`. pgBouncer caps the server side at `DEFAULT_POOL_SIZE`
+(20) per user/database pair, so the client side can be larger than what Postgres
+allows. This matters even more when several Vakt instances share one external
+Postgres server.
 
 ## Configuration (docker-compose.yml)
 
@@ -27,7 +31,8 @@ instances on one Postgres server would otherwise exceed Postgres's default
 DEFAULT_POOL_SIZE = max_postgres_connections / number_of_vakt_instances
 ```
 
-Example: Postgres `max_connections = 100`, 4 Vakt instances → `DEFAULT_POOL_SIZE = 25`.
+Example: an external Postgres with `max_connections = 100`, 4 Vakt instances →
+`DEFAULT_POOL_SIZE = 25`.
 
 Reserve ~10 connections for direct admin/migration access:
 `DEFAULT_POOL_SIZE = (100 - 10) / 4 = 22`
@@ -41,15 +46,20 @@ transactions in transaction mode.
 
 ## Disabling pgBouncer
 
-Remove the `pgbouncer` service from `docker-compose.yml` and restore the
-original `VAKT_DB_URL` environment override in the `api` and `worker` services
-to point directly to `postgres:5432`.
+Change `VAKT_DB_HOST: pgbouncer` to `VAKT_DB_HOST: postgres` in the `api` and
+`worker` services and remove the `pgbouncer` entries from their `depends_on`.
+Then mind `max_connections`: with the defaults, API + worker may open up to 50
+connections, which is exactly the bundled Postgres limit — lower
+`VAKT_DB_MAX_CONNS` accordingly. Changes to `docker-compose.yml` are overwritten
+by the next update of the delivery files (see `docs/UPGRADE.md`); keep them in a
+`docker-compose.override.yml` instead.
 
 ## Monitoring
 
-Check active connections:
+The pgBouncer admin console (`SHOW pools;`) is not enabled for the `vakt` user
+in the shipped stack (no `ADMIN_USERS`/`STATS_USERS` set). Watch the server side
+in Postgres instead:
 ```bash
-docker compose exec pgbouncer psql -p 5432 -U vakt pgbouncer -c "SHOW pools;"
+docker compose exec postgres psql -U vakt -d vakt -c \
+  "SELECT state, count(*) FROM pg_stat_activity WHERE datname = 'vakt' GROUP BY state;"
 ```
-
-Expected output shows `cl_active` (busy clients) and `sv_active` (busy server connections).

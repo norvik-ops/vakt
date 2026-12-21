@@ -10,22 +10,22 @@ Vor dem ersten Produktiv-Start oder nach einem Bare-Metal-Neuaufbau:
 
 ### Pflicht-Checks
 
-- [ ] **VAKT_SECRET_KEY gesetzt** — mindestens 32 Hex-Zeichen (64 Zeichen empfohlen):
+- [ ] **VAKT_SECRET_KEY gesetzt** — Pflicht: mindestens 32 Byte, also 64 Hex-Zeichen:
   ```bash
-  grep VAKT_SECRET_KEY .env | cut -d= -f2 | wc -c
-  # Ausgabe muss > 64 sein (inkl. Newline)
+  grep '^VAKT_SECRET_KEY=' .env | cut -d= -f2 | tr -d '\n' | wc -c
+  # Ausgabe muss mindestens 64 sein
   # Generieren: openssl rand -hex 32
   ```
   Wenn Key leer oder zu kurz: API-Container startet nicht (Fatal-Log).
 
-- [ ] **TLS konfiguriert** — Caddy (empfohlen) oder eigener Reverse-Proxy mit gültigem Zertifikat:
+- [ ] **TLS konfiguriert** — der Stack bringt Caddy auf Port 80/443 mit und holt
+  das Let's-Encrypt-Zertifikat selbst. Dafür in der `.env` die Domain setzen und
+  den DNS-Eintrag auf den Server zeigen lassen:
   ```bash
-  # Mit Caddy (automatisches Let's Encrypt):
-  # Caddyfile: vakt.example.com { reverse_proxy localhost:80 }
-  caddy start
-
-  # Oder: eigener nginx/traefik vor dem Vakt-nginx-Container
+  VAKT_DOMAIN=vakt.example.com
   ```
+  Keinen zweiten Caddy oder nginx auf dem Host starten — Port 80/443 sind belegt.
+  Eigener Reverse-Proxy davor: [`docs/wiki/reverse-proxy.md`](../wiki/reverse-proxy.md).
 
 - [ ] **HTTPS-Zertifikat gültig** — Ablauf > 30 Tage:
   ```bash
@@ -59,14 +59,12 @@ Vor dem ersten Produktiv-Start oder nach einem Bare-Metal-Neuaufbau:
   bzw. der Handweg aus [`docs/UPGRADE.md`](../UPGRADE.md), Schritt 2).
 
 - [ ] **Firewall** — Port 80/443 offen, Port 5432/6379 nicht von außen erreichbar
-- [ ] **Redis-Passwort gesetzt** — `VAKT_REDIS_URL` enthält Passwort; `requirepass` in `docker-compose.yml` aktiv
+- [ ] **Redis-Passwort gesetzt** — `REDIS_PASSWORD` in der `.env` (ohne startet Compose nicht); daraus baut Compose `requirepass` und die `VAKT_REDIS_URL` für api und worker
 - [ ] **SMTP konfiguriert** — für Benachrichtigungen und Policy-Akzeptanz-Mails: `VAKT_SMTP_*` setzen
 
-- [ ] **Monitoring-Bundle aktiviert** (empfohlen) — optionaler Loki/Tempo/Prometheus/Grafana-Stack:
-  ```bash
-  docker compose -f docker-compose.yml -f docker-compose.observability.yml --profile observability up -d
-  ```
-  Vollständige Anleitung: [`docs/wiki/monitoring.md`](../wiki/monitoring.md)
+- [ ] **Monitoring eingerichtet** (empfohlen) — Vakt liefert `/health` und
+  Prometheus-Metriken; ein fertiges Monitoring-Bundle liegt nicht bei. Anleitung:
+  [`docs/wiki/monitoring.md`](../wiki/monitoring.md)
 
 ---
 
@@ -105,58 +103,70 @@ docker builder prune -f
 # 2. Alte Logs truncaten (Datei bleibt, Inhalt wird geleert — sicher während Container läuft)
 truncate -s 0 /var/lib/docker/containers/<container-id>/*-json.log
 
-# 3. Alte Backups aufräumen (Retention prüfen: standardmäßig 7 Tage)
+# 3. Alte Backups aufräumen — LÖSCHT Archive. Vorher prüfen, dass neuere Backups
+#    vorhanden und verifiziert sind (backup-verify.sh). Standard-Aufbewahrung von
+#    backup-cron.sh: 30 Tage (VAKT_BACKUP_RETENTION_DAYS).
 ls -lh /backups/vakt/
-find /backups/vakt/ -name "*.tar.gz" -mtime +7 -delete
+find /backups/vakt/ -name "vakt-backup-*.tar.gz*" -mtime +30 -print   # erst ansehen
+find /backups/vakt/ -name "vakt-backup-*.tar.gz*" -mtime +30 -delete  # dann löschen
 
-# 4. Nach Bereinigung: Postgres neu starten
-docker compose restart postgres vakt-api
+# 4. Nach Bereinigung: Postgres und API neu starten
+docker compose restart postgres api
 ```
 
 **Prävention:**
-- Docker Log-Rotation konfigurieren in `/etc/docker/daemon.json`:
+- Die mitgelieferte `docker-compose.yml` rotiert die Logs ihrer Dienste bereits
+  (`max-size: 10m`, `max-file: 5`). Für andere Container auf dem Host:
+  Log-Rotation in `/etc/docker/daemon.json`:
   ```json
   { "log-driver": "json-file", "log-opts": { "max-size": "50m", "max-file": "3" } }
   ```
-- Disk-Auslastungs-Alert bei > 80 %: Zabbix-Item `vfs.fs.size[/,pused]` oder Prometheus `node_filesystem_avail_bytes`.
+- Disk-Auslastungs-Alert bei > 80 % in Ihrem Host-Monitoring (z. B. Prometheus `node_filesystem_avail_bytes`).
 
 ---
 
 ### Last-Spike / Performance-Einbruch
 
-**Symptom:** Hohe API-Latenzen, `/health/ready` gibt `degraded` zurück, Requests timeouten.
+**Symptom:** Hohe API-Latenzen, `/health` gibt `degraded` zurück, Requests timeouten.
+
+API- und Worker-Port sind nicht auf dem Host veröffentlicht. Die Abfragen unten
+laufen deshalb über den Caddy-Container, der im selben Netz hängt (`wget` ist dort
+vorhanden; die API- und Worker-Images haben weder Shell noch `curl`).
 
 **Diagnose:**
 ```bash
-# RED-Metriken (Rate, Errors, Duration) über /metrics
-curl -s -H "Authorization: Bearer $VAKT_METRICS_TOKEN" http://localhost:8080/metrics \
-  | grep -E "vakt_queue_depth|vakt_db_pool"
+# Metriken über /metrics (Header nur nötig, wenn VAKT_METRICS_TOKEN gesetzt ist)
+docker compose exec caddy wget -qO- --header "Authorization: Bearer <VAKT_METRICS_TOKEN>" \
+  http://api:8080/metrics | grep -E "vakt_queue_depth|vakt_db_pool"
 
 # Aktive DB-Connections
 docker compose exec postgres psql -U vakt -c \
   "SELECT state, count(*) FROM pg_stat_activity WHERE datname='vakt' GROUP BY state;"
 
-# Langsame Queries (letzte 10 Minuten, sortiert nach Total-Zeit)
+# Langsame Queries (sortiert nach Total-Zeit). Geht nur, wenn pg_stat_statements
+# in shared_preload_libraries geladen ist — im Standard-Stack ist es das nicht,
+# die Abfrage endet dort mit einem Fehler.
 docker compose exec postgres psql -U vakt -c \
   "SELECT query, calls, total_exec_time::int/1000 AS total_s, mean_exec_time::int AS mean_ms
    FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 10;"
 
-# Worker-Queue-Tiefe
-curl -s http://localhost:9090/health/queue | jq '{pending: .queues[].pending, active: .queues[].active}'
+# Worker-Queue-Tiefe je Queue
+docker compose exec caddy wget -qO- http://worker:9090/health/queue \
+  | jq 'to_entries[] | {queue: .key, pending: .value.pending, active: .value.active}'
 ```
 
 **Lösung:**
 ```bash
 # Kurzfristig: API-Container neu starten (beendet blockierte Goroutinen)
-docker compose restart vakt-api
+docker compose restart api
 
-# Wenn DB-Pool erschöpft (vakt_db_pool_in_use > 12):
+# Wenn der DB-Pool erschöpft ist (vakt_db_pool_in_use nahe VAKT_DB_MAX_CONNS, Default 25):
 docker compose exec postgres psql -U vakt -c \
   "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
    WHERE datname='vakt' AND state='idle' AND query_start < NOW() - INTERVAL '5 min';"
 ```
 
-**Langfristig:** Für Profiling → [Performance-Profiling (pprof)](#pprof). Für Skalierung → [`docs/operations/scaling.md`](scaling.md).
+**Langfristig:** Für Profiling → [Performance-Profiling (pprof)](#performance-profiling-pprof). Für Skalierung → [`docs/operations/scaling.md`](scaling.md).
 
 ---
 
@@ -168,13 +178,13 @@ keine neuen Jobs, `vakt_queue_depth` in Prometheus steigt.
 **Diagnose:**
 ```bash
 # Queue-Snapshot vom Worker-Health-Endpoint
-curl -s http://localhost:9090/health/queue | jq .
+docker compose exec caddy wget -qO- http://worker:9090/health/queue | jq .
 
 # Worker-Logs auf Fehler prüfen
-docker compose logs vakt-worker --tail=50 | grep '"level":"error"'
+docker compose logs worker --tail=50 | grep '"level":"error"'
 
-# Redis erreichbar?
-docker compose exec redis redis-cli -a "$REDIS_PASSWORD" ping
+# Redis erreichbar? (einfache Anführungszeichen: das Passwort wird im Container eingesetzt)
+docker compose exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning ping'
 ```
 
 **Was der Queue-Snapshot bedeutet:**
@@ -184,20 +194,17 @@ docker compose exec redis redis-cli -a "$REDIS_PASSWORD" ping
 
 **Lösung:**
 ```bash
-# Worker neu starten (Redis-Persistenz hält Jobs — kein Job-Verlust)
-docker compose restart vakt-worker
-
-# Vergifteten Job-Typ identifizieren und archivierte Jobs löschen (Asynq-CLI)
-# Im Container:
-docker compose exec vakt-worker sh -c 'asynq queue ls'
-
-# Wenn ein bestimmter Job-Typ dauerhaft failt: Asynq-Queue dieses Typs leeren
-# (nur wenn klar ist, dass die Jobs nicht mehr relevant sind)
-docker compose exec vakt-worker sh -c 'asynq task ls --queue default --state archived'
+# Worker neu starten (die Jobs liegen in Redis und bleiben erhalten)
+docker compose restart worker
 ```
 
-**Prävention:** Alert-Rule `VaktQueueDepthHigh` in `observability/alert-rules.yaml` ist bereits
-vorkonfiguriert (Warning bei > 200 pending Jobs über 10 min).
+Archivierte (endgültig fehlgeschlagene) Jobs ansehen oder löschen: Das Worker-Image
+enthält kein `asynq`-Kommandozeilenwerkzeug. Wer das braucht, startet es separat im
+App-Netz des Stacks (`<projekt>_app-net`) gegen `redis:6379` mit dem `REDIS_PASSWORD`.
+Die Fehlermeldung des Jobs steht im Worker-Log.
+
+**Prävention:** In Ihrem Monitoring auf `vakt_queue_depth` und `vakt_queue_archived`
+alarmieren (zum Beispiel Warnung bei > 200 wartenden Jobs über 10 Minuten).
 
 ---
 
@@ -214,9 +221,9 @@ docker compose ps postgres
 docker compose logs postgres | tail -20
 
 # Wenn postgres healthy ist, API neu starten:
-docker compose restart vakt-api
+docker compose restart api
 
-# Falls postgres nicht startet — Volume-Problem?
+# Falls postgres nicht startet — Volume-Problem? (ohne -v: Volumes bleiben erhalten)
 docker compose down
 docker compose up -d postgres
 # Auf "database system is ready to accept connections" warten
@@ -231,40 +238,40 @@ docker compose up -d
 
 **Symptom:** Logs zeigen `NOAUTH Authentication required` oder `WRONGPASS`
 
-**Ursache:** Redis ist mit Passwort gestartet, aber `VAKT_REDIS_URL` enthält kein oder falsches Passwort.
+**Ursache:** Im Standard-Stack setzt Compose das Redis-Passwort (`requirepass`)
+und die `VAKT_REDIS_URL` von api und worker beide aus `REDIS_PASSWORD` in der
+`.env`. Eine `VAKT_REDIS_URL` in der `.env` wird dort überschrieben. Ein Mismatch
+entsteht typischerweise, wenn `REDIS_PASSWORD` geändert wurde, aber nicht alle
+Container neu erzeugt wurden.
 
 **Lösung:**
 ```bash
-# Aktuelles Redis-Passwort prüfen:
-grep requirepass docker-compose.yml
+# REDIS_PASSWORD in der .env prüfen (nicht leer, keine Leerzeichen)
+grep '^REDIS_PASSWORD=' .env
 
-# VAKT_REDIS_URL in .env anpassen — Format:
-# VAKT_REDIS_URL=redis://:PASSWORT@redis:6379
-
-# Stack neu starten:
-docker compose restart vakt-api vakt-worker
+# Redis, API und Worker mit dem aktuellen Wert neu erzeugen
+# (restart reicht nicht — er übernimmt geänderte Variablen nicht)
+docker compose up -d --force-recreate redis api worker
 ```
 
 ---
 
 ### "AI model download stuck"
 
-**Symptom:** Worker-Logs zeigen Ollama-Pull-Meldungen, AI-Features antworten nicht
+**Symptom:** KI-Funktionen antworten nicht, `/health` zeigt die KI-Komponente nicht als `ok`
 
 **Ursache:** Der `ollama-init`-Container zieht das Standard-Modell (`qwen2.5:7b`, ~4.5 GB). Das ist kein Fehler — je nach Bandbreite dauert das **3–30 Minuten**.
 
 **Diagnose:**
 ```bash
 docker compose logs ollama-init --follow
-docker compose logs vakt-worker | grep -i ollama
 ```
 
-**Erwartete Ausgabe:**
-```
-pulling qwen2.5:3b... 1.2 GB / 1.9 GB
-```
+Erwartet sind Fortschrittszeilen von `ollama pull` für das Modell aus `VAKT_AI_MODEL`
+(Standard `qwen2.5:7b`).
 
-**Lösung:** Warten. Die Plattform läuft ohne AI-Features währenddessen normal. AI-Endpoints geben einen `503`-Fehler zurück bis das Modell verfügbar ist.
+**Lösung:** Warten. Die Plattform läuft ohne KI-Funktionen währenddessen normal;
+KI-Anfragen schlagen fehl, bis das Modell verfügbar ist.
 
 **Falls Download steckengeblieben ist (> 60 min ohne Fortschritt):**
 ```bash
@@ -275,30 +282,32 @@ docker compose restart ollama ollama-init
 
 ### "Demo-Login zeigt Fehler" / Demo-Credentials funktionieren nicht
 
-**Symptom:** Login-Screen im Demo-Modus zeigt Fehler oder keine Credentials
+**Symptom:** Im Demo-Modus zeigt die Login-Seite keine Rollen-Schaltflächen
+(Admin/Analyst), oder ein Klick darauf endet mit einem Fehler.
 
-**Ursache in 95% der Fälle:** Demo-Endpoint antwortet nicht oder Worker läuft nicht.
+Ein Klick auf eine Rolle ruft `POST /api/v1/demo/login`. Die API legt dafür eine
+eigene Demo-Organisation an und meldet den Besucher serverseitig an; ein Passwort
+erreicht den Browser nie.
 
 **Diagnose:**
 ```bash
-# Schritt 1: Demo-Endpoint direkt testen
-curl -sX POST http://localhost/api/v1/demo/start | jq .
+# Schritt 1: Ist der Demo-Modus aktiv?
+curl -skL http://localhost/health | jq .demo
 
-# Schritt 2: Wenn kein 200 — Worker-Container prüfen
-docker compose ps vakt-worker
-docker compose logs vakt-worker | tail -20
+# Schritt 2: API-Log beim Klick ansehen
+docker compose logs api --tail=50 | grep -i demo
 
-# Schritt 3: API-Container prüfen (Migrations-Status)
-docker compose logs vakt-api | grep -E "migration|error|fatal"
+# Schritt 3: Migrationen gelaufen?
+docker compose logs migrate | tail -20
 ```
 
 **Häufige Ursachen:**
-- Worker läuft nicht → `docker compose restart vakt-worker`
-- Migrations fehlgeschlagen → `docker compose logs migrate` prüfen
-- `VAKT_DEMO=true` nicht gesetzt → `.env` prüfen
+- `VAKT_DEMO=true` nicht gesetzt → `.env` prüfen, dann `docker compose up -d`
+- Höchstzahl gleichzeitiger Demo-Organisationen erreicht (`VAKT_DEMO_MAX_ORGS`, Standard 50)
+- Migrationen fehlgeschlagen → `docker compose logs migrate` prüfen
 - PostgreSQL-Connection-Problem → siehe "DB Connection refused"
 
-> Demo-Login-Credentials sind **niemals statisch** — sie werden pro Session ephemer generiert und laufen nach 4 Stunden ab. `<fester Demo-Login> / <festes Passwort>` o.ä. sind keine gültigen Credentials.
+> Demo-Zugänge sind **niemals statisch** — sie werden je Besucher erzeugt und laufen nach 4 Stunden ab.
 
 ---
 
@@ -308,14 +317,15 @@ docker compose logs vakt-api | grep -E "migration|error|fatal"
 
 **Diagnose:**
 ```bash
-docker compose logs vakt-api | tail -50
+docker compose logs api | tail -50
 # Auf "level":"error" oder "level":"fatal" achten
 ```
 
 **Häufige Ursachen:**
 - Fehlende oder falsche `VAKT_SECRET_KEY` → API startet nicht vollständig
 - Datenbank-Schema nicht aktuell → `docker compose run --rm migrate up`
-- Redis nicht erreichbar → Fallback aktiv, aber Session-Features eingeschränkt
+- Redis nicht erreichbar → Anmeldung schlägt standardmäßig fehl (fail-closed);
+  `/health` zeigt `redis: error`
 
 ---
 
@@ -326,41 +336,49 @@ docker compose logs vakt-api | tail -50
 **Diagnose:**
 ```bash
 docker stats
-# Ollama-Container nutzt ~1.9 GB für qwen2.5:3b + Inference-Overhead
+# Der Ollama-Container braucht mit dem Standardmodell qwen2.5:7b rund 4,5 GB
+# (Limit im Compose-Stack: 8 GB)
 ```
 
 **Lösung:**
-- Minimum: 4 GB RAM (ohne AI: 2 GB)
-- Mit AI-Modell: 4 GB RAM + 2 GB für Modell
-- Ollama deaktivieren wenn RAM knapp: `VAKT_AI_PROVIDER=disabled` in `.env` + `ollama`/`ollama-init` Services aus Compose entfernen
+- Ohne KI: 2 GB RAM, empfohlen 4 GB
+- Mit dem Standardmodell `qwen2.5:7b`: 8 GB RAM
+- Wenig RAM: kleineres Modell (`VAKT_AI_MODEL=qwen2.5:3b`, ~1,9 GB) oder KI
+  abschalten: `VAKT_AI_PROVIDER=disabled` in der `.env` und die Dienste weglassen,
+  ohne die Compose-Datei zu ändern:
+  `docker compose up -d --scale ollama=0 --scale ollama-init=0`
 
 <a id="pprof"></a>
 ### Performance-Profiling (pprof)
 
 **Wann:** Memory-Leak-Verdacht über Tage/Wochen, CPU-Hotpath, Goroutine-Leck.
 
-pprof ist **standardmäßig aus**. Aktivieren via `VAKT_PPROF_ENABLED=true` (Container neu starten).
-Der pprof-Server lauscht **nur** auf `127.0.0.1:6060` — von außen nicht erreichbar. Zugriff daher
-über einen SSH-Tunnel bzw. direkt auf dem Host:
+pprof ist **standardmäßig aus**. Aktivieren via `VAKT_PPROF_ENABLED=true` in der
+`.env`, dann `docker compose up -d api`. Der pprof-Server lauscht **nur** auf
+`127.0.0.1:6060` **im API-Container** — weder von außen noch vom Host aus
+erreichbar, und das Image hat kein `curl`. Zugriff über einen Hilfscontainer, der
+das Netz des API-Containers mitbenutzt:
 
 ```bash
-# Heap-Snapshot (idle-/Leak-Analyse)
-go tool pprof http://127.0.0.1:6060/debug/pprof/heap
-
-# CPU-Profil über 30 s unter Last
-go tool pprof http://127.0.0.1:6060/debug/pprof/profile?seconds=30
+API=$(docker compose ps -q api)
 
 # Goroutine-Dump (Leak-Suche)
-curl -s http://127.0.0.1:6060/debug/pprof/goroutine?debug=1 | head -40
+docker run --rm --network "container:$API" curlimages/curl -s \
+  "http://127.0.0.1:6060/debug/pprof/goroutine?debug=1" | head -40
 
-# Im Container ohne lokales go-Toolchain: Profil-Datei ziehen und lokal öffnen
-curl -s http://127.0.0.1:6060/debug/pprof/heap -o heap.pb.gz
+# Heap-Profil als Datei holen und lokal mit Go öffnen
+docker run --rm --network "container:$API" curlimages/curl -s \
+  http://127.0.0.1:6060/debug/pprof/heap > heap.pb.gz
 go tool pprof -http=:8081 heap.pb.gz   # interaktive Web-UI
+
+# CPU-Profil über 30 s unter Last
+docker run --rm --network "container:$API" curlimages/curl -s \
+  "http://127.0.0.1:6060/debug/pprof/profile?seconds=30" > cpu.pb.gz
 ```
 
 Nach der Diagnose `VAKT_PPROF_ENABLED` wieder auf `false` setzen.
 
-### audit_log-Partitionen & Aufbewahrung (S98-10)
+### audit_log-Partitionen & Aufbewahrung
 
 `audit_log` ist jahresweise partitioniert. Ein monatlicher Worker-Job
 (`audit:partition_maint`, 1. des Monats 03:30 UTC) legt die Partitionen für das
@@ -393,7 +411,7 @@ Vakt verwendet **zerolog** für strukturiertes JSON-Logging. Jede Zeile ist ein 
 ### Format
 
 ```json
-{"level":"info","time":"2026-05-24T10:23:45Z","caller":"handler.go:142","msg":"request","method":"POST","path":"/api/v1/vaktcomply/controls","status":201,"latency_ms":12}
+{"level":"info","method":"POST","uri":"/api/v1/vaktcomply/controls","status":201,"latency":12.4,"time":"2026-05-24T10:23:45Z","message":"request"}
 ```
 
 ### Wichtige Felder
@@ -401,13 +419,13 @@ Vakt verwendet **zerolog** für strukturiertes JSON-Logging. Jede Zeile ist ein 
 | Feld | Bedeutung |
 |---|---|
 | `level` | `trace`, `debug`, `info`, `warn`, `error`, `fatal` |
-| `time` | RFC3339 UTC |
-| `caller` | Datei + Zeile |
-| `msg` | Kurztext |
+| `time` | Zeitstempel (RFC3339) |
+| `message` | Kurztext |
 | `error` | Fehlermeldung (bei level error/fatal) |
-| `org_id` | Organisation (bei auth. Requests) |
-| `user_id` | User (bei auth. Requests) |
-| `job_type` | Asynq-Job-Typ (bei Worker-Logs) |
+| `method`, `uri`, `status` | Zugriffslog je Request (`uri` mit geschwärzten Token-Parametern) |
+| `latency` | Antwortzeit des Requests in Millisekunden |
+
+Weitere Felder hängen von der Meldung ab (zum Beispiel `org_id`, `stage`, `reason`).
 
 ### Log-Level-Bedeutung
 
@@ -416,20 +434,20 @@ Vakt verwendet **zerolog** für strukturiertes JSON-Logging. Jede Zeile ist ein 
 | `info` | Normalbetrieb | Nein |
 | `warn` | Unerwarteter Zustand, aber handled | Beobachten |
 | `error` | Fehler aufgetreten, Request fehlgeschlagen | Ja — untersuchen |
-| `fatal` | Kritischer Fehler, Prozess beendet | Sofort — Container startet nicht neu ohne Fix |
+| `fatal` | Kritischer Fehler, Prozess beendet | Sofort — der Container startet in einer Schleife neu, bis die Ursache behoben ist |
 
 ### Nützliche Log-Befehle
 
 ```bash
 # Nur Fehler anzeigen:
-docker compose logs vakt-api 2>&1 | grep '"level":"error"'
+docker compose logs api 2>&1 | grep '"level":"error"'
 
 # Worker-Job-Fehler:
-docker compose logs vakt-worker 2>&1 | grep '"level":"error"'
+docker compose logs worker 2>&1 | grep '"level":"error"'
 
-# Alle Requests mit Latenzen > 1s (simple grep):
-docker compose logs vakt-api 2>&1 | grep '"latency_ms"' | \
-  python3 -c "import sys,json; [print(l) for l in sys.stdin if json.loads(l).get('latency_ms',0)>1000]"
+# Alle Requests mit Latenzen > 1 s:
+docker compose logs --no-log-prefix api 2>&1 | grep '"message":"request"' | \
+  jq -c 'select(.latency > 1000)'
 ```
 
 ---

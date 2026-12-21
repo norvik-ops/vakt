@@ -1,15 +1,26 @@
 # Daten-Export (DSGVO Art. 20 / Migration)
 
-Vakt bietet einen vollständigen Org-Daten-Export als ZIP von JSON-Dateien —
-für die Datenübertragbarkeit (DSGVO Art. 20), für Migrationen und als
-Vendor-Lock-in-Versicherung. Alle Daten verlassen die Instanz nur auf
-ausdrücklichen Abruf eines berechtigten Org-Mitglieds.
+Vakt bietet einen Org-Daten-Export als ZIP von JSON-Dateien — für die
+Datenübertragbarkeit (DSGVO Art. 20) und zur Weiterverarbeitung in anderen
+Werkzeugen. Er enthält die Kerndaten von Vakt Comply, die Altdaten der
+archivierten Module und das Audit-Log, aber **nicht alle Tabellen** (siehe
+„Nicht enthalten“). Für einen vollständigen Umzug oder eine Sicherung ist das
+Backup der richtige Weg: [Backup & Restore](../backup-restore.md).
+
+## Wer darf exportieren
+
+**Nur die Rolle Admin.** Alle anderen Rollen (SecurityAnalyst, Viewer,
+AuditorReadOnly, InternalAuditor) bekommen `403` mit dem Fehlercode
+`AUTH_INSUFFICIENT_ROLE`. Grund: Das Archiv enthält das vollständige Audit-Log
+und personenbezogene Daten, etwa das Mitarbeiterverzeichnis aus den Altdaten.
+In der Oberfläche erscheint die Karte „Daten exportieren“ (Einstellungen,
+Registerkarte Datenschutz) deshalb nur für Admins.
 
 ## Endpoint
 
 ```
 GET /api/v1/export        (alias: /api/v1/export/full)
-Authorization: Bearer <token>
+Authorization: Bearer <token>      (Rolle Admin)
 → vakt-export-<org>-<datum>.zip
 ```
 
@@ -27,7 +38,27 @@ es werden niemals Daten anderer Organisationen ausgeleitet.
 | `sr_targets.json` | Awareness-Zielverzeichnis (Name/E-Mail, **roh**) | Vakt Aware (archiviert, Altdaten) |
 | `sr_events.json`, `sr_assignments.json` | Phishing-/Trainings-**Ergebnisse** (pseudonymisiert) | Vakt Aware (archiviert, Altdaten) |
 | `sr_completions.json` | Trainings-Abschlüsse (kein direkter Personenbezug) | Vakt Aware (archiviert, Altdaten) |
-| `audit_log.json` | Manipulationssicheres Audit-Log (org-scoped) | — |
+| `audit_log.json` | Audit-Log der Organisation mit Hash-Kette, inklusive E-Mail-Adresse und IP-Adresse der handelnden Person; Einträge, die die Aufbewahrungsfrist bereits ausgeblendet hat, fehlen | — |
+
+Zusammen sind das 23 Dateien.
+
+## Nicht enthalten
+
+Der Export liest eine feste Liste von Tabellen. Was nicht auf der Liste steht,
+fehlt im Archiv, auch wenn es in Vakt gepflegt wird. Von den rund 80 Tabellen
+von Vakt Comply sind 9 enthalten (siehe oben). Es fehlen unter anderem:
+
+- das Asset-Inventar,
+- Lieferanten und Lieferantenbewertungen,
+- die Erklärung zur Anwendbarkeit (SoA) mit ihren Versionen,
+- Richtlinien-Versionen und Kenntnisnahmen,
+- interne Audits, Managementbewertungen, BSI-Modellierung, Notfall- und
+  Wiederanlaufpläne,
+- die hochgeladenen Nachweis-Dateien selbst. `evidence.json` enthält nur deren
+  Metadaten (Dateipfad, Größe).
+
+Benutzerkonten, Rollen und Einstellungen der Instanz sind ebenfalls nicht
+enthalten. Wer alles braucht, nimmt das [Backup](../backup-restore.md).
 
 **Abgeschaltete Module:** Das Archiv enthält immer alle Dateien, auch für Module,
 die per `VAKT_MODULES_ENABLED` abgeschaltet sind. Abschalten blendet ein Modul aus,
@@ -45,7 +76,7 @@ die Darstellung der Werte in den JSON-Dateien:
 | `format_version` | Stand | Darstellung |
 |---|---|---|
 | *(fehlt)* bzw. `1` | bis einschließlich v0.42.x | `uuid` als 16-Zahlen-Array, `bytea` als Base64, `date` als Mitternachts-Zeitstempel |
-| `2` | ab v0.42.50 | `uuid` als Zeichenkette, `bytea` als PostgreSQL-Hex-Literal, `date` als `JJJJ-MM-TT` |
+| `2` | ab v0.43.0 | `uuid` als Zeichenkette, `bytea` als PostgreSQL-Hex-Literal, `date` als `JJJJ-MM-TT` |
 
 **Ein Archiv ohne `format_version` ist ein Archiv der Version 1.** In Version 1
 stand jeder Fremdschlüssel als Liste von 16 Zahlen in der Datei
@@ -114,6 +145,7 @@ Der Org-Takeout ist ein **Org-Export**, kein personenbezogener DSAR. Damit er di
 
 ## Hinweis
 
-Der Export enthält Klartext-PII (HR-Verzeichnis, Awareness-Verzeichnis). Die
-exportierte ZIP-Datei ist entsprechend wie ein Backup zu behandeln — verschlüsselt
-aufbewahren, Zugriff begrenzen, Löschfristen beachten.
+Der Export enthält personenbezogene Daten im Klartext: das HR-Verzeichnis, das
+Awareness-Verzeichnis und im Audit-Log die E-Mail- und IP-Adressen der
+Nutzer. Die exportierte ZIP-Datei ist entsprechend wie ein Backup zu
+behandeln — verschlüsselt aufbewahren, Zugriff begrenzen, Löschfristen beachten.

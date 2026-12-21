@@ -35,3 +35,20 @@ export function useHasRole(role: string): boolean {
   const roles = useAuthStore((s) => s.user?.roles)
   return (roles ?? []).includes(role)
 }
+
+/**
+ * Roles that may read the audit log: `auth.RequireRole(audit.ReadRoles...)` on
+ * GET /audit-log (backend/internal/shared/audit/handler_query.go). Viewer and
+ * SecurityAnalyst get 403 there, so the page and its nav entry stay hidden.
+ */
+export const AUDIT_LOG_ROLES: readonly string[] = ['Admin', 'AuditorReadOnly', 'InternalAuditor']
+
+export function canReadAuditLogWithRoles(roles: readonly string[] | undefined | null): boolean {
+  return (roles ?? []).some((r) => AUDIT_LOG_ROLES.includes(r))
+}
+
+/** True when the signed-in user may open the audit log. */
+export function useCanReadAuditLog(): boolean {
+  const roles = useAuthStore((s) => s.user?.roles)
+  return canReadAuditLogWithRoles(roles)
+}

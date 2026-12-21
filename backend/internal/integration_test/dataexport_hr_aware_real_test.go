@@ -50,6 +50,8 @@ func runExport(t *testing.T, pool *pgxpool.Pool, orgID string) map[string]string
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 	c.Set("org_id", orgID)
+	// The export is Admin-only and the handler checks the role itself.
+	c.Set("roles", []string{dataexport.ExportRole})
 	require.NoError(t, dataexport.ExportHandler(pool, "0.42.99-test")(c))
 	require.Equal(t, http.StatusOK, rec.Code)
 	return readZipFiles(t, rec.Body.Bytes())

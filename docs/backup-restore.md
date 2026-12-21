@@ -7,16 +7,22 @@
 
 ## Überblick
 
-Vakt speichert alle Compliance-Daten in PostgreSQL. Zusätzlich existiert ein
+Vakt speichert alle Compliance-Daten in PostgreSQL und die hochgeladenen
+Evidence-Dateien im Docker-Volume `<projekt>_uploads_data`. Zusätzlich existiert ein
 **VAKT\_SECRET\_KEY** (AES-256-Master-Key), der alle verschlüsselt gespeicherten
-Secrets (TOTP-Seeds, Integrations- und Webhook-Secrets) schützt. Dieser Key muss separat und sicher aufbewahrt werden —
-ohne ihn sind diese Secrets nicht wiederherstellbar.
+Secrets schützt (TOTP-Seeds, SMTP- und LDAP-Passwörter, SSO-Client-Secrets,
+Zugangsdaten des Backup-Ziels). Dieser Key muss separat und sicher aufbewahrt
+werden — ohne ihn sind diese Secrets nicht wiederherstellbar.
+
+`<projekt>` ist der Compose-Projektname, standardmäßig der Name des
+Installationsverzeichnisses in Kleinbuchstaben (`/opt/vakt` → `vakt_uploads_data`).
 
 | Datei | Inhalt | Backup-Methode |
 |---|---|---|
-| PostgreSQL | Alle Anwendungsdaten | `pg_dump --format=custom` |
-| `VAKT_SECRET_KEY` | Vault-Verschlüsselungsschlüssel | AES-256-CBC-verschlüsselt im Archiv |
-| Redis | Session-Tokens, Rate-Limit-State | Kein Backup nötig — wird beim Neustart regeneriert |
+| PostgreSQL | Alle Anwendungsdaten | `pg_dump --format=custom`, GPG-verschlüsselt (AES256) |
+| Volume `<projekt>_uploads_data` | Evidence-Dateien | `tar.gz` im Archiv (braucht Docker-Zugriff) |
+| `VAKT_SECRET_KEY` | Master-Verschlüsselungsschlüssel | AES-256-CBC-verschlüsselt im Archiv |
+| Redis | Job-Queue, Sitzungen (Refresh-Token), Rate-Limit-Zähler | Kein Backup nötig — bei Verlust fehlen noch nicht abgearbeitete Jobs, und alle Benutzer melden sich neu an |
 
 ---
 
@@ -31,11 +37,16 @@ ohne ihn sind diese Secrets nicht wiederherstellbar.
 
 Das Skript:
 
-1. Lädt automatisch `.env` (für `VAKT_DB_URL` und `VAKT_SECRET_KEY`)
-2. Erstellt einen PostgreSQL-Custom-Format-Dump (`pg_dump --format=custom --compress=9`)
-3. Verschlüsselt den `VAKT_SECRET_KEY` mit einer interaktiv eingegebenen Passphrase (AES-256-CBC)
-4. Erzeugt ein signiertes `manifest.json`
-5. Packt alles als `vakt-backup-YYYY-MM-DD_HH-MM-SS.tar.gz`
+1. Lädt automatisch `.env` (`VAKT_DB_URL` und `VAKT_SECRET_KEY` müssen dort stehen)
+2. Erstellt einen PostgreSQL-Custom-Format-Dump (`pg_dump --format=custom --compress=9`).
+   Im Compose-Stack läuft `pg_dump` im `postgres`-Container, weil die Datenbank
+   vom Host aus nicht erreichbar ist (`VAKT_BACKUP_PG_MODE=auto`).
+3. Verschlüsselt den Dump mit GPG (AES256) und der Backup-Passphrase
+   (`VAKT_BACKUP_PASSPHRASE`, `VAKT_BACKUP_PASSPHRASE_FILE` oder interaktiv, min. 12 Zeichen)
+4. Packt das Volume `<projekt>_uploads_data` als `uploads.tar.gz` ein
+5. Verschlüsselt den `VAKT_SECRET_KEY` mit derselben Passphrase (AES-256-CBC)
+6. Schreibt `manifest.json` und packt alles als `vakt-backup-YYYY-MM-DD_HH-MM-SS.tar.gz`
+7. Signiert das Archiv mit einem HMAC aus dem `VAKT_SECRET_KEY` (`….tar.gz.sig`)
 
 ### Backup verifizieren (Dry-Run)
 
@@ -62,16 +73,99 @@ berühren. **Empfohlen: wöchentlich ausführen.**
 ./scripts/restore.sh /backups/vakt/vakt-backup-2026-05-18_020000.tar.gz
 ```
 
-Das Skript entschlüsselt den `VAKT_SECRET_KEY` und fragt ihn ab, gibt ihn aus,
-und stellt dann die Datenbank mit `pg_restore --clean --if-exists` wieder her.
+**Voraussetzungen:**
 
-Nach dem Restore:
+- Die `.tar.gz.sig` liegt neben dem Archiv. Ohne sie bricht das Skript ab.
+- In der `.env` steht der `VAKT_SECRET_KEY`, der **beim Backup aktiv war**. Das
+  Skript prüft die Signatur mit diesem Key; mit einem anderen Key bricht es mit
+  „HMAC signature mismatch“ ab, bevor es etwas anfasst. Ist der Key verloren,
+  siehe „Key aus dem Archiv zurückholen“ unten.
+- Der `postgres`-Container läuft (`docker compose up -d postgres`).
+
+**Ablauf:**
 
 ```bash
-# .env mit dem ausgegebenen VAKT_SECRET_KEY aktualisieren
-# Dann Stack neu starten:
+# 1. Archiv und Passphrase prüfen, ohne etwas zu ändern
+./scripts/restore.sh /backups/vakt/vakt-backup-2026-05-18_020000.tar.gz --dry-run
+
+# 2. App-Dienste anhalten, damit während des Restores niemand schreibt
+docker compose stop api worker
+
+# 3. Wiederherstellen — LÖSCHT die Objekte der aktuellen Datenbank und ersetzt sie
+#    durch den Stand des Backups. Das Skript fragt vorher nach [y/N].
+./scripts/restore.sh /backups/vakt/vakt-backup-2026-05-18_020000.tar.gz
+
+# 4. Stack wieder starten (der migrate-Dienst hebt das Schema auf die laufende Version)
 docker compose up -d
 ```
+
+Das Skript prüft die Signatur, entschlüsselt Dump und Key, entpackt die
+Evidence-Dateien in das Volume `<projekt>_uploads_data` (Dateien mit gleichem
+Namen werden überschrieben, andere bleiben liegen) und stellt die Datenbank mit
+`pg_restore --clean --if-exists` wieder her. Danach zählt es die Tabellen als
+Gegenprobe.
+
+### Key aus dem Archiv zurückholen
+
+Ist der alte `VAKT_SECRET_KEY` verloren (zum Beispiel nach einem Neuaufbau des
+Servers), liegt er verschlüsselt im Archiv. `restore.sh` holt ihn in diesem Fall
+nicht selbst heraus, weil es zuerst die Signatur mit dem Key prüft. Von Hand:
+
+```bash
+tar -xzf vakt-backup-2026-05-18_020000.tar.gz ./secret.key.enc
+openssl enc -d -aes-256-cbc -pbkdf2 -in secret.key.enc   # fragt nach der Backup-Passphrase
+shred -u secret.key.enc
+```
+
+Den ausgegebenen Wert als `VAKT_SECRET_KEY` in die `.env` eintragen, dann
+`restore.sh` wie oben ausführen.
+
+### Restore auf einen Stand vor einem Upgrade
+
+`restore.sh` stellt mit `pg_restore --clean --if-exists` wieder her. Das entfernt nur
+Objekte, die **im Dump** stehen. Tabellen, Typen oder Indizes, die eine neuere Migration
+nach dem Backup angelegt hat, bleiben in der Datenbank liegen. Die alte Version läuft
+damit zunächst, aber das **nächste Upgrade** fährt dieselbe Migration erneut und scheitert
+an „already exists“; die Datenbank steht dann auf „dirty“.
+
+Stammt das Backup von **vor** einem Upgrade (Rollback, oder ein Backup, das älter ist
+als die zuletzt eingespielte Version), deshalb in eine frisch angelegte, leere Datenbank
+wiederherstellen. Die bisherige Datenbank wird dabei nicht gelöscht, sondern umbenannt
+und bleibt als Rückfall liegen. Dafür braucht der Server Platz für eine zweite Kopie.
+
+```bash
+# 1. Jetzigen Stand sichern (falls doch noch etwas daraus gebraucht wird)
+make backup
+
+# 2. Alles anhalten, was eine Verbindung zur Datenbank hält. postgres läuft weiter.
+docker compose stop api worker pgbouncer
+
+# 3. Bisherige Datenbank umbenennen und eine leere neu anlegen
+docker compose exec postgres psql -U vakt -d postgres \
+  -c 'ALTER DATABASE vakt RENAME TO vakt_vor_restore;'
+docker compose exec postgres createdb -U vakt -O vakt vakt
+
+# 4. Backup einspielen (fragt nach der Passphrase und bestätigt mit y/N)
+bash scripts/restore.sh backups/vakt-backup-<datum>_<uhrzeit>.tar.gz
+
+# 5. Bei einem Rollback: vorherige Version in der .env festlegen (VAKT_TAG=v0.x.y),
+#    dann die Images dieser Version holen und starten. (Ein normales Update läuft
+#    dagegen über ./scripts/update.sh, das auch die Auslieferungs-Dateien erneuert.)
+docker compose pull
+docker compose up -d
+curl -skL http://localhost/health | jq .status
+```
+
+Läuft die Instanz und stimmen die Daten, die alte Datenbank entfernen. Dieser Befehl
+löscht **nur** `vakt_vor_restore`, also den Stand von vor dem Restore:
+
+```bash
+docker compose exec postgres dropdb -U vakt vakt_vor_restore
+```
+
+Schlägt der Restore fehl, geht es zurück zum alten Stand: die leere `vakt` mit
+`dropdb -U vakt vakt` entfernen und `vakt_vor_restore` wieder in `vakt` umbenennen
+(api, worker und pgbouncer müssen dabei gestoppt sein).
 
 ---
 
@@ -85,7 +179,7 @@ Hinweis unter dem Cron-Block):
 # Passphrase (min. 12 Zeichen) einmalig hinterlegen, nur für root lesbar
 mkdir -p /etc/vakt
 install -m 600 /dev/null /etc/vakt/backup.key
-printf '%s' 'IHRE-PASSPHRASE' > /etc/vakt/backup.key
+read -r -s -p 'Backup-Passphrase: ' P && printf '%s' "$P" > /etc/vakt/backup.key; unset P; echo
 ```
 
 Dann `crontab -e`:
@@ -134,7 +228,8 @@ find /backups/vakt -name "vakt-backup-*.tar.gz" -mtime +30 -delete
 ISO 27001 A.8.13 fordert regelmäßige Restore-Tests. Vorgehen:
 
 1. Backup vom Produktivsystem erstellen
-2. Auf einer Staging-Instanz einspielen:
+2. Auf einer Test-Instanz einspielen. Deren `.env` braucht dafür den
+   `VAKT_SECRET_KEY` der Produktion (siehe „Restore durchführen“):
    ```bash
    ./scripts/restore.sh /backups/vakt/vakt-backup-DATUM.tar.gz
    ```
@@ -145,11 +240,11 @@ ISO 27001 A.8.13 fordert regelmäßige Restore-Tests. Vorgehen:
 
 ## Sicherheitshinweise
 
-- **VAKT\_SECRET\_KEY nicht im Klartext im Backup-Archiv speichern** — das Skript
-  verschlüsselt ihn standardmäßig mit Ihrer Passphrase.
+- **VAKT\_SECRET\_KEY liegt nie im Klartext im Archiv** — das Skript
+  verschlüsselt ihn immer mit Ihrer Passphrase.
 - **Passphrase separat aufbewahren** — z.B. in einem Passwort-Manager oder
-  physisch gesichertem Tresor. Ohne die Passphrase ist der Key und damit das
-  Vault-Modul nicht wiederherstellbar.
+  physisch gesichertem Tresor. Ohne die Passphrase sind Dump und Key nicht
+  entschlüsselbar; das Backup ist dann wertlos.
 - **Backup-Medien verschlüsseln** — bei Übertragung auf externe Träger
   (`rsync`, S3 etc.) zusätzliche Transportverschlüsselung verwenden.
 - **Zugriffsrechte** — Backup-Verzeichnis nur für den Backup-Nutzer lesbar:
@@ -191,8 +286,8 @@ meldet der Lauf den Off-Site-Push als fehlgeschlagen und nennt den Grund.
 
 | Skript | Zweck |
 |---|---|
-| `scripts/backup.sh [output-dir]` | Vollständiges Backup (DB + Key) |
-| `scripts/restore.sh <backup-file.tar.gz>` | Wiederherstellung |
+| `scripts/backup.sh [output-dir]` | Vollständiges Backup (DB, Evidence-Dateien, Key) |
+| `scripts/restore.sh <backup-file.tar.gz> [--dry-run] [--target-url <url>]` | Wiederherstellung. `--dry-run` prüft nur. `--target-url` lenkt den Restore in eine andere Datenbank, wirkt aber nur mit `VAKT_BACKUP_PG_MODE=host`; im Container-Weg geht der Restore immer in die Datenbank des Stacks |
 | `scripts/backup-verify.sh <backup-file.tar.gz>` | Archiv-Verifikation ohne DB-Eingriff — **braucht die Passphrase** (`VAKT_BACKUP_PASSPHRASE[_FILE]` oder `.env`), sonst exit 1 |
 
 Alle Skripte lesen `.env` automatisch, wenn die Datei im aktuellen Verzeichnis

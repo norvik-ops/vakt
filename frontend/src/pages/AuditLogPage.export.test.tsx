@@ -173,4 +173,23 @@ describe('AuditLogPage export button (R1-20-A7)', () => {
     expect(headerFields[headerFields.length - 1]).toBe('IP-Adresse')
     expect(rowFields[rowFields.length - 1]).toMatch(/^10\.0\.0\./)
   })
+
+  it('entschärft Formel-Werte: =HYPERLINK aus resource_name läuft in der Tabelle nicht', async () => {
+    const evil = '=HYPERLINK("http://example.invalid","klick")'
+    server = mockApiServer({
+      'GET /audit-log': () => ({
+        body: { entries: [{ ...entry(1), resource_name: evil, user_email: '@SUM(A1)' }], total: 1 },
+      }),
+    })
+    renderPage()
+
+    const button = await screen.findByRole('button', { name: /CSV/i })
+    await waitFor(() => { expect(button).not.toBeDisabled() })
+    fireEvent.click(button)
+
+    await waitFor(() => { expect(downloaded).toHaveLength(1) })
+    const fields = csvFields((await csvLines())[1])
+    expect(fields[1]).toBe("'@SUM(A1)")
+    expect(fields[4].startsWith("'=HYPERLINK")).toBe(true)
+  })
 })

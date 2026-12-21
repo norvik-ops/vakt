@@ -90,7 +90,7 @@ ALLOWLIST = {
     ("GET", "/audit-log"): (
         "group root, prefix set in cmd/api/routes.go",
         [("backend/internal/shared/audit/handler_query.go", r'g\.GET\(""'),
-         (_ROUTES, r'Group\("/audit-log"\)')],
+         (_ROUTES, r'Group\("/audit-log"')],
     ),
     ("POST", "/setup"): (
         "group root, prefix set in cmd/api/routes.go",

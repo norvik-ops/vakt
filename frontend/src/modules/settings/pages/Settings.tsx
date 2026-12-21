@@ -1944,9 +1944,15 @@ function ServerSection() {
 
 // ─── Data Export ─────────────────────────────────────────────────────────────
 
+// Admin-only, like GET /export on the server: the archive holds the full audit
+// log and personal data. Hiding the card is only the visible half; the server
+// answers every other role with 403.
 function DataExportSection() {
   const { t } = useTranslation()
+  const { user } = useAuthStore()
   const { exportData, isLoading, error } = useExportData()
+
+  if (!(user?.roles.includes('Admin') ?? false)) return null
 
   return (
     <SectionCard title={t('settingsPage.dataExportTitle')} icon={ShieldCheck}>

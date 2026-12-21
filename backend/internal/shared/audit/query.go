@@ -31,8 +31,8 @@ type ListFilters struct {
 	To        *time.Time // created_at <= To
 	UserEmail string     // ILIKE match on user_email
 	Action    string     // exact match on action
-	Limit     int        // default 100, max 500
-	Offset    int        // for server-side pagination
+	Limit     int        // default 100, max MaxListLimit
+	Offset    int        // for server-side pagination, max MaxListOffset (handler: 400 above)
 }
 
 // ListResult wraps the entries and total count for the current filter set.
@@ -41,15 +41,19 @@ type ListResult struct {
 	Total   int        `json:"total"`
 }
 
+// MaxListLimit is the largest page List serves.
+const MaxListLimit = 500
+
 // List returns audit log entries for the given organisation, honouring the
-// supplied filters.  limit is capped at 500 to prevent runaway queries.
+// supplied filters. limit is capped at MaxListLimit and offset at
+// MaxListOffset to prevent runaway queries; the handler rejects a larger
+// offset with 400 before it gets here.
 func List(ctx context.Context, db *pgxpool.Pool, orgID string, filters ListFilters) (ListResult, error) {
 	if filters.Limit <= 0 {
 		filters.Limit = 100
 	}
-	if filters.Limit > 500 {
-		filters.Limit = 500
-	}
+	filters.Limit = min(filters.Limit, MaxListLimit)
+	filters.Offset = min(max(filters.Offset, 0), MaxListOffset)
 
 	// Build WHERE clause dynamically.
 	args := []any{orgID} // $1 = org_id

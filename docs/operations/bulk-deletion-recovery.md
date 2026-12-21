@@ -1,8 +1,14 @@
 # Runbook: Bulk-Deletion Recovery
 
 Dieses Runbook beschreibt, wie nach einer versehentlichen Massen-Löschung von Datensätzen
-vorgegangen wird. Typische Szenarien: Falsches SQL im Adminbereich, fehlerhafte Migration,
-oder ein Bug im Lösch-Endpoint ohne korrekte `org_id`-Filterung.
+vorgegangen wird. Typische Szenarien: falsches SQL direkt in der Datenbank, eine
+fehlerhafte Migration, ein versehentlich gelöschter Bestand in der Oberfläche.
+
+Alle SQL-Befehle unten laufen im Datenbank-Container:
+
+```bash
+docker compose exec postgres psql -U vakt -d vakt
+```
 
 ---
 
@@ -10,139 +16,130 @@ oder ein Bug im Lösch-Endpoint ohne korrekte `org_id`-Filterung.
 
 ### Welche Tabellen sind typischerweise betroffen?
 
-| Modul | Tabelle | Typ |
+| Bereich | Tabelle | Inhalt |
 |-------|---------|-----|
 | Vakt Comply | `ck_controls` | Compliance-Controls |
-| Vakt Comply | `ck_gaps` | Lücken-Assessments |
 | Vakt Comply | `ck_evidence` | Audit-Evidenz-Einträge |
+| Vakt Comply | `ck_risks` | Risikoregister |
 | Vakt Comply | `ck_incidents` | Incident-Register |
-| Vakt Scan (archiviert, Altdaten) | `vb_findings` | Scanner-Findings |
-| Vakt HR (archiviert, Altdaten) | `hr_employees` | Mitarbeiter-Verzeichnis |
-| Vakt HR (archiviert, Altdaten) | `hr_checklist_runs` | Onboarding/Offboarding-Runs |
-| Vakt Privacy (archiviert, Altdaten) | `po_breaches` | DSGVO-Breach-Einträge |
-| Vakt Privacy (archiviert, Altdaten) | `po_vvt_entries` | VVT-Einträge (Art. 30) |
+| Asset-Inventar | `vb_assets` | Assets |
+
+Die Comply-Tabellen löschen **hart**: Es gibt keine `deleted_at`-Spalte, gelöschte
+Zeilen sind nur aus einem Backup zurückzuholen. Viele abhängige Zeilen (zum Beispiel
+Evidenz zu einem Control) werden per Fremdschlüssel mitgelöscht.
 
 ### Zeilenanzahl prüfen
 
 ```sql
--- Jeweils in psql ausführen:
 SELECT COUNT(*) FROM ck_controls;
-SELECT COUNT(*) FROM vb_findings;
-SELECT COUNT(*) FROM hr_employees;
-SELECT COUNT(*) FROM po_breaches;
+SELECT COUNT(*) FROM ck_evidence;
+SELECT COUNT(*) FROM ck_risks;
+SELECT COUNT(*) FROM ck_incidents;
 ```
 
-Baseline-Werte sollten aus regulären Backups oder dem letzten bekannten Stand bekannt sein.
+Baseline-Werte kennen Sie aus dem letzten Restore-Test oder einem früheren Stand.
 
-### Audit-Log auf DELETE-Operationen prüfen
+### Audit-Log auf Löschungen prüfen
 
 ```sql
-SELECT
-    id,
-    action,
-    entity_type,
-    entity_id,
-    user_id,
-    org_id,
-    created_at
+SELECT id, action, resource_type, resource_id, resource_name,
+       user_email, org_id, created_at
 FROM audit_log
-WHERE action = 'DELETE'
+WHERE action = 'delete'
   AND created_at > NOW() - INTERVAL '24 hours'
 ORDER BY created_at DESC
 LIMIT 50;
 ```
 
-Wenn `VAKT_AUDIT_SYSLOG_ADDR` gesetzt ist, erscheinen DELETE-Aktionen auch im Syslog-Stream.
-
-### Soft-Delete-Tabellen: gelöschte Records zählen
-
-Einige Tabellen verwenden Soft-Deletes (`deleted_at IS NOT NULL`):
-
-```sql
--- Kürzlich soft-gelöschte Controls
-SELECT COUNT(*) FROM ck_controls WHERE deleted_at > NOW() - INTERVAL '1 hour';
-
--- Alle soft-gelöschten Einträge einer Org
-SELECT COUNT(*) FROM ck_controls
-WHERE org_id = '<betroffene_org_id>'
-  AND deleted_at IS NOT NULL;
-```
-
-Für Hard-Delete-Tabellen (kein `deleted_at`): Die Datensätze sind weg — Recovery nur aus Backup möglich.
+Das Audit-Log erfasst Löschungen über die Anwendung. Löschungen per SQL direkt in der
+Datenbank erscheinen dort nicht. Ist `VAKT_AUDIT_SYSLOG_ADDR` gesetzt, gehen die
+Audit-Einträge zusätzlich an Ihren Syslog-Server.
 
 ---
 
 ## Recovery-Strategie
 
-### Option A: Vollständige Restore aus Backup
+> **Vor jeder Aktion:** aktuelles Backup erstellen
+> (`./scripts/backup.sh /backups/vakt`). Es hält den Zustand fest, auch wenn er schon
+> beschädigt ist — falls die Recovery selbst etwas falsch macht.
 
-Bei großflächiger Löschung die sicherste Option. Vor jeder Aktion:
+### Option A: Vollständiger Restore aus Backup
 
-**App stoppen:**
+Bei großflächiger Löschung die sicherste Option. **Alle Änderungen seit dem Backup
+gehen dabei verloren**, auch die richtigen.
 
 ```bash
 docker compose stop api worker
+./scripts/restore.sh /backups/vakt/vakt-backup-<DATUM>.tar.gz   # Details: backup-restore.md
+docker compose up -d
 ```
 
-**Backup einspielen:** Siehe [`backup-restore.md`](backup-restore.md) für die vollständige Prozedur.
+### Option B: Partieller Recovery (bei isolierter Löschung)
 
-**App neu starten:**
+Ziel: Nur die gelöschten Zeilen einer Tabelle zurückholen, ohne die ganze Datenbank
+zurückzurollen. Voraussetzung: Das Backup stammt von derselben Vakt-Version wie die
+laufende Instanz (sonst passen die Spalten nicht zusammen).
 
-```bash
-docker compose up -d api worker
-```
-
-### Option B: Partieller Recovery (empfohlen bei isolierter Löschung)
-
-Ziel: Nur die gelöschten Zeilen einer bestimmten Tabelle wiederherstellen, ohne die gesamte DB zurückzurollen.
-
-**Schritt 1 — Temporäre Datenbank aus Backup aufbauen:**
+**Schritt 1 — Backup in eine Wiederherstellungs-Datenbank einspielen:**
 
 ```bash
-# Backup aus backup-restore.md beschaffen
-# Neue temp DB anlegen
+mkdir -p /tmp/vakt-recovery && chmod 700 /tmp/vakt-recovery
+tar -xzf /backups/vakt/vakt-backup-<DATUM>.tar.gz -C /tmp/vakt-recovery ./db.pgdump.gpg
+gpg --output /tmp/vakt-recovery/db.pgdump --decrypt /tmp/vakt-recovery/db.pgdump.gpg   # Backup-Passphrase
+
 docker compose exec postgres createdb -U vakt vakt_recovery
-
-# Backup einspielen
-docker compose exec -T postgres psql -U vakt -d vakt_recovery < /path/to/backup.sql
+docker compose exec -T postgres pg_restore -U vakt -d vakt_recovery --no-owner \
+  < /tmp/vakt-recovery/db.pgdump
 ```
 
-**Schritt 2 — Fehlende Zeilen identifizieren:**
+**Schritt 2 — Spaltenliste ermitteln:**
 
-```sql
--- In vakt_recovery-DB: Zeilen, die in der Prod-DB fehlen
-SELECT r.* FROM vakt_recovery.ck_controls r
-LEFT JOIN ck_controls p ON r.id = p.id
-WHERE p.id IS NULL
-  AND r.org_id = '<betroffene_org_id>';
-```
-
-**Schritt 3 — Daten zurückkopieren:**
-
-```sql
--- Aus vakt_recovery in Prod-DB
-INSERT INTO ck_controls
-SELECT * FROM vakt_recovery.ck_controls
-WHERE id NOT IN (SELECT id FROM ck_controls)
-  AND org_id = '<betroffene_org_id>';
-```
-
-**Schritt 4 — Temporäre DB aufräumen:**
+Einige Tabellen haben berechnete Spalten (`ck_controls` zum Beispiel), in die man nicht
+schreiben darf. Deshalb mit einer ausdrücklichen Spaltenliste arbeiten:
 
 ```bash
-docker compose exec postgres dropdb -U vakt vakt_recovery
+docker compose exec postgres psql -U vakt -d vakt -tA -c \
+  "SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position)
+   FROM information_schema.columns
+   WHERE table_schema = 'public' AND table_name = 'ck_controls' AND is_generated = 'NEVER';"
 ```
 
-### Option C: Soft-Delete rückgängig machen
+Die Ausgabe ist `<spaltenliste>` in den beiden nächsten Schritten.
 
-Wenn die Tabelle Soft-Delete unterstützt (`deleted_at`-Column):
+**Schritt 3 — Betroffene Zeilen aus der Wiederherstellungs-Datenbank exportieren:**
 
-```sql
--- Alle innerhalb der letzten Stunde soft-gelöschten Controls einer Org wiederherstellen
-UPDATE ck_controls
-SET deleted_at = NULL
-WHERE org_id = '<betroffene_org_id>'
-  AND deleted_at > NOW() - INTERVAL '1 hour';
+PostgreSQL kann nicht in einer Abfrage zwei Datenbanken verbinden. Die Zeilen gehen
+deshalb über eine CSV-Datei im Container:
+
+```bash
+docker compose exec postgres psql -U vakt -d vakt_recovery -c \
+  "COPY (SELECT <spaltenliste> FROM ck_controls WHERE org_id = '<betroffene_org_id>') TO '/tmp/rec_controls.csv' CSV"
+```
+
+**Schritt 4 — Fehlende Zeilen in die laufende Datenbank zurückkopieren:**
+
+```bash
+docker compose exec postgres psql -U vakt -d vakt -c "
+BEGIN;
+CREATE TEMP TABLE rec_controls (LIKE ck_controls);
+COPY rec_controls (<spaltenliste>) FROM '/tmp/rec_controls.csv' CSV;
+INSERT INTO ck_controls (<spaltenliste>)
+  SELECT <spaltenliste> FROM rec_controls r
+  WHERE NOT EXISTS (SELECT 1 FROM ck_controls p WHERE p.id = r.id);
+COMMIT;"
+```
+
+Wurden abhängige Zeilen mitgelöscht (Evidenz, Verknüpfungen), Schritt 2 bis 4 für diese
+Tabellen wiederholen — erst die übergeordnete Tabelle, dann die abhängigen.
+
+**Schritt 5 — Aufräumen:**
+
+```bash
+# Entfernt NUR die Wiederherstellungs-Datenbank und die Hilfsdateien,
+# nicht die Datenbank "vakt".
+docker compose exec postgres dropdb -U vakt vakt_recovery
+docker compose exec postgres rm -f /tmp/rec_controls.csv
+shred -u /tmp/vakt-recovery/db.pgdump && rm -rf /tmp/vakt-recovery
 ```
 
 ---
@@ -150,83 +147,51 @@ WHERE org_id = '<betroffene_org_id>'
 ## Verifizierungs-Queries nach Recovery
 
 ```sql
--- Zeilenanzahl nach Recovery (sollte Baseline matchen)
+-- Zeilenanzahl nach Recovery (sollte der Baseline entsprechen)
 SELECT COUNT(*) FROM ck_controls WHERE org_id = '<betroffene_org_id>';
-SELECT COUNT(*) FROM vb_findings WHERE org_id = '<betroffene_org_id>';
-SELECT COUNT(*) FROM hr_employees WHERE org_id = '<betroffene_org_id>';
+SELECT COUNT(*) FROM ck_evidence WHERE org_id = '<betroffene_org_id>';
 
--- Soft-Delete-Status prüfen (keine ungewollten Löschungen offen)
-SELECT COUNT(*) FROM ck_controls
-WHERE org_id = '<betroffene_org_id>'
-  AND deleted_at IS NOT NULL;
-
--- Letzte erfolgreiche Imports/Erstellungen sichtbar?
+-- Zuletzt angelegte Einträge sichtbar?
 SELECT id, created_at FROM ck_controls
 WHERE org_id = '<betroffene_org_id>'
 ORDER BY created_at DESC
 LIMIT 10;
 ```
 
+Danach in der Oberfläche prüfen, ob die Einträge wieder erscheinen.
+
 ---
 
-## Managed-Hosting: Kunden-Datenisolation
+## Mehrere Organisationen in einer Instanz
 
-Jeder Kunde hat seine eigene `org_id`. Bei Managed-Hosting-Deployments **darf Recovery-SQL
-niemals ohne `org_id`-Filter ausgeführt werden**.
+Jede Organisation hat ihre eigene `org_id`. Laufen mehrere Organisationen in einer
+Instanz, **darf Recovery-SQL niemals ohne `org_id`-Filter ausgeführt werden**.
 
 **Betroffene Org-ID identifizieren:**
 
 ```sql
-SELECT id, name, slug FROM organisations WHERE slug = '<kunden-slug>';
+SELECT id, name, slug FROM organizations WHERE slug = '<org-slug>';
 ```
 
 **Alle Recovery-Queries immer mit org_id-Filter:**
 
 ```sql
 -- KORREKT
-SELECT * FROM ck_controls WHERE org_id = '018f4a2b-...';
+SELECT * FROM ck_controls WHERE org_id = '<org_id>';
 
--- FALSCH — betrifft alle Kunden
+-- FALSCH — betrifft alle Organisationen
 SELECT * FROM ck_controls;
-```
-
-**Isoliertes Backup für eine einzelne Org:**
-
-```bash
-# Nur die Daten einer bestimmten Org exportieren
-docker compose exec postgres psql -U vakt -d vakt \
-  -c "\COPY (SELECT * FROM ck_controls WHERE org_id = '018f4a2b-...') TO STDOUT CSV HEADER" \
-  > controls-backup-org-$(date +%Y%m%d).csv
 ```
 
 ---
 
 ## Prävention
 
-**1. Audit-Logging aktivieren:**
-
-```env
-VAKT_AUDIT_SYSLOG_ADDR=syslog-host:514
-```
-
-Alle DELETE-Operationen werden damit in den Syslog-Stream geschrieben.
-
-**2. Reguläre automatische Backups:**
-
-Backup-Cron einrichten: `scripts/backup-cron.sh` (siehe [`backup-restore.md`](backup-restore.md)).
-Empfehlung: stündliche Snapshots auf Off-Site-Storage.
-
-**3. Soft-Delete für kritische Tabellen:**
-
-Für Tabellen, die kritische Compliance-Evidenz speichern (`ck_evidence`, `ck_incidents`),
-sollte `deleted_at TIMESTAMPTZ` als Alternative zu Hard-Delete vorhanden sein.
-Neue Tabellen in Migrations immer mit `deleted_at`-Column anlegen, wenn Daten sicherheitskritisch sind.
-
-**4. Lösch-Endpoints absichern:**
-
-- Bulk-Löschungen immer mit expliziter Bestätigung in der UI
-- Backend: Lösch-Endpoints validieren `org_id` aus Token, niemals aus Query-Parameter
-
----
-
-*Stand: 2026-06-26*
+1. **Regelmäßige automatische Backups** mit `scripts/backup-cron.sh` und Off-Site-Kopie
+   (siehe [`backup-restore.md`](backup-restore.md)). Je häufiger, desto weniger geht bei
+   Option A verloren.
+2. **Audit-Einträge extern sichern:** `VAKT_AUDIT_SYSLOG_ADDR=<syslog-host>:514` schickt
+   jeden Audit-Eintrag zusätzlich an Ihren Syslog-Server.
+3. **Direkten Datenbank-Zugriff beschränken:** Massen-Löschungen passieren am häufigsten
+   per SQL. Wer `psql` im Container benutzt, arbeitet immer mit `org_id`-Filter und in
+   einer Transaktion (`BEGIN; … ROLLBACK;` zum Ausprobieren).

@@ -1,75 +1,71 @@
 # DB-User-Migration: sechealth → vakt
 
-Bestehende Self-Hosted-Deployments, die noch den alten PostgreSQL-User `sechealth` verwenden, müssen diesen einmalig auf `vakt` umbenennen. Migration 141 erledigt das automatisch beim nächsten Start — diese Anleitung erklärt den manuellen Weg sowie was bei automatischen Upgrades passiert.
+Sehr alte Self-Hosted-Installationen (aus der Zeit vor der Umbenennung SecHealth → Vakt)
+haben in PostgreSQL noch die Rolle `sechealth` statt `vakt`. Die heutige
+`docker-compose.yml` verbindet `migrate`, `api`, `worker` und den Healthcheck als
+Rolle `vakt` (`POSTGRES_USER: vakt`). Eine Datenbank, die nur `sechealth` kennt, startet
+mit ihr nicht mehr — die Rolle muss vorher von Hand umbenannt werden.
 
 ## Betrifft dich das?
 
-Prüfen:
-
 ```bash
-docker compose exec postgres psql -U postgres -c "\du" | grep sechealth
+docker compose exec postgres psql -U sechealth -d vakt -c "\du"
 ```
 
-Wenn die Ausgabe leer ist (oder `sechealth` nicht erscheint), ist der User bereits umbenannt — nichts zu tun.
+Schlägt der Befehl mit „role "sechealth" does not exist“ fehl, ist nichts zu tun.
+Listet er `sechealth` und keine Rolle `vakt`, gilt die Anleitung unten.
 
-## Automatischer Weg (empfohlen)
+## Warum Migration 141 das nicht erledigt
 
-Migration 141 enthält ein idempotentes `DO $$`-Skript, das beim nächsten `docker compose up` automatisch ausgeführt wird, sofern `AUTO_MIGRATE=true` gesetzt ist oder der `migrate`-Service läuft:
-
-1. Backup erstellen (sicherheitshalber):
-   ```bash
-   docker compose exec postgres pg_dump -U sechealth vakt > backup-vor-migration.sql
-   ```
-
-2. Neue Version starten:
-   ```bash
-   docker compose pull
-   docker compose up -d
-   ```
-
-   Der `migrate`-Container führt Migration 141 aus. Dabei wird geprüft, ob der Role `sechealth` existiert — falls ja, wird er zu `vakt` umbenannt.
-
-3. `VAKT_DB_URL` in `.env` anpassen (falls noch `sechealth` im Username):
-   ```
-   VAKT_DB_URL=postgres://vakt:DEIN_PASSWORT@postgres:5432/vakt?sslmode=disable
-   ```
-
-4. Container neu starten:
-   ```bash
-   docker compose up -d
-   ```
+Migration 141 benennt `sechealth` in `vakt` um, falls die Rolle existiert. Das gelingt
+nur, wenn sich `migrate` dabei als **andere** Rolle verbindet: PostgreSQL verweigert das
+Umbenennen der Rolle, mit der man gerade angemeldet ist. Mit der heutigen Compose-Datei
+meldet sich `migrate` als `vakt` an — die es in einer solchen Datenbank noch nicht gibt.
+Der Weg ist deshalb immer der manuelle.
 
 ## Manueller Weg
 
-Falls `AUTO_MIGRATE=false` gesetzt ist oder die Migration manuell ausgeführt werden soll:
+### Schritt 1 — Backup erstellen
 
-### Schritt 1 — Vakt stoppen
+```bash
+docker compose exec postgres pg_dump -U sechealth -d vakt --format=custom \
+  -f /tmp/vor-umbenennung.dump
+docker compose cp postgres:/tmp/vor-umbenennung.dump ./vor-umbenennung.dump
+```
+
+### Schritt 2 — Vakt stoppen
 
 ```bash
 docker compose stop api worker
 ```
 
-### Schritt 2 — PostgreSQL-User umbenennen
+### Schritt 3 — Rolle umbenennen
+
+Im Container erlaubt PostgreSQL Verbindungen über den lokalen Socket ohne Passwort. Eine
+vorübergehende zweite Superuser-Rolle übernimmt das Umbenennen und wird danach wieder
+entfernt:
 
 ```bash
-docker compose exec postgres psql -U postgres -c "ALTER USER sechealth RENAME TO vakt;"
+docker compose exec postgres psql -U sechealth -d vakt -c "CREATE ROLE vakt_umbenennung SUPERUSER LOGIN;"
+docker compose exec postgres psql -U vakt_umbenennung -d vakt -c "ALTER ROLE sechealth RENAME TO vakt;"
+docker compose exec postgres psql -U vakt -d vakt -c "DROP ROLE vakt_umbenennung;"
 ```
 
-Hinweis: Dafür wird der PostgreSQL-Superuser (`postgres`) benötigt, nicht der Applikationsuser. Der `postgres`-Superuser ist im `postgres:16-alpine`-Image immer vorhanden.
-
-### Schritt 3 — `.env` anpassen
+War das Passwort der Rolle als MD5 gespeichert, setzt PostgreSQL es beim Umbenennen
+zurück. Deshalb das Passwort aus `POSTGRES_PASSWORD` (`.env`) neu setzen —
+interaktiv, damit es in keiner Shell-History landet:
 
 ```bash
-# Vorher:
-VAKT_DB_URL=postgres://sechealth:PASSWORT@postgres:5432/vakt?sslmode=disable
-
-# Nachher:
-VAKT_DB_URL=postgres://vakt:PASSWORT@postgres:5432/vakt?sslmode=disable
+docker compose exec postgres psql -U vakt -d vakt -c "\password vakt"
 ```
 
-Das Passwort bleibt unverändert — nur der Username ändert sich.
+### Schritt 4 — `.env` anpassen
 
-### Schritt 4 — Vakt starten
+Steht in `VAKT_DB_URL` noch `sechealth` als Nutzername, auf `vakt` ändern. Das Passwort
+bleibt dasselbe. (Die Container nutzen `VAKT_DB_URL` im Compose-Stack nicht, die
+Backup-Skripte setzen aber voraus, dass sie gesetzt ist.)
+
+### Schritt 5 — Vakt starten
 
 ```bash
 docker compose up -d
@@ -77,22 +73,16 @@ docker compose up -d
 
 ## Rollback
 
-Falls etwas schiefläuft: Migration 141 hat ein `.down.sql`, das den User zurück zu `sechealth` benennt. Manuell:
-
-```bash
-docker compose exec postgres psql -U postgres -c "ALTER USER vakt RENAME TO sechealth;"
-```
-
-Danach `VAKT_DB_URL` zurücksetzen und Container neu starten.
+Mit derselben Hilfsrolle zurück umbenennen (`ALTER ROLE vakt RENAME TO sechealth;`),
+danach `VAKT_DB_URL` zurücksetzen. Oder das Backup aus Schritt 1 einspielen.
 
 ## Helm / Kubernetes
 
-Wenn Vakt per Helm deployed wird:
-
 1. `values.yaml` prüfen: `postgresql.auth.username` sollte `vakt` sein.
-2. Bestehenden Postgres-User umbenennen (wie oben, via `kubectl exec`).
+2. Bestehende Rolle umbenennen wie oben, mit `kubectl exec` in den Postgres-Pod.
 3. Helm-Release updaten: `helm upgrade vakt ./helm/vakt`.
 
 ## Hintergrund
 
-Der User `sechealth` stammt aus der Zeit vor dem Produkt-Rebrand (SecHealth → Vakt). `docker-compose.yml` und `docker-compose.dev.yml` verwenden seit v0.6.x bereits `vakt`. `docker-compose.demo.yml` wurde mit Sprint 45 nachgezogen (S45-2). Migration 141 schließt die letzte Lücke für bestehende Deployments, die noch den alten User haben.
+Die Rolle `sechealth` stammt aus der Zeit vor dem Produkt-Rebrand (SecHealth → Vakt).
+`docker-compose.yml` und `docker-compose.dev.yml` verwenden seit v0.6.x `vakt`.

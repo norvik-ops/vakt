@@ -2891,7 +2891,7 @@
     "description": "Journal de tous les événements liés à la sécurité dans votre organisation",
     "noAccess": "Accès refusé",
     "noAccessHint": "Cette page est uniquement accessible aux administrateurs.",
-    "noAccessDesc": "Cette page est uniquement accessible aux administrateurs.",
+    "noAccessDesc": "Cette page est uniquement accessible aux administrateurs et aux auditeurs.",
     "refresh": "Actualiser",
     "exportCsv": "Exporter CSV",
     "filterFrom": "Du",

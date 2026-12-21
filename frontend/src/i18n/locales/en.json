@@ -2891,7 +2891,7 @@
     "description": "Log of all security-relevant events in your organisation",
     "noAccess": "Access denied",
     "noAccessHint": "This page is only accessible to administrators.",
-    "noAccessDesc": "This page is only accessible to administrators.",
+    "noAccessDesc": "This page is only accessible to administrators and auditors.",
     "refresh": "Refresh",
     "exportCsv": "Export CSV",
     "filterFrom": "From",

@@ -1,202 +1,139 @@
 # Runbook: Datenbank-Migration Rollback
 
-Dieses Runbook beschreibt, wie eine fehlerhafte PostgreSQL-Migration rückgängig gemacht wird.
-Vakt verwendet `golang-migrate` mit SQL-Migrations-Dateien unter `backend/db/migrations/`.
+Dieses Runbook beschreibt, wie eine fehlerhafte PostgreSQL-Migration behandelt wird.
+Vakt verwendet `golang-migrate` mit SQL-Dateien unter `backend/db/migrations/`. Im
+Container-Image liegen sie unter `/app/db/migrations`; ausgeführt werden sie vom
+Programm `/migrate` im Dienst `migrate`.
 
-> **Vorsicht:** Migrations mit `DROP COLUMN`, `DROP TABLE` oder `DROP INDEX` sind nach Ausführung
-> **nicht reversibel** — die Daten sind weg. Immer zuerst sichern.
+> **Vorsicht:** Eine `.down.sql` mit `DROP COLUMN` oder `DROP TABLE` löscht Daten
+> endgültig. Der sichere Rückweg nach einem fehlgeschlagenen Upgrade ist der
+> Backup-Restore ([`upgrade.md` → Rollback](upgrade.md#rollback)). Dieses Runbook ist
+> für den Fall, dass das nicht geht.
+
+---
+
+## Was `/migrate` kann
+
+Das Programm kennt genau zwei Befehle:
+
+| Aufruf | Wirkung |
+|---|---|
+| `docker compose run --rm migrate` oder `… migrate up` | wendet alle ausstehenden Migrationen an |
+| `docker compose run --rm migrate down <n>` | rollt die letzten `n` Migrationen zurück (`n` ≥ 1, Pflicht) |
+
+Alles andere (`version`, `goto`, `force`, `-database`, `-path`) bricht mit
+„unbekanntes Kommando“ ab. Den Stand liest man direkt in der Datenbank ab (unten).
 
 ---
 
 ## Wann ist ein Rollback nötig?
 
-- Eine Migration hat strukturell erfolgreich durchlaufen, verursacht aber App-Fehler (z.B. falsche Column-Typen, fehlendes Index verursacht N+1-Explosionen)
-- Eine `.up.sql` enthielt einen Logik-Fehler (falscher Default-Wert, zu restriktives NOT NULL-Constraint)
-- Smoke-Tests nach Migration schlagen fehl (`TestOpenAPIContract`, `TestWorkerRawSQLAgainstSchema`)
-- Die App befindet sich in einem Restart-Loop nach Deployment
+- Eine Migration lief durch, verursacht aber App-Fehler (z.B. falscher Spaltentyp,
+  zu restriktives NOT NULL).
+- Die App hängt nach einem Upgrade in einem Restart-Loop.
+- Eine Migration ist fehlgeschlagen und die Datenbank steht auf „dirty“ (unten).
 
 ---
 
 ## Vorbedingung: Backup erstellen
 
-**IMMER zuerst sichern — vor jeder Rollback-Aktion:**
+**Immer zuerst sichern — vor jeder Rollback-Aktion:**
 
 ```bash
-docker compose exec postgres pg_dump -U vakt -d vakt \
-  > backup-before-rollback-$(date +%Y%m%d%H%M).sql
+VAKT_BACKUP_PASSPHRASE_FILE=/etc/vakt/backup.key ./scripts/backup.sh /backups/vakt
 ```
 
-Backup verifizieren (Zeilenzahl sollte > 0 sein):
-
-```bash
-wc -l backup-before-rollback-*.sql
-```
-
-Für Produktionsinstanzen: Backup auf externen Storage kopieren (S3, off-site), bevor fortgefahren wird.
+Für Produktionsinstanzen: Archiv und `.sig` zusätzlich auf externen Storage kopieren,
+bevor es weitergeht.
 
 ---
 
 ## Aktuellen Migrations-Stand feststellen
 
 ```bash
-docker compose run --rm migrate \
-  -database "$VAKT_DB_URL" \
-  -path /migrations \
-  version
-```
-
-Gibt die zuletzt angewendete Migrations-Versionsnummer aus (z.B. `228`).
-
-Alternativ direkt in der DB:
-
-```bash
 docker compose exec postgres psql -U vakt -d vakt \
   -c "SELECT version, dirty FROM schema_migrations;"
 ```
 
-Wenn `dirty = true`: Migration ist fehlgeschlagen und hängt. Zuerst dirty-Flag bereinigen (siehe unten).
+`version` ist die Nummer der zuletzt angewendeten Migration (z.B. `276`). Die Tabelle hat
+genau eine Zeile. Steht `dirty = true`, ist eine Migration fehlgeschlagen — siehe
+„Dirty-Flag bereinigen“.
 
 ---
 
-## Rollback via golang-migrate
-
-**N Schritte zurück (normalerweise 1):**
+## Rollback um n Schritte
 
 ```bash
-docker compose run --rm migrate \
-  -database "$VAKT_DB_URL" \
-  -path /migrations \
-  down 1
+# 1. App-Dienste anhalten
+docker compose stop api worker
+
+# 2. Zurückrollen (normalerweise 1 Schritt)
+docker compose run --rm migrate down 1
 ```
 
-`golang-migrate` führt die entsprechende `.down.sql`-Datei aus und decrementiert den Versions-Counter in `schema_migrations`.
+`down` führt die passenden `.down.sql`-Dateien aus und setzt `version` zurück. Das
+Image, mit dem `down` läuft, muss die zurückzurollenden Migrationen kennen — also das
+**neuere** Image, nicht das ältere.
 
-**Mehrere Schritte zurück:**
-
-```bash
-# 3 Migrationen zurückrollen
-docker compose run --rm migrate \
-  -database "$VAKT_DB_URL" \
-  -path /migrations \
-  down 3
-```
-
-**Rollback auf eine bestimmte Version (z.B. auf 225):**
-
-```bash
-docker compose run --rm migrate \
-  -database "$VAKT_DB_URL" \
-  -path /migrations \
-  goto 225
-```
+Danach nicht einfach `docker compose up -d`: Der `migrate`-Dienst läuft dabei zuerst
+und wendet die eben zurückgerollten Migrationen sofort wieder an. Entweder vorher in
+der `.env` `VAKT_TAG` auf die ältere Version setzen und `docker compose pull`
+ausführen ([`upgrade.md` → Rollback](upgrade.md#rollback)), oder erst die Ursache
+beheben (neue Version mit korrigierter Migration).
 
 ---
 
 ## Dirty-Flag bereinigen
 
-Wenn eine Migration halb durchgelaufen ist (z.B. Verbindungsabbruch), bleibt `schema_migrations.dirty = true`. golang-migrate weigert sich in diesem Zustand, weitere Befehle auszuführen.
+Bricht Migration `X` ab, bleibt `schema_migrations` auf `version = X, dirty = true`
+stehen, und `/migrate` verweigert jeden weiteren Lauf.
 
-**Manuell bereinigen (mit Vorsicht):**
+PostgreSQL führt eine Migrationsdatei als eine Transaktion aus; eine fehlgeschlagene
+Datei hinterlässt deshalb in der Regel **keine** Teiländerungen. Ausnahme: Dateien mit
+`CREATE INDEX CONCURRENTLY` oder eigener Transaktionssteuerung. Prüfen Sie die Datei
+`backend/db/migrations/X_*.up.sql` im Repository, bevor Sie das Flag setzen.
 
-```bash
-docker compose exec postgres psql -U vakt -d vakt \
-  -c "UPDATE schema_migrations SET dirty = false WHERE version = <VERSIONSNUMMER>;"
-```
-
-Danach Status prüfen:
-
-```bash
-docker compose run --rm migrate \
-  -database "$VAKT_DB_URL" \
-  -path /migrations \
-  version
-```
-
----
-
-## Alternativ: Direktes SQL ausführen
-
-Wenn die `.down.sql` korrekt ist, aber der migrate-Container nicht verfügbar ist:
-
-```bash
-docker compose exec postgres psql -U vakt -d vakt
-```
-
-Dann in der psql-Session:
-
-```sql
--- Inhalt der .down.sql manuell eingeben
-ALTER TABLE ck_controls DROP COLUMN IF EXISTS new_column;
-
--- schema_migrations manuell decrementieren
-UPDATE schema_migrations SET version = 227, dirty = false WHERE version = 228;
-```
-
-> **Hinweis:** `schema_migrations` hat immer genau eine Zeile. Die Versionsnummer muss exakt
-> der letzten erfolgreich angewendeten Migration entsprechen.
-
----
-
-## Fehlende `.down.sql` — manuell erstellen
-
-Falls die `.down.sql` für eine Migration fehlt, muss sie manuell geschrieben werden.
-Datei-Namensschema: `backend/db/migrations/{VERSION}_{name}.down.sql`
-
-Beispiel — wenn `.up.sql` eine Tabelle erstellt hat:
-
-```sql
--- backend/db/migrations/228_saml_config.down.sql
-DROP TABLE IF EXISTS auth_saml_config;
-```
-
-Beispiel — wenn `.up.sql` eine Column hinzugefügt hat:
-
-```sql
--- backend/db/migrations/227_oidc_settings.down.sql
-ALTER TABLE auth_oidc_config DROP COLUMN IF EXISTS jwks_uri;
-```
+1. Ursache aus dem Log lesen: `docker compose logs migrate`
+2. Wenn Migration `X` nichts hinterlassen hat, den Stand auf die vorherige Migration
+   setzen:
+   ```bash
+   docker compose exec postgres psql -U vakt -d vakt \
+     -c "UPDATE schema_migrations SET version = <X minus 1>, dirty = false;"
+   ```
+   Nicht `version = X` stehen lassen und nur `dirty = false` setzen: Dann gilt `X`
+   als angewendet, obwohl sie es nicht ist, und wird nie nachgeholt.
+3. Hat Migration `X` Teile hinterlassen, diese zuerst von Hand entfernen (oder das
+   Backup einspielen), dann Schritt 2.
+4. Ursache beheben und erneut migrieren: `docker compose up -d`
 
 ---
 
 ## Backup-Restore als Fallback
 
-Wenn kein funktionsfähiges `.down.sql` existiert und die Daten zu komplex für manuelle Rekonstruktion sind:
+Wenn `down` scheitert oder die Daten zu komplex für eine manuelle Reparatur sind:
 
 1. App stoppen: `docker compose stop api worker`
-2. Vollständige DB-Restore: Siehe [`backup-restore.md`](backup-restore.md)
-3. App neu starten: `docker compose up -d api worker`
+2. Vollständiger Restore: siehe [`backup-restore.md`](backup-restore.md)
+3. Passende Version in der `.env` (`VAKT_TAG`) setzen, dann `docker compose up -d`
 
 ---
 
-## Nach dem Rollback: Migration-Chain verifizieren
-
-Sicherstellen, dass die Migration-Chain nach dem Rollback wieder sauber ist:
+## Nach dem Rollback prüfen
 
 ```bash
-docker compose run --rm migrate \
-  -database "$VAKT_DB_URL" \
-  -path /migrations \
-  up
+docker compose exec postgres psql -U vakt -d vakt \
+  -c "SELECT version, dirty FROM schema_migrations;"
+docker compose logs migrate | tail -5
+curl -skL http://localhost/health | jq '.status, .version'
 ```
 
-Erwartung: `no change` oder die rolled-back Migration wird sauber erneut angewendet (nur wenn das Problem behoben wurde).
-
-CI-Smoke-Test lokal nachstellen:
-
-```bash
-cd backend && go test ./cmd/worker/... -run TestWorkerRawSQLAgainstSchema -v
-cd backend && go test ./cmd/api/... -run TestOpenAPIContract -v
-```
+Erwartung: `dirty = f`, das `migrate`-Log endet mit `all migrations applied successfully`,
+`/health` meldet `ok`.
 
 ---
 
 ## Was golang-migrate intern trackt
 
-- Tabelle: `schema_migrations` (wird automatisch angelegt bei erster Migration)
-- Schema: `version BIGINT, dirty BOOLEAN`
-- Rollback decrementiert `version` auf den vorherigen Wert
-- Bei `down 1`: version geht von 228 auf 227
-
----
-
-*Stand: 2026-06-26*
+- Tabelle: `schema_migrations` (wird bei der ersten Migration angelegt)
+- Spalten: `version BIGINT, dirty BOOLEAN`
+- `down 1` setzt `version` auf die vorherige Migration (z.B. 276 → 275)

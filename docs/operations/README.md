@@ -13,18 +13,18 @@ Diese Seite ist der Einstieg; jede Datei deckt einen abgegrenzten Betriebsbereic
 | [`scaling.md`](scaling.md) | Skalierung & Sizing: Single-Instance-Grenzen, vertikal/horizontal, Stateless-Checkliste, Sizing-Tabelle | Bei Wachstum > ~100 Nutzer |
 | [`pgbouncer.md`](pgbouncer.md) | Connection-Pooling (pgBouncer Transaction-Mode), Pool-Sizing | Multi-Instance / MSP-Setup |
 | [`redis-ha.md`](redis-ha.md) | Redis-Hochverfügbarkeit via Sentinel | HA-Anforderung / SLA |
-| [`migration-db-user.md`](migration-db-user.md) | DB-User-Migration / Rechte-Setup | Bei DB-User-Wechsel |
+| [`migration-db-user.md`](migration-db-user.md) | Eigener Datenbank-Nutzer für Migrationen (optional, getrennte Rechte) | Bei Rechte-Trennung / externer Datenbank |
 | [`redis-failure.md`](redis-failure.md) | **Redis-Ausfall** — Diagnose, Neustart, Daten-Recovery, Auswirkung auf Asynq-Queue | Bei Redis-Ausfall / Login-500-Fehlern |
 | [`migrations-rollback.md`](migrations-rollback.md) | **Migrations-Rollback** — golang-migrate down, dirty-Flag, fehlendes down.sql, Smoke-Test | Nach fehlgeschlagener DB-Migration |
-| [`bulk-deletion-recovery.md`](bulk-deletion-recovery.md) | **Bulk-Deletion-Recovery** — Erkennung, Audit-Log, partieller Restore, Managed-Hosting-Isolation | Nach versehentlicher Massen-Löschung |
-| [`restore-from-offsite.md`](restore-from-offsite.md) | **Restore aus Off-Site-Backup** — vollständige Wiederherstellung auf frischer Instanz, RTO <30 min | Bei Totalverlust / Datacenter-Ausfall |
+| [`bulk-deletion-recovery.md`](bulk-deletion-recovery.md) | **Bulk-Deletion-Recovery** — Erkennung, Audit-Log, partieller Restore aus einer Wiederherstellungs-Datenbank | Nach versehentlicher Massen-Löschung |
+| [`restore-from-offsite.md`](restore-from-offsite.md) | **Restore aus Off-Site-Backup** — vollständige Wiederherstellung auf frischer Instanz | Bei Totalverlust / Datacenter-Ausfall |
 
 ## Hierarchie zu anderen Doku-Bereichen
 
 - **Erstinstallation:** [`../wiki/installation.md`](../wiki/installation.md) (nicht hier)
 - **Konfigurations-Referenz** (alle Env-Vars): [`../wiki/configuration.md`](../wiki/configuration.md)
 - **Disaster-Recovery-Szenarien** (DB-Korruption, Host-Verlust, Key-Rotation): [`../runbooks/disaster-recovery.md`](../runbooks/disaster-recovery.md)
-- **Monitoring/Alerting** (Zabbix-Items, Alert-Rules): [`../wiki/monitoring.md`](../wiki/monitoring.md)
+- **Monitoring/Alerting** (Health-Endpunkte, Prometheus-Metriken, Alarm-Vorschläge): [`../wiki/monitoring.md`](../wiki/monitoring.md)
 
 > Backup-Skripte (`scripts/backup.sh`, `restore.sh`, `backup-cron.sh`) sind die **Quelle der Wahrheit**;
 > die Doku beschreibt sie, weicht aber nie von ihrem Verhalten ab.

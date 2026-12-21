@@ -69,16 +69,15 @@ jedes Kunden getrennt von denen anderer Kunden.
 
 ### `.env`-Vorlage
 
-Kopiere `.env.example` aus dem Repository und befülle die Pflichtfelder:
+Kopiere `.env.example` aus dem Repository und befülle die Pflichtfelder. Die
+Verbindungs-URLs für Datenbank und Redis baut der Compose-Stack selbst aus den
+Passwörtern; `VAKT_DB_URL` und `VAKT_REDIS_URL` trägst du nicht ein.
 
 ```env
-# Pflicht
-VAKT_DB_URL=postgres://vakt:SICHERES_PASSWORT@postgres:5432/vakt
-VAKT_REDIS_URL=redis://:REDIS_PASSWORT@redis:6379
-
-# 32-Byte Hex — pro Instanz individuell generieren:
-# openssl rand -hex 32
-VAKT_SECRET_KEY=<32-byte-hex>
+# Pflicht — je Instanz eigene Zufallswerte (Befehle unter „Starten“):
+POSTGRES_PASSWORD=<zufallswert>
+REDIS_PASSWORD=<zufallswert>
+VAKT_SECRET_KEY=<64 Hex-Zeichen aus openssl rand -hex 32>
 
 # Domain dieser Instanz — Caddy antwortet nur auf diesen Namen
 VAKT_DOMAIN=vakt.kunde-a.example.com
@@ -120,7 +119,7 @@ docker compose up -d
 
 # Status prüfen
 docker compose ps
-curl -s http://localhost/health | jq .
+curl -skL http://localhost/health | jq .
 ```
 
 Migrations laufen beim ersten Start automatisch. Die Plattform ist danach unter
@@ -223,7 +222,7 @@ docker compose up -d
 # Migrations werden automatisch beim Start ausgeführt
 # Status nach Update prüfen:
 docker compose ps
-curl -s http://localhost/health | jq .version
+curl -skL http://localhost/health | jq .version
 ```
 
 ### Helm (Kubernetes)
@@ -242,7 +241,7 @@ helm upgrade vakt ./helm/vakt \
 
 ### Vor jedem Update
 
-Backup anlegen (siehe Abschnitt 7). Bei Major-Versions-Sprüngen (z.B. v0.x → v1.x)
+Backup anlegen (siehe Abschnitt 7; `./scripts/update.sh` legt vorher selbst eines an). Bei Major-Versions-Sprüngen (z.B. v0.x → v1.x)
 `UPGRADE.md` im Repository lesen — dort sind Breaking Changes und manuelle Migrations-Schritte
 dokumentiert.
 
@@ -253,28 +252,43 @@ dokumentiert.
 ### Backup erstellen
 
 ```bash
-# PostgreSQL-Dump + .env-Keys sichern
 make backup
-# Legt vakt-backup-YYYY-MM-DD.tar.gz im aktuellen Verzeichnis ab
-# Enthält: pg_dump, Redis-RDB-Snapshot, .env (ohne .env.secret-Abschnitt)
+# fragt nach einer Backup-Passphrase (mind. 12 Zeichen; für Cron:
+# VAKT_BACKUP_PASSPHRASE_FILE, siehe docs/backup-restore.md)
+# Legt backups/vakt-backup-YYYY-MM-DD_HH-MM-SS.tar.gz und eine .sig-Datei ab
 ```
 
-Das Backup beinhaltet:
-- PostgreSQL-Dump (alle Vakt-Tabellen)
-- Redis-RDB-Snapshot (Queue-State, Cache)
-- `.env`-Datei (ohne Passwörter — diese separat sichern!)
+Das Archiv enthält:
+- PostgreSQL-Dump, mit der Passphrase verschlüsselt (GPG)
+- das Volume mit den Evidence-Dateien (`<projekt>_uploads_data`)
+- den `VAKT_SECRET_KEY`, mit der Passphrase verschlüsselt
+- ein Manifest
 
-**VAKT_SECRET_KEY separat sichern** — ohne diesen Key sind die verschlüsselten Secrets
-im Backup unlesbar. Key niemals im selben Backup wie die verschlüsselten Daten ablegen.
+Nicht enthalten: Redis (nur Warteschlange und Sitzungen; nach einem Restore melden sich
+die Benutzer neu an) und die `.env` mit `POSTGRES_PASSWORD` und `REDIS_PASSWORD`.
+
+**Die `.env` und die Backup-Passphrase je Kunde getrennt vom Archiv sichern** (z. B. im
+Passwort-Manager). Ohne Passphrase ist das Archiv wertlos. Der Restore prüft die
+Signatur mit dem `VAKT_SECRET_KEY` aus der `.env` — fehlt der Key, siehe
+[Key aus dem Archiv zurückholen](../backup-restore.md#key-aus-dem-archiv-zurückholen).
 
 ### Backup wiederherstellen
 
+> **Achtung:** Der Restore **ersetzt** die Datenbank und die Evidence-Dateien der Instanz
+> durch den Stand des Archivs. Alles, was danach entstanden ist, ist weg. Vorher ein
+> aktuelles Backup anlegen, falls der jetzige Stand noch gebraucht wird.
+
 ```bash
-make restore BACKUP=vakt-backup-2026-05-23.tar.gz
+bash scripts/restore.sh backups/vakt-backup-2026-05-23_02-00-00.tar.gz --dry-run   # nur prüfen
+docker compose stop api worker
+make restore BACKUP=backups/vakt-backup-2026-05-23_02-00-00.tar.gz
+docker compose up -d
 ```
 
-Restore stoppt die laufenden Container, spielt PostgreSQL-Dump ein, lädt Redis-Snapshot
-und startet die Container neu. Migrations werden erneut ausgeführt (idempotent).
+Der Restore prüft die Signatur, entschlüsselt den Dump, löscht und befüllt die
+Datenbank neu (`pg_restore --clean`, mit Rückfrage) und stellt das Uploads-Volume
+wieder her. Er stoppt keine Container und spielt keinen Redis-Stand ein. Der `postgres`-Dienst
+muss laufen. Vollständiger Ablauf: [Backup & Restore](../backup-restore.md).
 
 ### Backup-Empfehlung
 
@@ -295,15 +309,16 @@ Backups offsite ablegen — nicht auf derselben VM wie die Vakt-Instanz.
 curl -s https://vakt.kunde-a.example.com/health | jq .
 # {
 #   "status": "ok",
-#   "version": "1.0.0",
+#   "version": "v0.46.22",
 #   "demo": false,
-#   "sso_enabled": false
+#   "sso_enabled": false,
+#   "components": { "db": "ok", "redis": "ok", "ai": "..." }
 # }
 ```
 
 Wenn `status` nicht `"ok"` ist oder der Endpoint nicht antwortet, ist die Instanz
-nicht betriebsbereit. Der Endpoint gibt keinen 200-Status bei DB-Fehler — alle kritischen
-Abhängigkeiten werden geprüft.
+nicht betriebsbereit. Bei einem Fehler von Datenbank oder Redis antwortet er mit 503
+(`degraded` bzw. `down`); welche Komponente betroffen ist, steht unter `components`.
 
 ### Empfohlene Monitoring-Checks
 
@@ -314,9 +329,13 @@ Abhängigkeiten werden geprüft.
 | Disk-Usage PostgreSQL-Volume | 15 min | > 80% |
 | Redis-Memory | 15 min | > 80% `maxmemory` |
 
-### Watchtower (optionales Auto-Update)
+### Watchtower (nur zum Benachrichtigen)
 
-Für Kunden, die automatische Patch-Updates bevorzugen:
+Watchtower startet einzelne Container mit einem neuen Image neu. Den `migrate`-Dienst
+führt es dabei **nicht** aus: Eine neue API-Version liefe dann gegen das alte
+Datenbankschema. Für Vakt deshalb Watchtower nur im Modus `--monitor-only` nutzen,
+der über neue Images benachrichtigt, und das Update selbst mit `./scripts/update.sh`
+fahren (es legt vorher ein Backup an und führt die Migrationen aus).
 
 ```yaml
 # docker-compose.override.yml
@@ -325,7 +344,9 @@ services:
     image: containrrr/watchtower
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-    command: --interval 86400 --cleanup vakt-api vakt-worker
+    # Containernamen: docker compose ps --format '{{.Name}}' (z. B. vakt-kunde-a-api-1)
+    command: --interval 86400 --monitor-only vakt-kunde-a-api-1 vakt-kunde-a-worker-1 vakt-kunde-a-frontend-1
+    # Benachrichtigungsziel per WATCHTOWER_NOTIFICATION_URL setzen (siehe Watchtower-Doku)
 ```
 
 > **Watchtower aktualisiert ausschließlich Images.** `docker-compose.yml`,
@@ -334,9 +355,8 @@ services:
 > Plane für diese Dateien einen eigenen Weg ein (`./scripts/update.sh` bzw.
 > je Instanz der Handweg aus [`docs/UPGRADE.md`](../UPGRADE.md), Schritt 2).
 
-Watchtower prüft täglich auf neue Images und aktualisiert automatisch. Nur empfehlenswert
-für Patch-Updates (gleiche Minor-Version). Vor Major-Version-Updates immer manuell prüfen
-und Backup anlegen.
+Watchtower prüft dann täglich auf neue Images und meldet sie nur. Vor jedem Update
+ein Backup anlegen; `./scripts/update.sh` tut das selbst.
 
 ---
 
@@ -359,7 +379,7 @@ und Backup anlegen.
 Bei einem Support-Ticket bitte immer folgende Informationen beifügen — am
 einfachsten als **Diagnose-Bundle** (`make support-bundle` erzeugt ein Archiv
 mit Version, Health und Logs aller Services; siehe [Support & Diagnose](support.md)):
-- Vakt-Version (`curl /health | jq .version`)
+- Vakt-Version (`curl -s https://<domain>/health | jq .version`)
 - Deployment-Art (Docker Compose / Helm / Kubernetes-Version)
 - Relevante Logs (`docker compose logs api --tail=100` oder `make support-bundle`)
 - Fehlermeldung im Browser-Konsole (falls Frontend-Problem)
@@ -371,11 +391,11 @@ mit Version, Health und Logs aller Services; siehe [Support & Diagnose](support.
 - [ ] Server beim Kunden bereit, Domain zeigt per DNS darauf, Ports 80/443 offen
 - [ ] `.env` aus Vorlage befüllt (alle Pflichtfelder)
 - [ ] `VAKT_SECRET_KEY` individuell generiert und sicher gespeichert
-- [ ] PostgreSQL und Redis als separate Instanzen bereitgestellt
+- [ ] PostgreSQL und Redis je Kunde getrennt (der Compose-Stack bringt beide pro Instanz mit)
 - [ ] `docker compose up -d` ausgeführt, Health-Endpoint antwortet
 - [ ] Ersten Admin unter `/setup` angelegt und an den Kunden übergeben
 - [ ] Pro-Lizenzschlüssel des Kunden eingetragen (falls Pro gebraucht wird)
-- [ ] Kunden-Logo hochgeladen
-- [ ] Backup-Job konfiguriert
+- [ ] Logo-URL des Kunden hinterlegt (es gibt nur ein URL-Feld, keinen Upload)
+- [ ] Backup-Job konfiguriert, Passphrase und `.env` getrennt vom Archiv gesichert
 - [ ] Monitoring-Check auf `/health` eingerichtet
 - [ ] Kunden erhalten Zugangsdaten und Kurzeinführung

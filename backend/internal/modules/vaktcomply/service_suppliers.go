@@ -275,7 +275,7 @@ func (s *Service) ParseAndImportSupplierCSV(ctx context.Context, orgID string, r
 // sub_suppliers are encoded as semicolon-separated values in one cell.
 func GenerateSupplierCSV(suppliers []Supplier) ([]byte, error) {
 	var buf bytes.Buffer
-	w := csv.NewWriter(&buf)
+	w := csvsafe.NewWriter(&buf)
 
 	header := []string{
 		"id", "name", "contact_name", "contact_email", "service_type",

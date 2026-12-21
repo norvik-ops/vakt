@@ -14179,12 +14179,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Query the organisation's audit log */
+        /**
+         * Query the organisation's audit log
+         * @description Only the roles Admin, AuditorReadOnly and InternalAuditor; Viewer and SecurityAnalyst get 403.
+         */
         get: {
             parameters: {
                 query?: {
                     /** @description Number of entries (default 100, capped at 500) */
                     limit?: number;
+                    /** @description Entries to skip (default 0, at most 50000; larger values get 400) */
                     offset?: number;
                     /** @description RFC3339 timestamp — created_at >= from */
                     from?: string;
@@ -14229,12 +14233,30 @@ export interface paths {
                         };
                     };
                 };
+                /** @description offset above 50000 (code AUDIT_LOG_OFFSET_TOO_LARGE) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description Unauthorized */
                 401: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description Requires role Admin, AuditorReadOnly or InternalAuditor */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InsufficientRoleError"];
+                    };
                 };
                 /** @description Fetch failed */
                 500: {
@@ -15711,7 +15733,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Export all org data as a ZIP of JSON files */
+        /**
+         * Export all org data as a ZIP of JSON files
+         * @description Admin only. The archive holds the full audit log and personal data; every other role gets 403.
+         */
         get: {
             parameters: {
                 query?: never;
@@ -15736,6 +15761,15 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description Admin role required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InsufficientRoleError"];
+                    };
                 };
             };
         };
@@ -15754,7 +15788,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Export all org data as a ZIP of JSON files (alias of /export) */
+        /**
+         * Export all org data as a ZIP of JSON files (alias of /export)
+         * @description Admin only. The archive holds the full audit log and personal data; every other role gets 403.
+         */
         get: {
             parameters: {
                 query?: never;
@@ -15779,6 +15816,15 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description Admin role required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InsufficientRoleError"];
+                    };
                 };
             };
         };

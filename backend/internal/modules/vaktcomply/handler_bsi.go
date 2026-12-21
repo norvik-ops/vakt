@@ -516,31 +516,18 @@ func (h *Handler) GetBSIGapReport(c echo.Context) error {
 	return c.JSON(http.StatusOK, report)
 }
 
+// buildGapReportCSV writes the gap report through csvsafe.Writer — the one CSV
+// writer of the backend, so formula neutralisation (also after embedded
+// separators, for German Excel) and quoting cannot drift from the other exports.
+// The former hand-written csvEscape is gone for that reason.
 func buildGapReportCSV(r bsi.BSIGapReport) string {
 	var b strings.Builder
-	b.WriteString("baustein_id,anforderung_id,anforderung_titel,zielobjekt,umsetzungsstatus,verantwortlicher,umsetzungsdatum\n")
+	w := csvsafe.NewWriter(&b)
+	_ = w.Write([]string{"baustein_id", "anforderung_id", "anforderung_titel", "zielobjekt", "umsetzungsstatus", "verantwortlicher", "umsetzungsdatum"})
 	for _, g := range r.Gaps {
-		b.WriteString(csvEscape(g.BausteinID) + "," +
-			csvEscape(g.AnforderungID) + "," +
-			csvEscape(g.AnforderungTitle) + "," +
-			csvEscape(g.Zielobjekt) + "," +
-			csvEscape(g.Umsetzungsstatus) + "," +
-			csvEscape(g.Verantwortlicher) + "," +
-			csvEscape(g.Umsetzungsdatum) + "\n")
+		_ = w.Write([]string{g.BausteinID, g.AnforderungID, g.AnforderungTitle, g.Zielobjekt, g.Umsetzungsstatus, g.Verantwortlicher, g.Umsetzungsdatum})
 	}
+	// strings.Builder never fails, so Flush cannot report an error here.
+	w.Flush()
 	return b.String()
-}
-
-// csvEscape quotet fuer das CSV-FORMAT (Komma, Anfuehrungszeichen,
-// Zeilenumbruch) UND entschaerft vorher fuehrende Formelzeichen.
-//
-// R1-24-D03: bis hierher tat die Funktion nur das erste. Die Zeichen, die das
-// Format braucht, sind nicht die, die Excel oder LibreOffice zur Auswertung
-// bringen — `=`, `+`, `-`, `@` gehen unbeschadet durch jede CSV-Quotung.
-func csvEscape(s string) string {
-	s = csvsafe.Cell(s)
-	if strings.ContainsAny(s, `",`+"\n") {
-		return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
-	}
-	return s
 }

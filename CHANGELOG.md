@@ -6,6 +6,44 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Sicherheit
+- **Der Gesamt-Export ist nur noch für Admins abrufbar.** Bisher konnte jedes Mitglied einer
+  Organisation, auch mit der Rolle Viewer, AuditorReadOnly oder InternalAuditor, über
+  `GET /api/v1/export` das ganze Archiv laden. Darin stehen das vollständige Audit-Log mit
+  E-Mail- und IP-Adressen und die personenbezogenen Altdaten der archivierten Module. Jetzt
+  antworten `/export` und `/export/full` allen Rollen außer Admin mit `403`
+  (`AUTH_INSUFFICIENT_ROLE`). Die Karte „Daten exportieren“ in den Einstellungen erscheint nur
+  noch für Admins. Wer den Export per Skript mit dem Token eines Nicht-Admins abruft, braucht
+  künftig ein Admin-Konto.
+- **Das Audit-Log lesen nur noch Admin, AuditorReadOnly und InternalAuditor.** Bisher lieferte
+  `GET /api/v1/audit-log` jedem Mitglied der Organisation das ganze Protokoll mit E-Mail- und
+  IP-Adressen; die Oberfläche hatte die Seite nur versteckt. Viewer und SecurityAnalyst bekommen
+  jetzt `403`. Die beiden Auditor-Rollen finden das Audit-Log als eigenen Eintrag in der
+  Seitenleiste, Admins wie bisher unter Administration. Neu ist außerdem eine Obergrenze für das
+  Blättern: `offset` über 50 000 wird mit `400` (`AUDIT_LOG_OFFSET_TOO_LARGE`) abgelehnt, `limit`
+  bleibt bei höchstens 500.
+- **CSV-Exporte im Browser entschärfen Formeln.** Der Audit-Log-Export, der Controls-Export der
+  Framework-Seite und die beiden BSI-CSV-Exporte (Check-Liste, Gap-Report) stellen Zellen, die mit
+  `=`, `+`, `-`, `@`, Tab oder Wagenrücklauf beginnen, ein `'` voran. So führt eine
+  Tabellenkalkulation einen Wert wie `=HYPERLINK(…)` beim Öffnen nicht aus. Zahlen wie `-5`
+  bleiben Zahlen. Die serverseitigen CSV-Exporte hatten diesen Schutz schon.
+- **CSV-Exporte quoten jetzt auch Werte mit Semikolon**, im Browser und auf dem Server.
+  Deutsches Excel trennt CSV am Semikolon: Ein ungequoteter Wert wie `x;=1+1` wurde dort zu zwei
+  Zellen, und die zweite war eine Formel.
+- **Formelzeichen werden auch mitten im Wert entschärft.** Deutsches Excel beachtet
+  Anführungszeichen nur am Feldanfang, deshalb reicht Quoten allein nicht: Aus `abc,"x;=cmd"`
+  wurde dort trotzdem die Zelle `=cmd"`. Jetzt bekommt jedes `=`, `+`, `-`, `@` am Anfang eines
+  Abschnitts ein `'` vorangestellt: am Feldanfang, nach führenden Leerzeichen und nach jedem
+  eingebetteten Komma, Semikolon, Tab oder Zeilenumbruch. Werte, die nur aus einer Zahl bestehen
+  (`-5`), bleiben unverändert, ein Tab oder Leerzeichen davor gilt aber nicht mehr als Zahl. Alle
+  CSV-Exporte nutzen dafür je eine gemeinsame Stelle, im Browser und auf dem Server; auch der
+  BSI-Gap-Report des Servers baut seine Zeilen nicht mehr von Hand.
+
+### Dokumentation
+- `docs/wiki/data-export.md`: beschreibt, wer exportieren darf, welche Tabellen fehlen (u. a.
+  Asset-Inventar, Lieferanten, SoA, Nachweis-Dateien) und dass für einen vollständigen Umzug das
+  Backup der richtige Weg ist. Die Format-Version 2 gilt ab v0.43.0, nicht ab v0.42.50.
+
 ---
 ## [0.46.22] — 2026-12-19
 

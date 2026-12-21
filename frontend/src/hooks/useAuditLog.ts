@@ -50,11 +50,13 @@ function buildQuery(filters: AuditLogFilters): string {
   return qs ? `?${qs}` : ''
 }
 
-export function useAuditLog(filters: AuditLogFilters = {}) {
+/** `enabled: false` for roles the server answers with 403 — no request is sent. */
+export function useAuditLog(filters: AuditLogFilters = {}, enabled = true) {
   return useQuery<AuditLogResult>({
     queryKey: ['audit-log', filters],
     queryFn: () => apiFetch<AuditLogResult>(`/audit-log${buildQuery(filters)}`),
     staleTime: 30_000,
+    enabled,
   })
 }
 

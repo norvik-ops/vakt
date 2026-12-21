@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"encoding/csv"
 	"fmt"
 	"html/template"
 	"os"
@@ -111,7 +110,7 @@ func GeneratePackage(ctx context.Context, db *pgxpool.Pool, orgID string) (*Audi
 
 func writeControlsCSV(ctx context.Context, db *pgxpool.Pool, orgID string, zw *zip.Writer) error {
 	f, _ := zw.Create("controls.csv")
-	w := csv.NewWriter(f)
+	w := csvsafe.NewWriter(f)
 	// S121-C1 (P1): the previous query selected c.gap_description, a column that
 	// exists in no migration (ck_controls has no gap column), so the whole
 	// audit-evidence ZIP export returned 500 for every org (SQLSTATE 42703). The
@@ -141,7 +140,7 @@ func writeControlsCSV(ctx context.Context, db *pgxpool.Pool, orgID string, zw *z
 
 func writeEvidenceCSV(ctx context.Context, db *pgxpool.Pool, orgID string, zw *zip.Writer) error {
 	f, _ := zw.Create("evidence.csv")
-	w := csv.NewWriter(f)
+	w := csvsafe.NewWriter(f)
 	_ = w.Write([]string{"Control-ID", "Typ", "Titel", "Quelle", "Erstellt am"})
 	rows, err := db.Query(ctx, `
 		SELECT c.control_id, c.evidence_type, e.title, COALESCE(e.source, ''), e.created_at
@@ -167,7 +166,7 @@ func writeEvidenceCSV(ctx context.Context, db *pgxpool.Pool, orgID string, zw *z
 
 func writeRisksCSV(ctx context.Context, db *pgxpool.Pool, orgID string, zw *zip.Writer) error {
 	f, _ := zw.Create("risks.csv")
-	w := csv.NewWriter(f)
+	w := csvsafe.NewWriter(f)
 	_ = w.Write([]string{"ID", "Titel", "Kategorie", "Status", "Wahrscheinlichkeit", "Auswirkung", "Risiko-Score", "Behandlung"})
 	rows, err := db.Query(ctx, `
 		SELECT id, title, category, status, likelihood, impact, likelihood*impact,
@@ -193,7 +192,7 @@ func writeRisksCSV(ctx context.Context, db *pgxpool.Pool, orgID string, zw *zip.
 
 func writeIncidentsCSV(ctx context.Context, db *pgxpool.Pool, orgID string, zw *zip.Writer) error {
 	f, _ := zw.Create("incidents.csv")
-	w := csv.NewWriter(f)
+	w := csvsafe.NewWriter(f)
 	_ = w.Write([]string{"ID", "Titel", "Schweregrad", "Status", "Entdeckt am", "Erstellt am"})
 	rows, err := db.Query(ctx, `
 		SELECT id, title, severity, status,
@@ -219,7 +218,7 @@ func writeIncidentsCSV(ctx context.Context, db *pgxpool.Pool, orgID string, zw *
 
 func writePoliciesCSV(ctx context.Context, db *pgxpool.Pool, orgID string, zw *zip.Writer) error {
 	f, _ := zw.Create("policies.csv")
-	w := csv.NewWriter(f)
+	w := csvsafe.NewWriter(f)
 	_ = w.Write([]string{"ID", "Titel", "Kategorie", "Status", "Version", "Owner", "Überprüfung fällig"})
 	rows, err := db.Query(ctx, `
 		SELECT id, title, COALESCE(category, ''), status, COALESCE(version, ''),

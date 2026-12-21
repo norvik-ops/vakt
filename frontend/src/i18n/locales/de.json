@@ -2891,7 +2891,7 @@
     "description": "Protokoll aller sicherheitsrelevanten Ereignisse in Ihrer Organisation",
     "noAccess": "Kein Zugriff",
     "noAccessHint": "Diese Seite ist nur für Administratoren zugänglich.",
-    "noAccessDesc": "Diese Seite ist nur für Administratoren zugänglich.",
+    "noAccessDesc": "Diese Seite ist nur für Administratoren und Auditoren zugänglich.",
     "refresh": "Aktualisieren",
     "exportCsv": "CSV exportieren",
     "filterFrom": "Von",
