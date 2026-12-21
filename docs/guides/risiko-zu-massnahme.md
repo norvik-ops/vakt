@@ -30,9 +30,9 @@ Wählen Sie je Risiko eine der vier ISO-Strategien:
 | Strategie | Wann | Folge in Vakt |
 |-----------|------|---------------|
 | **Reduzieren** (mitigate) | Risiko zu hoch, technisch/organisatorisch senkbar | Maßnahme/Control verknüpfen (Schritt 3) |
-| **Akzeptieren** | Restrisiko innerhalb des Risikoappetits | Begründung + Freigabe durch Risk-Owner |
-| **Übertragen** | z. B. Versicherung, Dienstleister | Maßnahme „Transfer" + Vertrag als Evidence |
-| **Vermeiden** | Aktivität/Asset wird eingestellt | Zielobjekt deaktivieren |
+| **Akzeptieren** | Restrisiko innerhalb des Risikoappetits | Strategie „Akzeptieren“ wählen, Begründung im Risiko festhalten |
+| **Übertragen** | z. B. Versicherung, Dienstleister | Strategie „Übertragen“ wählen, Vertrag als Nachweis an eine verknüpfte Control hängen |
+| **Vermeiden** | Aktivität/Asset wird eingestellt | Strategie „Vermeiden“ wählen; die Aktivität selbst stellen Sie außerhalb von Vakt ein |
 
 ## Schritt 3 — Maßnahme verknüpfen und zuweisen
 
@@ -47,8 +47,9 @@ Wählen Sie je Risiko eine der vier ISO-Strategien:
 
 - Das Risiko hat eine dokumentierte Behandlungsstrategie, eine verknüpfte Maßnahme, einen
   Verantwortlichen und ein nachvollziehbares Restrisiko.
-- Die Verknüpfung erscheint beidseitig (Risiko ↔ Control) und fließt in die
-  **Erklärung zur Anwendbarkeit (SoA)** und das Risikoregister-PDF.
+- Die Verknüpfung erscheint beidseitig (Risiko ↔ Control). Die Control mit ihrem
+  Umsetzungsstand steht in der **Erklärung zur Anwendbarkeit (SoA)**; das Risikoregister
+  exportieren Sie als Excel- oder Word-Datei.
 
 ## Nächste Schritte
 

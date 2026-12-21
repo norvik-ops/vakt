@@ -8,9 +8,9 @@ Alle Konfigurationswerte werden über Umgebungsvariablen gesetzt. In Docker-Depl
 
 | Variable | Pflicht | Standard | Beschreibung |
 |----------|---------|----------|--------------|
-| `VAKT_DB_URL` | Ja | — | PostgreSQL-Verbindungsstring. Format: `postgres://user:pass@host:5432/db?sslmode=disable` |
-| `VAKT_DB_MAX_CONNS` | — | `25` | Maximale Größe des PostgreSQL-Connection-Pools. Bei mehreren API-/Worker-Replikas ggf. anheben (PgBouncer-Limits beachten). |
-| `POSTGRES_PASSWORD` | Ja | — | Passwort für den PostgreSQL-Container. `docker-compose.yml` reicht es als Docker-Secret (`/run/secrets/postgres_password`) weiter, es gibt keinen Standardwert. `scripts/install.sh` erzeugt es, wenn der Platzhalter aus `.env.example` noch drinsteht. Muss mit dem Passwort in `VAKT_DB_URL` übereinstimmen, falls du `VAKT_DB_URL` setzt. |
+| `VAKT_DB_URL` | Außerhalb von Compose: Ja | — | PostgreSQL-Verbindungsstring. Format: `postgres://user:pass@host:5432/db?sslmode=disable`. **Im Docker-Compose-Stack wirkungslos:** `docker-compose.yml` leert die Variable für `migrate`, `api` und `worker` und verbindet sich stattdessen über `VAKT_DB_HOST` (`postgres` bzw. `pgbouncer`) und das Docker-Secret aus `POSTGRES_PASSWORD`. |
+| `VAKT_DB_MAX_CONNS` | — | `25` | Maximale Größe des PostgreSQL-Connection-Pools pro API-/Worker-Prozess. Siehe „Pool-Sizing" unten. |
+| `POSTGRES_PASSWORD` | Ja (Compose) | — | Passwort für den PostgreSQL-Container. `docker-compose.yml` reicht es als Docker-Secret (`/run/secrets/postgres_password`) weiter, es gibt keinen Standardwert. `scripts/install.sh` erzeugt es, wenn der Platzhalter aus `.env.example` noch drinsteht. Wird nur beim **ersten** Start des Datenbank-Volumes als Passwort gesetzt; eine spätere Änderung in der `.env` ändert das Passwort in der Datenbank nicht. |
 
 ### DSN aus Komponenten (Secret-Mount statt Klartext)
 
@@ -48,35 +48,34 @@ secrets:
     file: ./secrets/vakt_secret_key.txt
 ```
 
-**Beispiel:**
+**Beispiel (Betrieb außerhalb von Docker Compose):**
 
 ```env
-VAKT_DB_URL=postgres://vakt:<dein-db-passwort>@postgres:5432/vakt?sslmode=disable
-POSTGRES_PASSWORD=<dein-db-passwort>
+VAKT_DB_URL=postgres://vakt:<dein-db-passwort>@db.intern.example:5432/vakt?sslmode=require
 ```
 
 ### Pool-Sizing & Multi-Replica (PgBouncer) — wichtig ab 2 Replikas
 
 `VAKT_DB_MAX_CONNS` (Default **25**) ist die Pool-Größe **pro API-/Worker-Prozess**.
-Die **Gesamtzahl** der Verbindungen zu Postgres ist:
+Die **Gesamtzahl** der Client-Verbindungen ist:
 
 ```
 VAKT_DB_MAX_CONNS × (API-Replikas + Worker-Replikas)
 ```
 
-Dieser Wert muss **unter** der Postgres-`max_connections` (Default **100**) bleiben —
-mit Reserve für Migrationen/Admin-Zugriffe. Beispiel: 4 Replikas × 25 = **100** →
-überläuft bereits den Default und führt unter Last zu `connection refused`.
+**Im Docker-Compose-Stack** verbinden sich `api` und `worker` über den mitgelieferten
+**PgBouncer** (Transaction-Pooling, `MAX_CLIENT_CONN=100`, `DEFAULT_POOL_SIZE=20`).
+PostgreSQL selbst läuft dort mit `max_connections=50`. Die Summe oben muss unter
+**100** bleiben: Mit je einer API- und Worker-Instanz sind das 2 × 25 = 50. Wer
+`WORKER_REPLICAS` erhöht, senkt `VAKT_DB_MAX_CONNS` entsprechend (Beispiel: 1 API +
+3 Worker → höchstens 25 je Prozess, besser 20 für Reserve).
 
-**Empfehlung:**
-- **1 Replika:** Default 25 ist passend.
-- **≥ 2 Replikas:** entweder `VAKT_DB_MAX_CONNS` senken (grob `(max_connections − Reserve) / Replikas`)
-  **oder** — bevorzugt — einen **PgBouncer** (Transaction-Pooling) davorschalten und
-  `VAKT_DB_URL` auf den PgBouncer zeigen lassen. Der Pool ist bereits
-  PgBouncer-Transaction-Mode-kompatibel (`QueryExecModeCacheDescribe`, keine
-  serverseitigen Prepared Statements). Im Docker-Compose-Stack ist PgBouncer als
-  Sidecar enthalten; in Kubernetes ein externes PgBouncer-Chart nutzen
-  (`helm/vakt/values.yaml` → `api.env.VAKT_DB_MAX_CONNS`).
+**Ohne PgBouncer** (eigene Datenbank, Kubernetes) muss die Summe unter der
+`max_connections` der Datenbank bleiben (PostgreSQL-Standard 100), mit Reserve für
+Migrationen und Admin-Zugriffe. Der Pool ist PgBouncer-Transaction-Mode-kompatibel
+(`QueryExecModeCacheDescribe`, keine serverseitigen Prepared Statements); in
+Kubernetes kann ein externes PgBouncer-Chart davorgeschaltet werden
+(`helm/vakt/values.yaml` → `api.env.VAKT_DB_MAX_CONNS`).
 
 ---
 
@@ -84,8 +83,8 @@ mit Reserve für Migrationen/Admin-Zugriffe. Beispiel: 4 Replikas × 25 = **100*
 
 | Variable | Pflicht | Standard | Beschreibung |
 |----------|---------|----------|--------------|
-| `VAKT_REDIS_URL` | Ja | — | Redis-Verbindungsstring. Format: `redis://host:6379` oder `redis://:passwort@host:6379` |
-| `REDIS_PASSWORD` | Ja | — | Passwort für den Redis-Container (`--requirepass`; wird von `docker-compose.yml` ausgelesen). Muss mit dem Passwort in `VAKT_REDIS_URL` übereinstimmen. Von `install.sh` generiert. |
+| `VAKT_REDIS_URL` | Außerhalb von Compose: Ja | — | Redis-Verbindungsstring. Format: `redis://host:6379` oder `redis://:passwort@host:6379`. **Im Docker-Compose-Stack wirkungslos:** `docker-compose.yml` setzt für `api` und `worker` `redis://:${REDIS_PASSWORD}@redis:6379`, ein Wert in der `.env` wird überschrieben. |
+| `REDIS_PASSWORD` | Ja (Compose) | — | Passwort für den Redis-Container (`--requirepass`). `docker compose` bricht ohne diesen Wert ab. Von `install.sh` generiert. |
 
 **Beispiel:**
 
@@ -101,12 +100,13 @@ REDIS_PASSWORD=<dein-redis-passwort>
 | Variable | Pflicht | Standard | Beschreibung |
 |----------|---------|----------|--------------|
 | `VAKT_SECRET_KEY` | Ja | — | 32-Byte Hex-Master-Key für AES-256-GCM-Verschlüsselung aller Secrets in der Datenbank. Generieren: `openssl rand -hex 32`. **Nie nach dem ersten Start ändern.** |
-| `VAKT_ADMIN_ALLOWED_IPS` | — | — (offen) | Komma-separierte CIDRs/IPs, die auf **alle** `/api/v1/admin/*`-Endpunkte zugreifen dürfen, z. B. `10.0.0.0/8,192.168.1.0/24`. Eine nackte IP wird als Einzelhost gewertet (`/32`, IPv6 `/128`). Leer = keine Beschränkung aus dieser Variable. Wird **einmal beim Start** gelesen — eine Änderung wirkt erst nach Neustart der API. Zweiter, unabhängiger Mechanismus mit **derselben** Reichweite: die org-weite Allowlist in der Oberfläche (siehe „IP-Allowlist — Aussperr-Recovery" weiter unten). Beide ersetzen einander nicht; konfigurierte Listen müssen beide passiert werden. Wirksam nur mit korrekt gesetztem `VAKT_TRUSTED_PROXIES`. |
+| `VAKT_ADMIN_ALLOWED_IPS` | — | — (offen) | Komma-separierte CIDRs/IPs, die auf **alle** `/api/v1/admin/*`-Endpunkte zugreifen dürfen, z. B. `10.0.0.0/8,192.168.1.0/24`. Eine nackte IP wird als Einzelhost gewertet (`/32`, IPv6 `/128`). Leer = keine Beschränkung aus dieser Variable. Wird **einmal beim Start** gelesen — eine Änderung wirkt erst nach Neustart der API. Zweiter, unabhängiger Mechanismus mit **derselben** Reichweite: die org-weite Allowlist, die ein Admin über die API setzt (`PUT /api/v1/admin/org/ip-allowlist`; eine Oberfläche gibt es dafür noch nicht, siehe „IP-Allowlist — Aussperr-Recovery" weiter unten). Beide ersetzen einander nicht; konfigurierte Listen müssen beide passiert werden. Wirksam nur mit korrekt gesetztem `VAKT_TRUSTED_PROXIES`. |
 | `VAKT_SCIM_ALLOWED_IPS` | — | — (offen) | Komma-separierte CIDRs/IPs, die auf `/api/v1/scim/v2/*` zugreifen dürfen. Eine nackte IP wird als Einzelhost gewertet (`/32`, IPv6 `/128`). Leer = keine Beschränkung. SCIM traegt den vollen Nutzer-Lebenszyklus: `PATCH`/`DELETE /Users` sind Deprovisionierung und Rollenzuweisung. Die eigene Bearer-Auth ist fuer einen IdP-Push die richtige Authentifizierung, aber kein Netz-Guard — ein geleaktes SCIM-Token wirkt sonst von jeder Adresse. Hier gehoeren die Ausgangs-Bereiche des eigenen Identitaetsanbieters hinein (Entra ID und Okta veroeffentlichen ihre). Bewusst **nicht** `VAKT_ADMIN_ALLOWED_IPS`: Bueronetz und IdP-Rechenzentrum sind fast disjunkte Adressmengen, die Wiederverwendung wuerde die Admin-Oberflaeche aufmachen, um SCIM hereinzulassen. Ist die Variable gesetzt, laesst sich aber kein Eintrag lesen, ist SCIM **zu** — eine Liste aus Tippfehlern ist keine Erlaubnis. Wird **einmal beim Start** gelesen. Wirksam nur mit korrekt gesetztem `VAKT_TRUSTED_PROXIES`. |
-| `VAKT_CORS_ORIGINS` | **Prod: Ja** | `http://localhost,http://localhost:5173` | Komma-separierte Liste erlaubter Cross-Origin-Quellen, z. B. `https://vakt.meine-firma.de`. **In Produktion zwingend auf die echte Frontend-Domain setzen.** Der Wert `*` (alle Origins) wird zusammen mit Session-Cookies nur im Demo-Modus (`VAKT_DEMO=true`) akzeptiert — im Nicht-Demo-Modus **bricht der Start mit `*` bewusst ab** (Fail-Closed, S87-2). |
-| `VAKT_FORCE_SECURE_COOKIES` | — | `false` | Wenn `true`, tragen alle Session-/CSRF-Cookies das `Secure`-Attribut **unabhängig** von TLS/`X-Forwarded-Proto`. Empfehlung für Produktion hinter einem TLS-terminierenden Reverse-Proxy: `=true` — schützt als hartes Sicherheitsnetz gegen einen fehlkonfigurierten Proxy, der `X-Forwarded-Proto: https` nicht setzt (S87-5, CWE-614). |
-| `VAKT_DOMAIN` | — | `localhost` | Domain für den eingebauten **Caddy**-Frontdoor. Auf die öffentliche Domain setzen (z. B. `vakt.example.com`) → Caddy holt und erneuert automatisch ein Let's-Encrypt-Zertifikat (Ports **80+443** müssen aus dem Internet erreichbar sein). Default `localhost` = HTTPS mit lokal signiertem Cert (Tests). `:80` = nur HTTP (Betrieb hinter eigenem TLS-Terminator). Wird von Caddy/Compose gelesen, nicht vom Backend. |
-| `VAKT_RATELIMIT_IP_MAX` | — | `50` | Sekundäre IP-Sperre beim Login: wie viele Fehlversuche **von einer einzelnen IP** (egal welche Email) innerhalb von 15 Minuten erlaubt sind. Primäre Sperre ist pro (IP, Email)-Paar (Threshold 10). Erhöhen für Corporate-NAT-Umgebungen (viele Nutzer hinter einer IP), senken für strengere Absicherung. Gilt für `POST /api/v1/auth/login`. Unabhängig davon begrenzt ein festes Anfrage-Limit Login-Versuche auf 5/min je (IP, Email) und 30/min je IP (R1-KW-4, nicht konfigurierbar). |
+| `VAKT_CORS_ORIGINS` | **Prod: Ja** | `http://localhost,http://localhost:5173` | Komma-separierte Liste erlaubter Cross-Origin-Quellen, z. B. `https://vakt.meine-firma.de`. **In Produktion zwingend auf die echte Frontend-Domain setzen.** Der Wert `*` (alle Origins) wird zusammen mit Session-Cookies nur im Demo-Modus (`VAKT_DEMO=true`) akzeptiert — im Nicht-Demo-Modus **bricht der Start mit `*` bewusst ab** (Fail-Closed). |
+| `VAKT_FORCE_SECURE_COOKIES` | — | `false` | Wenn `true`, tragen alle Session-/CSRF-Cookies das `Secure`-Attribut **unabhängig** von TLS/`X-Forwarded-Proto`. Empfehlung für Produktion hinter einem TLS-terminierenden Reverse-Proxy: `=true` — schützt als hartes Sicherheitsnetz gegen einen fehlkonfigurierten Proxy, der `X-Forwarded-Proto: https` nicht setzt (CWE-614). |
+| `VAKT_DOMAIN` | — | `localhost` | Domain für den eingebauten **Caddy**-Frontdoor. Auf die öffentliche Domain setzen (z. B. `vakt.example.com`) → Caddy holt und erneuert automatisch ein Let's-Encrypt-Zertifikat (Ports **80+443** müssen aus dem Internet erreichbar sein). Default `localhost` = HTTPS mit einem Zertifikat von Caddys interner CA (nur für Tests auf dem Rechner selbst; die CA liegt im Container, der Browser warnt deshalb). `:80` = nur HTTP (Betrieb hinter eigenem TLS-Terminator). Wird von Caddy/Compose gelesen, nicht vom Backend. |
+| `VAKT_RATELIMIT_IP_MAX` | — | `50` | Sekundäre IP-Sperre beim Login: wie viele Fehlversuche **von einer einzelnen IP** (egal welche Email) innerhalb von 15 Minuten erlaubt sind. Primäre Sperre ist pro (IP, Email)-Paar (Threshold 10). Erhöhen für Corporate-NAT-Umgebungen (viele Nutzer hinter einer IP), senken für strengere Absicherung. Gilt für `POST /api/v1/auth/login`. Unabhängig davon begrenzt ein festes Anfrage-Limit Login-Versuche auf 5/min je (IP, Email) und 30/min je IP (nicht konfigurierbar). |
+| `VAKT_AUTH_FAIL_OPEN_ON_REDIS_OUTAGE` | — | `false` | Ist Redis nicht erreichbar, kann die Login-Sperre nicht geprüft werden. Standard: Login antwortet dann mit 503 (fail-closed), damit während eines Redis-Ausfalls niemand ungebremst Passwörter durchprobiert. `true` lässt Logins in diesem Fall ohne Sperrprüfung zu — eine bewusste, audit-relevante Abwägung. |
 | `VAKT_TRUSTED_PROXIES` | **Prod: Ja** | — (Compose-Stack: `172.16.0.0/12`) | Komma-separierte CIDR-Liste der Reverse-Proxies, deren `X-Forwarded-For`-Header die API glaubt. **Ohne diesen Wert läuft die API im Direct-IP-Modus**: hinter nginx/Caddy sehen dann alle IP-basierten Schutzmechanismen (Rate-Limits, sekundärer Login-Lockout, `VAKT_ADMIN_ALLOWED_IPS`) nur die Proxy-IP — ein einzelner Angreifer kann so den Login für alle Nutzer sperren. Das Root-`docker-compose.yml` setzt als Default das Docker-Bridge-Netz `172.16.0.0/12`; bei eigenem Proxy dessen IP/Netz eintragen. Nur die Proxy-Adressen eintragen, nie ganze öffentliche Netze (sonst werden XFF-Header spoofbar). |
 | `VAKT_AUDIT_SYSLOG_ADDR` | — | — (aus) | **Opt-in.** Ziel `host:port` eines kunden-eigenen Syslog-/SIEM-Servers, an den Audit-Log-Ereignisse (Login, Rollenwechsel, Offboarding, Export …) ausgeleitet werden. Leer = kein ausgehender Traffic. **Datenschutz:** Der Endpunkt wird vom Kunden konfiguriert (analog Outgoing-Webhooks/SMTP) — der Kunde trägt die Verantwortung für die Datenweitergabe. **Kein Norvik-Relay** — die Daten gehen direkt an deinen Server, nie über uns. Der Audit-Schreibpfad wird nie blockiert (asynchron, Drop-Zähler `vakt_audit_forward_dropped`). |
 | `VAKT_AUDIT_SYSLOG_PROTO` | — | `tcp` | Transport: `tcp` oder `tcp+tls` (TLS 1.2+). |
@@ -121,7 +121,7 @@ VAKT_CORS_ORIGINS=https://vakt.meine-firma.de
 VAKT_FORCE_SECURE_COOKIES=true            # Produktion hinter HTTPS-Proxy
 ```
 
-> **Wichtig:** Der Master-Key wird zur AES-256-GCM-Verschlüsselung aller Secrets (TOTP-Seeds, SMTP-Passwörter, Integrations- und Webhook-Secrets, API-Keys) verwendet. Wird der Key nach dem ersten Deployment geändert, sind alle verschlüsselten Daten dauerhaft unlesbar. Key sicher in einem Passwortmanager oder Vault aufbewahren, niemals in Git committen.
+> **Wichtig:** Der Master-Key wird zur AES-256-GCM-Verschlüsselung aller Secrets (TOTP-Seeds, SMTP- und LDAP-Passwörter, Integrations- und Webhook-Secrets, OIDC-Client-Secrets) verwendet. API-Keys werden nicht verschlüsselt, sondern nur als SHA-256-Hash gespeichert. Wird der Key nach dem ersten Deployment geändert, sind alle verschlüsselten Daten dauerhaft unlesbar. Key sicher in einem Passwortmanager oder Vault aufbewahren, niemals in Git committen.
 
 ---
 
@@ -132,10 +132,10 @@ VAKT_FORCE_SECURE_COOKIES=true            # Produktion hinter HTTPS-Proxy
 | `VAKT_API_PORT` | — | `8080` | Port, auf dem der API-Server innerhalb des Containers lauscht. |
 | `VAKT_INTERNAL_PORT` | — | `8081` | Interner Port für `/api/v1/internal/*`-Routen (z. B. Backup-Config). Niemals über den Reverse-Proxy exponieren — Docker-interner Zugriff (z. B. `backup-cron.sh`) via `VAKT_INTERNAL_API_URL`. |
 | `VAKT_INTERNAL_API_URL` | — | `http://api:8081` | URL des internen API-Ports (`api` ist der Dienstname in `docker-compose.yml`). Nur in `backup-cron.sh` relevant — überschreiben wenn das Skript außerhalb des Docker-Netzwerks läuft (z. B. Host-Cron). |
-| `APP_VERSION` | — | `0.1.0` | Versionsnummer. Wird im `/health`-Endpunkt zurückgegeben. |
+| `APP_VERSION` | — | `0.1.0` | Versionsnummer für `/health`, **nur bei selbst gebauten Images ohne eingebaute Version**. Die veröffentlichten Images tragen ihre Version fest im Programm; dort wird dieser Wert ignoriert. |
 | `VAKT_MODULES_ENABLED` | — | `vaktcomply` | Aus Kompatibilitätsgründen weiter gelesen. Vakt Comply ist das einzige Modul und immer aktiv; die früheren Module `vaktscan`, `vaktvault`, `vaktaware`, `vaktprivacy`, `vakthr` sind archiviert und lösen beim Start eine Warnung aus. Siehe [Archivierte Module](#archivierte-module). |
-| `AUTO_MIGRATE` | — | `false` | Wenn `true`, führt der API-Container beim Start automatisch ausstehende Datenbankmigrationen aus. |
-| `VAKT_DEMO` | — | `false` | Wenn `true`: Beispieldaten + öffentlich erreichbarer `/api/v1/demo/start`-Endpoint. **Nur für Test-/Demo-Umgebungen — niemals mit echten Compliance-Daten.** Schreibzugriffe sind dann auf eine Allowlist beschränkt (siehe [Demo-Modus](demo-mode.md)). Der Compose-Stack reicht den Wert an `api` und `worker` durch, aus `.env` oder aus der Shell (`VAKT_DEMO=true docker compose up -d`). |
+| `AUTO_MIGRATE` | — | `false` | Wenn `true`, führt der API-Container beim Start automatisch ausstehende Datenbankmigrationen aus. Im Docker-Compose-Stack nicht nötig: Dort migriert der `migrate`-Container bei jedem `docker compose up -d`, unabhängig von dieser Variable. |
+| `VAKT_DEMO` | — | `false` | Wenn `true`: Die Login-Seite bietet Demo-Anmelde-Buttons (`POST /api/v1/demo/login`); jeder Klick legt eine eigene Demo-Org mit Beispieldaten an. **Nur für Test-/Demo-Umgebungen — niemals mit echten Compliance-Daten.** Schreibzugriffe sind dann auf eine Allowlist beschränkt (siehe [Demo-Modus](demo-mode.md)). Der Compose-Stack reicht den Wert an `api` und `worker` durch, aus `.env` oder aus der Shell (`VAKT_DEMO=true docker compose up -d`). |
 | `VAKT_DEMO_MAX_ORGS` | — | `50` | Nur bei `VAKT_DEMO=true`: Höchstzahl gleichzeitig bestehender Demo-Orgs. Darüber antwortet `/demo/login` mit 503 „Demo gerade ausgelastet". |
 | `VAKT_DEMO_SESSION_HOURS` | — | `4` | Nur bei `VAKT_DEMO=true`: Lebensdauer einer Demo-Org in Stunden, danach werden Org, Konten und Uploads gelöscht. Höchstens 4 — die Login-Seite verspricht „nach 4 Stunden gelöscht"; größere Werte werden auf 4 gekappt. |
 | `VAKT_FRONTEND_URL` | — | `http://localhost:5173` | Öffentlich erreichbare URL des Frontends. Wird für E-Mail-Links in Benachrichtigungen und Policy-Akzeptanz-E-Mails verwendet. In Produktion auf die echte Domain setzen. |
@@ -148,18 +148,18 @@ VAKT_FORCE_SECURE_COOKIES=true            # Produktion hinter HTTPS-Proxy
 
 ```env
 VAKT_API_PORT=8080
-APP_VERSION=1.0.0
 VAKT_MODULES_ENABLED=vaktcomply
 AUTO_MIGRATE=false
 VAKT_FRONTEND_URL=https://vakt.meine-firma.de
 VAKT_UPLOAD_DIR=/data/uploads
 ```
 
-> **`VAKT_DEMO=true` nur für Test-/Demo-Umgebungen:** Aktiviert Beispieldaten und
-> einen öffentlich erreichbaren `/api/v1/demo/start`-Endpoint — **niemals** in
-> Produktion mit echten Compliance-Daten. Nach einer Demo-Installation für den
-> produktiven Einsatz: `VAKT_DEMO=false` setzen und ephemerale Demo-Orgs
-> (Slug-Muster `demo-*`) löschen.
+> **`VAKT_DEMO=true` nur für Test-/Demo-Umgebungen:** Jeder, der die Login-Seite
+> erreicht, kann sich ohne Passwort eine Demo-Org anlegen — **niemals** in
+> Produktion mit echten Compliance-Daten. Für den produktiven Einsatz eine leere
+> Datenbank verwenden: Demo-Orgs werden nur aufgeräumt, solange der Demo-Modus an
+> ist, und der Einrichtungsassistent `/setup` läuft nur ohne jede Organisation
+> (Details: [Demo-Modus](demo-mode.md#demo-modus-deaktivieren)).
 
 ---
 
@@ -169,13 +169,13 @@ SMTP wird für Benachrichtigungs-E-Mails und Policy-Akzeptanz-Links (Vakt Comply
 
 | Variable | Pflicht | Standard | Beschreibung |
 |----------|---------|----------|--------------|
-| `VAKT_SMTP_HOST` | — | `localhost` | Hostname des SMTP-Servers. |
-| `VAKT_SMTP_PORT` | — | `1025` | SMTP-Port. `1025` für Mailpit (Entwicklung), `587` für STARTTLS, `465` für SSL/TLS. |
+| `VAKT_SMTP_HOST` | — | `localhost` | Hostname des SMTP-Servers. Der Standard ist nur ein Platzhalter: Der Docker-Compose-Stack enthält keinen Mailserver. |
+| `VAKT_SMTP_PORT` | — | `1025` | SMTP-Port. `587` für STARTTLS, `465` für SSL/TLS. `1025` ist der Port des Test-Mailservers Mailpit, der nur in der Entwicklungsumgebung (`docker-compose.dev.yml`) läuft. |
 | `VAKT_SMTP_USER` | — | — | SMTP-Benutzername. Erforderlich für Port 587/465. |
 | `VAKT_SMTP_PASS` | — | — | SMTP-Passwort. Erforderlich für Port 587/465. |
 | `VAKT_SMTP_FROM` | — | `noreply@vakt.local` | Absenderadresse für alle E-Mails. Muss eine gültige Adresse sein, die der SMTP-Server akzeptiert. |
 
-**Beispiel Entwicklung (Mailpit):**
+**Beispiel Entwicklung (Mailpit aus `docker-compose.dev.yml`):**
 
 ```env
 VAKT_SMTP_HOST=localhost
@@ -189,7 +189,7 @@ VAKT_SMTP_FROM=vakt@beispiel.de
 VAKT_SMTP_HOST=smtp.mein-anbieter.de
 VAKT_SMTP_PORT=587
 VAKT_SMTP_USER=vakt@meine-firma.de
-VAKT_SMTP_PASS=sicheres-passwort
+VAKT_SMTP_PASS=<smtp-passwort>
 VAKT_SMTP_FROM=vakt@meine-firma.de
 ```
 
@@ -201,7 +201,7 @@ Vakt enthält einen integrierten KI-Compliance-Berater, der lokal via Ollama lä
 
 Der KI-Berater hat in keiner Edition eine Mengengrenze (seit 2026-12-06; vorher 25 Anfragen im Monat in Community). Den Server schützen das Rate-Limit je Minute und die optionale Tages-Token-Quote unten.
 
-> **Datenschutz bei externer KI:** Nur der Standard (lokales Ollama) hält alle Daten auf deinem Server. Zeigt `VAKT_AI_BASE_URL` auf einen externen Anbieter (z. B. Mistral, OpenAI), sendet Vakt die Inhalte der KI-Anfragen dorthin — Kontrollen, Risiken, Vorfälle und deine Fragen. Dafür brauchst du einen AVV mit dem Anbieter (DSGVO Art. 28), bei Anbietern außerhalb der EU zusätzlich Maßnahmen für die Drittlandübermittlung. Vakt warnt dabei nicht von selbst; die Entscheidung liegt bei dir.
+> **Datenschutz bei externer KI:** Nur der Standard (lokales Ollama) hält alle Daten auf deinem Server. Zeigt `VAKT_AI_BASE_URL` auf einen externen Anbieter (z. B. Mistral, OpenAI), sendet Vakt die Inhalte der KI-Anfragen dorthin — Kontrollen, Risiken, Vorfälle und deine Fragen. Dafür brauchst du einen AVV mit dem Anbieter (DSGVO Art. 28), bei Anbietern außerhalb der EU zusätzlich Maßnahmen für die Drittlandübermittlung. In der Oberfläche markiert Vakt Antworten eines externen Anbieters nur mit einem „Cloud"-Hinweis; eine Rückfrage vor dem Senden gibt es nicht. Die Entscheidung liegt bei dir.
 
 | Variable | Pflicht | Standard | Beschreibung |
 |----------|---------|----------|--------------|
@@ -267,7 +267,7 @@ Admins können die Update-Prüfung auch zur Laufzeit unter **Einstellungen → U
 | Variable | Pflicht | Standard | Beschreibung |
 |----------|---------|----------|--------------|
 | `VAKT_METRICS_DISABLED` | — | `false` | Wenn `true`, wird der Prometheus-`/metrics`-Endpunkt deaktiviert. |
-| `VAKT_PPROF_ENABLED` | — | `false` | Wenn `true`, wird ein Go-pprof-Server auf `127.0.0.1:6060` gestartet (nur für Diagnose, nie im Internet exponieren). Siehe [pprof-Anleitung](../operations/runbook.md#pprof). |
+| `VAKT_PPROF_ENABLED` | — | `false` | Wenn `true`, wird ein Go-pprof-Server auf `127.0.0.1:6060` gestartet — im `api`-Container, also weder vom Host noch aus dem Netz erreichbar. Nur für Diagnose; nie im Internet exponieren. |
 | `VAKT_AUDIT_RETENTION_YEARS` | — | `6` | Aufbewahrung der `audit_log`-Jahres-Partitionen. Ein monatlicher Worker-Job legt kommende Partitionen an und droppt Partitionen, die älter als dieser Wert sind. `0` = nichts droppen (Vorab-Anlage läuft weiter). |
 | `VAKT_LOG_LEVEL` | — | `info` | Globales Log-Level (`trace`, `debug`, `info`, `warn`, `error`). Ungültige Werte fallen auf `info` zurück. |
 | `VAKT_SLO_UPTIME` | — | `99.9` | Ziel-Verfügbarkeit (%) für die Fehlerbudget-Berechnung. |
@@ -277,28 +277,34 @@ Admins können die Update-Prüfung auch zur Laufzeit unter **Einstellungen → U
 
 ## Benutzerverwaltung & Rollen
 
-Vakt unterscheidet zwischen der kostenlosen **Community Edition** mit vier festen Rollen und der **Pro**-Edition mit granularen Modul-Berechtigungen.
+Vakt unterscheidet zwischen der kostenlosen **Community Edition** mit fünf festen Rollen und der **Pro**-Edition mit granularen Modul-Berechtigungen.
 
 ### Community-Rollen
 
-| Rolle | Rechte |
+| Rolle (Name in der Oberfläche / API) | Rechte |
 |-------|--------|
-| **Admin** | Vollzugriff — Benutzer verwalten, Module konfigurieren |
-| **Analyst** | Lesen + Schreiben in allen Modulen |
-| **Viewer** | Nur lesen — alle Module |
-| **Auditor** | Nur lesen + Audit-Bericht exportieren |
+| **Administrator** (`Admin`) | Darf alles, auch Einstellungen, Team und Lizenz verwalten |
+| **Bearbeiter** (`SecurityAnalyst`) | Liest und bearbeitet Risiken, Kontrollen, Richtlinien und Nachweise |
+| **Leser** (`Viewer`) | Sieht alles, ändert nichts |
+| **Externer Prüfer** (`AuditorReadOnly`) | Nur lesen, für externe Prüfer, die das ISMS begutachten |
+| **Interner Auditor** (`InternalAuditor`) | Schließt Audits ab und genehmigt Management-Reviews (Funktionstrennung) |
 
 ### Pro: Granulare Modul-Berechtigungen
 
 Mit einer Pro-Lizenz können Benutzerrechte zusätzlich auf einzelne Module eingeschränkt werden. Jeder Benutzer erhält pro Modul (heute nur Vakt Comply) eine separate `can_read`- und `can_write`-Berechtigung.
 
-**Verwaltung:** Einstellungen → Benutzerverwaltung → Shield-Icon neben dem jeweiligen Benutzer.
+**Verwaltung:** Einstellungen → Team → Shield-Icon neben dem jeweiligen Benutzer.
 
 ---
 
 ## OIDC / SAML Single Sign-On (optional)
 
-SSO wird über [Casdoor](https://casdoor.org) als OIDC/SAML-Proxy unterstützt. Damit können Azure AD, Okta, Keycloak und Google Workspace eingebunden werden.
+SSO ist eine Pro-Funktion. Es gibt zwei Wege:
+
+- **OIDC** läuft über [Casdoor](https://casdoor.org) als Vermittler; dafür sind die Variablen unten nötig. Über Casdoor lassen sich Azure AD, Okta, Keycloak und Google Workspace einbinden.
+- **SAML 2.0** kann Vakt direkt mit dem Identitätsanbieter sprechen. Ein Admin richtet das je Organisation unter **Einstellungen → Zugriff & SSO** ein; dafür braucht es kein Casdoor und keine Env-Variable. Ohne diese Einrichtung läuft SAML ebenfalls über Casdoor.
+
+> Hinweis (2026-12-20): Auf derselben Seite lässt sich auch eine OIDC-Konfiguration je Organisation speichern. Der Login nutzt sie derzeit nicht — OIDC-Anmeldungen laufen immer über die Casdoor-Variablen unten.
 
 | Variable | Pflicht | Standard | Beschreibung |
 |----------|---------|----------|--------------|
@@ -335,7 +341,7 @@ Vakt kann Benutzerkonten aus einem LDAP/AD synchronisieren.
 ```env
 VAKT_LDAP_URL=ldap://dc.meine-firma.local:389
 VAKT_LDAP_BIND_DN=CN=vakt-service,OU=ServiceAccounts,DC=meine-firma,DC=local
-VAKT_LDAP_BIND_PASS=geheimes-passwort
+VAKT_LDAP_BIND_PASS=<passwort-des-service-accounts>
 VAKT_LDAP_BASE_DN=OU=Users,DC=meine-firma,DC=local
 VAKT_LDAP_USER_FILTER=(objectClass=person)
 VAKT_LDAP_GROUP_FILTER=(objectClass=group)
@@ -355,7 +361,7 @@ Self-Hosted-Instanzen laufen standardmäßig als **Community Edition** (kostenlo
 | `VAKT_LICENSE_TOKEN` | — | — | Nur für ältere Keys ohne eingebetteten Erneuerungs-Token: Renewal-Token aus der Kauf-E-Mail als Rückfall. Neue Keys tragen den Token selbst — dann leer lassen. |
 | `VAKT_LICENSE_REFRESH_URL` | — | `https://api.norvikops.de` | Überschreibt den Renewal-Endpunkt (nur für Air-Gap-/Eigenbetrieb des Lizenzservers nötig — normalerweise leer lassen). |
 | `VAKT_PORTAL_BASE_URL` | — | `https://lizenz.norvikops.de` | **Nur für den Norvik-eigenen Billing-Dienst.** Basis-URL des Lizenzportals, in dem ein Kunde (typisch ein MSP) seine gekauften Plätze sieht und Schlüssel für Endkunden ausstellt. Gehört **nicht** in eine Kunden-Konfiguration. |
-| `VAKT_BILLING_METRICS_PORT` | — | `9099` | **Nur für den Norvik-eigenen Billing-Dienst.** Port des Prometheus-Endpunkts (`/metrics`). Wird per Compose auf `127.0.0.1` des Hosts gemappt — Zabbix zieht ihn von dort, aus dem Internet ist er nicht erreichbar. Gehört **nicht** in eine Kunden-Konfiguration. |
+| `VAKT_BILLING_METRICS_PORT` | — | `9099` | **Nur für den Norvik-eigenen Billing-Dienst.** Port des Prometheus-Endpunkts (`/metrics`). Wird per Compose nur auf `127.0.0.1` des Hosts gemappt, aus dem Internet ist er nicht erreichbar. Gehört **nicht** in eine Kunden-Konfiguration. |
 
 > ### Wie die Pro-Lizenz sich erneuert — und was dabei übertragen wird
 >
@@ -421,80 +427,41 @@ die Variablen nicht mehr (seit dem Release nach v0.45.0), eine gesetzte Variable
 
 > **Hinweis:** Die Variablen `VAKT_LICENSE_PRIVATE_KEY` / `VAKT_LICENSE_PRIVATE_KEY_FILE`, `VAKT_LEXWARE_API_KEY`, `VAKT_BILLING_BASE_URL`, `VAKT_BILLING_NOTIFY_EMAIL`, `VAKT_BILLING_CORS_ORIGINS`, `VAKT_BILLING_SMALL_BUSINESS`, `VAKT_BILLING_VAT_ID`, `VAKT_PORTAL_BASE_URL` sowie `VAKT_BILLING_ADMIN_MODE` / `VAKT_BILLING_ADMIN_PORT` / `VAKT_BILLING_ADMIN_CF_TEAM` / `VAKT_BILLING_ADMIN_CF_AUD` sind ausschließlich für den Norvik-eigenen Billing-Dienst — sie gehören **nicht** in die Kunden-Konfiguration.
 
-### Signaturschlüssel des Billing-Dienstes (nur Norvik)
-
-| Variable | Bedeutung |
-|---|---|
-| `VAKT_LICENSE_PRIVATE_KEY_FILE` | Absoluter Pfad auf eine Datei mit dem ECDSA-Signaturschlüssel (PEM). **Bevorzugt:** Eine Umgebungsvariable steht in `docker inspect` und in der Container-Konfiguration auf dem Host, eine Datei nicht. |
-| `VAKT_LICENSE_PRIVATE_KEY` | Der Schlüssel direkt als Wert (PEM, Zeilenumbrüche als `\n` erlaubt). Nur noch aus Rückwärtskompatibilität. |
-
-Sind beide gesetzt, startet der Dienst nicht — wer die Datei einrichtet, soll die Variable entfernen. Ist keine
-gesetzt, startet `vakt-billing` nicht und `vakt-admin license-issue` bricht ab; API und Worker brauchen den
-Schlüssel nicht. Beim Start prüft `vakt-billing` außerdem, dass der Schlüssel zum Public Key im Release passt —
-ein falscher Schlüssel würde Lizenzen signieren, die keine Instanz annimmt.
-
-### Cross-Origin-Freigabe des Bestellformulars (nur Norvik)
-
-| Variable | Default | Bedeutung |
-|---|---|---|
-| `VAKT_BILLING_CORS_ORIGINS` | leer | Komma-getrennte Liste der Ursprünge, die das Bestellformular aus einem Browser absenden dürfen, z. B. `https://vakt.norvikops.de`. Der Produktionswert steht im Compose des Billing-Hosts, **nicht** im Go-Code (der Pfad gehoert zur Norvik-Infrastruktur und ist deshalb hier nicht genannt). |
-
-Marketing-Seite und Billing-API liegen auf verschiedenen Hosts. Der Browser fragt deshalb vor jeder Bestellung mit einer Preflight-Anfrage nach, ob er sie überhaupt abschicken darf — und verwirft sie, wenn die Antwort den eigenen Ursprung nicht nennt. Genau das ist bis zum 2026-08-07 passiert: **jede** über das Formular abgeschickte Bestellung scheiterte im Browser, und zwar so, dass es wie ein Fehler beim Interessenten aussah. Auf unserer Seite entstand dabei keine einzige Logzeile, weil die Anfrage den Handler nie erreichte.
-
-Drei Eigenschaften dieser Einstellung, die man kennen muss:
-
-- **Nur ein Endpunkt nutzt sie**: `POST /api/v1/billing/quote-request` samt zugehörigem `OPTIONS`. Der Freigabe-Link aus der Mail ist eine gewöhnliche Seitennavigation und kennt kein CORS, Lexware-Webhook und Lizenzerneuerung sind Server-zu-Server ohne Browser, und das Kundenportal liefert Seite und Formular unter demselben Host aus.
-- **Leer heißt: niemand kann bestellen.** Der Dienst startet trotzdem — Lizenzerneuerung, Webhook und Portal hängen nicht daran — und protokolliert den Zustand beim Start als Fehler. Jeder abgelehnte Ursprung erhöht zusätzlich den Zähler `vakt_billing_cors_rejected_total` am Metrik-Endpunkt. Ohne ihn wäre ein falsch gesetzter Wert von außen unsichtbar, denn eine im Browser geblockte Bestellung hinterlässt bei uns sonst keine Spur.
-- **`*` wird abgelehnt und der Dienst startet dann nicht.** Dieser Prozess signiert Lizenzschlüssel; eine Pauschalfreigabe darf man nicht versehentlich ausliefern.
-
-Cookies werden bewusst **nicht** erlaubt (`Access-Control-Allow-Credentials` bleibt ungesetzt): Das Formular schickt keine, und der Billing-Dienst kennt überhaupt keine Sitzungscookies — Freigabe-Link und Kundenportal weisen sich über ein Token im Pfad aus.
-
-### Umsatzsteuer im Billing-Dienst (nur Norvik)
-
-| Variable | Default | Bedeutung |
-|---|---|---|
-| `VAKT_BILLING_SMALL_BUSINESS` | `true` | `true` = § 19 UStG: jede Rechnung geht als `vatfree` raus, ohne Fallunterscheidung nach Land. `false` = Regelbesteuerung: das Land des Kunden entscheidet (Inland 19 %, EU-Ausland Reverse Charge, Drittland nicht steuerbar). |
-| `VAKT_BILLING_VAT_ID` | leer | Die **eigene** USt-IdNr. Pflichtangabe auf jeder Reverse-Charge-Rechnung an EU-Ausland. Leer = EU-Auslandsverkauf wird abgelehnt (Inlandsverkauf läuft weiter). Auf der Norvik-Produktion seit 2026-11-18 gesetzt (`DE315037332`, VIES-bestätigt). |
-
-Zwei Dinge, die man dazu wissen muss:
-
-**Der Wert von `VAKT_BILLING_SMALL_BUSINESS` muss zu dem passen, wie Lexware den Mandanten führt.** Live geprüft am 2026-07-19: Ein als Kleinunternehmer geführter Mandant lehnt **jeden** anderen `taxType` mit HTTP 406 ab. Ein einseitiges Umlegen erzeugt also keine falschen Rechnungen, sondern **gar keine** — jede Freigabe scheitert. `VerifyTaxStatus()` gleicht beides beim Start ab und protokolliert eine Abweichung.
-
-**Der Default ist mit Absicht `true`.** Ein fehlendes oder vertipptes Flag darf nie zur Regelbesteuerung führen: Der teure Fehler liegt in der anderen Richtung — Umsatzsteuer, die geschuldet, aber nicht ausgewiesen wird (§ 14c UStG), fällt weder durch einen Fehler noch durch ein Log auf.
-
-Die Zuordnung Land → Steuerbehandlung steht vollständig in `backend/internal/billing/lexware/tax.go` — eine reine Funktion, damit `taxType` und Steuersatz nie getrennt voneinander gesetzt werden können.
 
 ---
 
 ## Vollständige .env-Vorlage
 
-```env
-# ── Pflichtfelder ──────────────────────────────────────────────────────────────
-VAKT_DB_URL=postgres://vakt:passwort@postgres:5432/vakt?sslmode=disable
-VAKT_REDIS_URL=redis://redis:6379
-VAKT_SECRET_KEY=<openssl rand -hex 32>
+Für den Docker-Compose-Stack. Die Werte in spitzen Klammern ersetzt du durch eigene;
+`scripts/install.sh` erzeugt die drei Geheimnisse selbst, wenn du von `.env.example` ausgehst.
+`VAKT_DB_URL` und `VAKT_REDIS_URL` fehlen hier mit Absicht: Compose setzt beide Verbindungen
+selbst (siehe [Datenbank](#datenbank) und [Redis](#redis)).
 
-# ── Datenbank-Container ────────────────────────────────────────────────────────
+```env
+# ── Pflichtfelder (Docker Compose bricht ohne sie ab) ─────────────────────────
+VAKT_SECRET_KEY=<ausgabe-von-openssl-rand-hex-32>
 POSTGRES_PASSWORD=<dein-db-passwort>
+REDIS_PASSWORD=<dein-redis-passwort>
+
+# ── Adresse ───────────────────────────────────────────────────────────────────
+VAKT_DOMAIN=vakt.meine-firma.de
+VAKT_FRONTEND_URL=https://vakt.meine-firma.de
+VAKT_CORS_ORIGINS=https://vakt.meine-firma.de
+VAKT_FORCE_SECURE_COOKIES=true
 
 # ── Anwendung ──────────────────────────────────────────────────────────────────
-VAKT_API_PORT=8080
-APP_VERSION=1.0.0
 VAKT_MODULES_ENABLED=vaktcomply
-AUTO_MIGRATE=false
-VAKT_FRONTEND_URL=https://vakt.meine-firma.de
-VAKT_UPLOAD_DIR=/data/uploads
 # VAKT_UPDATE_CHECK=false   # opt-in: täglicher Check auf neue Versionen via GitHub API
 
 # ── SMTP ────────────────────────────────────────────────────────────────────────
 VAKT_SMTP_HOST=smtp.meine-firma.de
 VAKT_SMTP_PORT=587
 VAKT_SMTP_USER=vakt@meine-firma.de
-VAKT_SMTP_PASS=
+VAKT_SMTP_PASS=<smtp-passwort>
 VAKT_SMTP_FROM=vakt@meine-firma.de
 
-# ── KI-Berater (Ollama lokal, kein GPU nötig) ──────────────────────────────────
-VAKT_AI_PROVIDER=openai
+# ── KI-Berater (Ollama lokal, keine GPU nötig) ─────────────────────────────────
+VAKT_AI_PROVIDER=ollama
 VAKT_AI_BASE_URL=http://ollama:11434/v1
 VAKT_AI_API_KEY=
 VAKT_AI_MODEL=qwen2.5:7b
@@ -527,10 +494,10 @@ Die folgenden Integrationen werden **pro Organisation** in der Vakt-Oberfläche 
 
 | Integration | Edition | Setup |
 |-------------|---------|-------|
-| **SAML 2.0 Direct SP** | Pro | Admin → SSO → SAML → IdP-Metadaten hochladen |
+| **SAML 2.0 Direct SP** | Pro | Einstellungen → Zugriff & SSO → SAML → IdP-Metadaten eintragen |
 | **OIDC via Casdoor** | Pro | `CASDOOR_*`-Vars (siehe oben) |
-| **SCIM 2.0 Provisioning** | Pro | Admin → SSO → SCIM → Token generieren |
-| **SIEM-Forwarder** (Splunk, Elastic, Webhook) | Pro | Admin → Integrationen → SIEM → Adapter + Endpoint konfigurieren |
+| **SCIM 2.0 Provisioning** | Pro | Noch ohne Oberfläche: Token per API anlegen (`POST /api/v1/admin/scim/tokens`, Admin-Rolle) |
+| **SIEM-Forwarder** (Splunk, Elastic, Webhook) | Pro | Einstellungen → Integrationen → SIEM → Adapter + Endpoint konfigurieren |
 | **IP-Allowlist für Admin-Endpunkte** | Community | Noch ohne Oberfläche: `PUT /api/v1/admin/org/ip-allowlist` (Admin-Rolle) oder instanzweit `VAKT_ADMIN_ALLOWED_IPS` |
 | **MFA für sensible Aktionen** | Community | Einstellungen → Organisation → „Sensible Aktionen mit 2FA bestätigen" (Admin-Rolle) |
 
@@ -538,42 +505,30 @@ Die folgenden Integrationen werden **pro Organisation** in der Vakt-Oberfläche 
 > Community. Vorher verlangten die zwei Schalter eine Pro-Lizenz; die Durchsetzung hing nie an
 > einer Lizenz. Die Überschrift „Pro-Integrationen" gilt für die übrigen Zeilen.
 
-> **IP-Allowlist — Aussperr-Recovery (S131-C2/R-H17):** Die org-weite Admin-IP-Allowlist
+> **IP-Allowlist — Aussperr-Recovery:** Die org-weite Admin-IP-Allowlist
 > (DB-Spalte `admin_ip_allowlist`) wird auf allen `/admin`-Routen durchgesetzt. Das Speichern
 > lehnt eine Allowlist ab, die die **aktuelle** IP des Admins ausschließt (`ADMIN_ALLOWLIST_SELF_LOCKOUT`).
 > Sperrt sich ein Admin trotzdem aus (z. B. weil sich die IP später ändert), gibt es **keinen
-> In-Product-Weg zurück** — Recovery nur direkt in der DB:
+> In-Product-Weg zurück** — Recovery nur direkt in der DB. **Vorher ein Backup ziehen**
+> (`scripts/backup.sh`); der Befehl löscht nur die Allowlist dieser einen Organisation:
 > `UPDATE organizations SET admin_ip_allowlist = NULL WHERE id = '<org-uuid>';`.
 > Voraussetzung, dass die Allowlist real greift: korrekt gesetzte `VAKT_TRUSTED_PROXIES` (sonst
-> sieht die API hinter dem Proxy nur die Proxy-IP). **Bewusste Grenze:** Admin-rollen-Routen auf
-> Nicht-`/admin`-Pfaden (`/trust-center/*`, `/integrations/*`) sind — wie bei `VAKT_ADMIN_ALLOWED_IPS` —
-> nicht IP-beschränkt.
+> sieht die API hinter dem Proxy nur die Proxy-IP).
 >
 > **Zwei Mechanismen, dieselbe Reichweite — und diese Reichweite ist `/admin`, nicht „alles, was
-> Admin-Rechte braucht" (Codeaudit v5b, R1-10-V01):** Die org-weite Allowlist (hier) und die
-> instanzweite `VAKT_ADMIN_ALLOWED_IPS` sind unabhängig voneinander und decken beide **alle**
-> `/admin`-Routen — aber **keine** der Admin-Routen außerhalb dieses Pfad-Präfixes. Gemessen am
-> echten Router (2026-07-29, nur GET-Routen, jede Anfrage einzeln abgeschickt): **80** Routen
-> außerhalb `/admin` weisen einen Viewer aus Rollengründen ab, **45** davon auch einen
-> SecurityAnalyst, sind also echt Admin-only — **40** unter `/integrations`, dazu `/auditor` (2)
-> sowie je eine unter `/vaktcomply`, `/vaktvault` und `/settings`; Schreibrouten sind darin nicht
-> gezählt, die echte Zahl liegt also höher. Wer eine Allowlist setzt, schützt damit die
-> Admin-**Oberfläche**, nicht jede Funktion, die Admin-Rechte verlangt.
-> Bis zum Fix galt selbst die `/admin`-Deckung nur für die org-weite Variante: die
-> Env-Variante hing an einzelnen `/admin`-Untergruppen und ließ **11 von 59** Routen durch —
-> darunter Rollenwechsel, MFA-Break-Glass und den Admin-Passwort-Reset-Token. Wer sich allein auf
-> die Env-Variable verließ, hielt Endpunkte für geschützt, die es nicht waren. Beide hängen jetzt
-> an **einem** Punkt und teilen dieselbe Pfad-Bedingung; ein Deckungstest
-> (`backend/cmd/api/admin_ip_allowlist_coverage_test.go`) fordert die Invariante für jede Route
-> ein, statt eine Liste zu pflegen. Unterschied bleibt nur in der Bedienung: die Env-Variable gilt
-> instanzweit und braucht einen Neustart, die org-weite Liste wirkt sofort und nur für ihre
-> Organisation.
+> Admin-Rechte braucht":** Die org-weite Allowlist (hier) und die instanzweite
+> `VAKT_ADMIN_ALLOWED_IPS` sind unabhängig voneinander und decken beide **alle** `/admin`-Routen —
+> aber **keine** Admin-Route außerhalb dieses Pfad-Präfixes, etwa unter `/integrations`,
+> `/trust-center` oder `/auditor`. Wer eine Allowlist setzt, schützt damit die
+> Admin-**Oberfläche**, nicht jede Funktion, die Admin-Rechte verlangt. Unterschied bleibt nur in
+> der Bedienung: die Env-Variable gilt instanzweit und braucht einen Neustart, die org-weite Liste
+> wirkt sofort und nur für ihre Organisation.
 
 Ausführliche Setup-Anleitungen: `docs/wiki/enterprise-sso.md`
 
 ---
 
-## Automatische Backups (S89-4)
+## Automatische Backups
 
 Vakt liefert signierte, verschlüsselte Backups (`scripts/backup.sh`) plus einen
 Automations-Wrapper (`scripts/backup-cron.sh`): **erstellen → verifizieren →
@@ -683,7 +638,13 @@ Der opt-in `backup`-Service läuft `backup-cron.sh` auf `VAKT_BACKUP_SCHEDULE`.
 
 ### AUTO_MIGRATE nur kontrolliert einsetzen
 
-`AUTO_MIGRATE=true` ist praktisch für einfache Setups. In Produktionsumgebungen mit kritischen Daten empfiehlt sich:
+Im Docker-Compose-Stack spielt `AUTO_MIGRATE` keine Rolle: Der `migrate`-Container führt bei
+jedem `docker compose up -d` ausstehende Migrationen aus, bevor `api` und `worker` starten.
+Deshalb vor jedem Update ein Backup anlegen — `scripts/update.sh` erledigt das selbst (siehe
+[UPGRADE.md](../UPGRADE.md)).
+
+`AUTO_MIGRATE=true` betrifft nur Installationen ohne diesen Container (eigener Betrieb des
+API-Binarys). Dort empfiehlt sich bei kritischen Daten:
 
 1. Backup anlegen
 2. Migration manuell prüfen und ausführen
@@ -705,8 +666,9 @@ nicht mehr Teil des Produkts.
   in der Warteschlange lagen, verwirft der Worker mit einer Logzeile.
 - **Alte Asset-Pfade:** `/vaktscan/assets` funktioniert als Alias des Asset-Inventars weiter; alte
   Lesezeichen in der Oberfläche leiten auf `/vaktcomply/assets` um.
-- **Verschlüsselte Altdaten:** `cmd/rotate-key` verschlüsselt die Vault-Tabellen beim
-  Schlüsselwechsel weiter mit, damit sie lesbar bleiben.
+- **Verschlüsselte Altdaten:** Die Daten des früheren Vault bleiben mit dem `VAKT_SECRET_KEY`
+  verschlüsselt. Ein Werkzeug zum Wechsel des Master-Keys enthält das öffentliche Repository
+  nicht; der Key bleibt deshalb dauerhaft derselbe.
 
 ---
 
@@ -722,10 +684,14 @@ Vakt verschlüsselt sensible Zugangsdaten auf Anwendungsebene mit dem `VAKT_SECR
 | Datenkategorie | Speicherort | Verschlüsselung |
 |---|---|---|
 | TOTP-Seeds (2FA) | `totp_secrets.secret` | AES-256-GCM |
-| Altdaten des archivierten Vakt Vault | `so_secrets.encrypted_value` | AES-256-GCM (bleibt beim Schlüsselwechsel lesbar) |
-| SMTP-Passwörter und Integration-Credentials | `integration_credentials.*` | AES-256-GCM |
+| SMTP-, LDAP- und Backup-Zugangsdaten je Organisation | `organizations.smtp_pass_enc`, `ldap_bind_pass_enc`, `backup_passphrase_enc`, `backup_dest_config_enc`, `backup_notify_webhook_enc` | AES-256-GCM |
+| Zugangsdaten von Integrationen | `cloud_integrations.config` (geheime Felder), `integrations_github.access_token` | AES-256-GCM |
 | Webhook-Signing-Secrets | `webhooks.secret` | AES-256-GCM |
-| OIDC-/SAML-Client-Secrets | `sso_configs.*` | AES-256-GCM |
+| Benachrichtigungskanäle (Slack/Teams) | `notification_channels.url_encrypted`, `hmac_secret_encrypted` | AES-256-GCM |
+| OIDC-Client-Secret, privater SAML-Schlüssel | `org_oidc_configs.client_secret_enc`, `org_saml_configs.key_pem` | AES-256-GCM |
+| Altdaten des archivierten Vakt Vault | `so_secrets.encrypted_value` | AES-256-GCM |
+
+API-Keys werden nicht verschlüsselt, sondern nur als SHA-256-Hash gespeichert; Passwörter als Bcrypt-Hash.
 
 ### Was bewusst im Klartext gespeichert ist
 
@@ -749,7 +715,7 @@ muss der Betreiber auf Infrastrukturebene absichern:
 | Maßnahme | Umsetzung |
 |---|---|
 | **Disk-Encryption** für den PostgreSQL-Volume-Pfad | LUKS (Linux), BitLocker (Windows), verschlüsselte EBS-Volumes (AWS), Persistent-Disk-Encryption (GCP/Azure) |
-| **Backup-Verschlüsselung** | `backup.sh` erzeugt SQL-Dump — GPG-Verschlüsselung vor Ablage in externem Speicher empfohlen |
+| **Backup-Aufbewahrung** | `backup.sh` verschlüsselt jedes Archiv selbst mit GPG (Passphrase) und signiert es. Passphrase und Archiv getrennt aufbewahren; Archive zusätzlich außerhalb des Servers lagern |
 | **Netzwerk-Isolation** | PostgreSQL-Port nur im internen Docker-Netzwerk; nie nach außen exponieren |
 | **Zugriffsprotokoll PostgreSQL** | `log_connections = on`, `log_disconnections = on` in PostgreSQL-Config |
 

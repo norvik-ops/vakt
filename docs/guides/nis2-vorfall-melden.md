@@ -37,8 +37,10 @@ Fristen und Meldungen als Freitext am Vorfall.
 
 ## Schritt 2 — Meldepflicht beurteilen
 
-1. Nutzen Sie den **NIS2-Assistenten** (`/vaktcomply/nis2-assistant`), um zu prüfen, ob
-   Ihr Sektor und die Schwere des Vorfalls eine Meldepflicht auslösen.
+1. Nutzen Sie den **NIS2-Registrierungsassistenten** (`/vaktcomply/nis2-assistant`), um zu
+   prüfen, ob Ihr Unternehmen nach Sektor und Größe überhaupt unter NIS2 fällt. Ob der einzelne
+   Vorfall erheblich und damit meldepflichtig ist, bewertet der Assistent nicht — das
+   entscheiden Sie.
 2. **(Pro)** Ist der Vorfall meldepflichtig, zeigt das Vorfall-Detail die drei Fristen
    (T+24h / T+72h / T+30d) mit Countdown.
 
@@ -48,8 +50,9 @@ Fristen und Meldungen als Freitext am Vorfall.
    (in DE i. d. R. das BSI über die Meldeplattform).
 2. **(Pro)** Dokumentieren Sie je Stufe (Frühwarnung / Vorfallmeldung / Abschlussmeldung) den
    gemeldeten Inhalt und das Meldedatum am Vorfall.
-3. Verknüpfen Sie ergriffene **Maßnahmen/CAPAs** — daraus entsteht automatisch der
-   Abschlussbericht-Entwurf.
+3. Verknüpfen Sie ergriffene **Maßnahmen/CAPAs** mit dem Vorfall.
+4. **(Pro)** Je Meldestufe (24 h, 72 h, 30 Tage) erzeugt Vakt einen Entwurf des Meldeformulars
+   aus den erfassten Vorfalldaten. Prüfen und ergänzen Sie ihn, bevor Sie ihn einreichen.
 
 ## Schritt 4 — Verknüpfung zum Datenschutz (falls PII betroffen)
 

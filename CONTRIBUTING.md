@@ -17,7 +17,7 @@ Conventional Commits sind keine Pflicht, aber empfohlen. Beispiele aus der jüng
 
 - `fix(auth): /auth/login Response enthält user-Objekt`
 - `fix(api): /health gibt demo, sso_enabled, version zurück`
-- `feat(s13): SSRF-Guard für VAKT_AI_BASE_URL`
+- `feat(ai): SSRF-Guard für VAKT_AI_BASE_URL`
 
 Subject ≤ 72 Zeichen, optional ein Body mit dem **Warum**. Das **Was** steht im Diff — schreib in den Body, was ein zukünftiger Maintainer in 6 Monaten wissen muss, das aus dem Code allein nicht klar wird.
 
@@ -43,7 +43,7 @@ Wir übernehmen die Änderung stromaufwärts (mit Credit) und schließen den PR 
 Bitte **keine öffentlichen Issues** für Sicherheitslücken. Stattdessen:
 
 - E-Mail an `security@norvikops.de` mit Beschreibung + Reproduktion + ggf. PoC.
-- Wir antworten innerhalb von 5 Werktagen.
+- Wir bestätigen den Eingang in der Regel innerhalb von 3 Werktagen. Die Ziele für Bestätigung und Fix stehen in [SECURITY.md](SECURITY.md#response-targets).
 - Verantwortliche Offenlegung: 90 Tage Frist nach Bestätigung, früher in Abstimmung.
 
 ## Verhaltenskodex

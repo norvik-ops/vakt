@@ -52,7 +52,6 @@ aller Geschäftsprozesse, die es unterstützt.
 - Jedes Zielobjekt trägt eine begründete CIA-Einstufung.
 - **(Pro)** Die Einstufung steuert in der **BSI-Modellierung** (`/vaktcomply/bsi-modeling`), welche
   Bausteine und Anforderungen (Basis / Standard / erhöht) anzuwenden sind.
-- Die Bewertungen fließen als Evidence in den Grundschutz-Check und das Audit-Paket.
 
 ## Nächste Schritte
 

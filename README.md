@@ -18,7 +18,7 @@
 
 Vakt is a **self-hosted, source-available** compliance documentation platform for SMEs in the DACH region. It helps IT security officers implement and document NIS2, ISO 27001, BSI IT-Grundschutz, GDPR (Art. 32 TOM), and more — **by default without sending any data outside your own infrastructure**.
 
-**Why self-hosted?** Compliance data (vulnerability findings, risk registers, audit evidence) is among the most sensitive data your organisation holds. Sending it to a US cloud compliance platform creates regulatory exposure (SCHREMS II, GDPR Art. 44+) and strategic risk. Vakt keeps the data on your own server — including the AI advisor, which by default runs via Ollama on that server.
+**Why self-hosted?** Compliance data (risk registers, incident records, audit evidence) is among the most sensitive data your organisation holds. Sending it to a US cloud compliance platform creates regulatory exposure (SCHREMS II, GDPR Art. 44+) and strategic risk. Vakt keeps the data on your own server — including the AI advisor, which by default runs via Ollama on that server.
 
 **Why source-available?** Business continuity. An ISMS platform is critical infrastructure. With ELv2, the full source code is auditable and you can keep running Vakt independently if we ever disappear — no data held hostage, no vendor lock-in.
 
@@ -35,7 +35,7 @@ Free-to-self-host alternative to compliance platforms such as Vanta, Drata, or D
 
 | Module | Description |
 |---|---|
-| 📊 **Vakt Comply** | Compliance hub: control tracking, gap analysis, asset inventory, risk register, incident register, policy templates (10 German templates), auditor portal, audit package export (ZIP), AI-generated reports, NIS2 registration wizard, Trust Center |
+| 📊 **Vakt Comply** | Compliance hub: control tracking, gap analysis, asset inventory, risk register, incident register, policy templates (12 German policy templates, plus DPIA and data processing agreement templates), auditor portal, audit package export (ZIP), AI-generated reports, NIS2 registration wizard, Trust Center |
 
 **Platform features:**
 
@@ -100,10 +100,10 @@ sed -i "s/^REDIS_PASSWORD=.*/REDIS_PASSWORD=$(openssl rand -hex 24)/" .env
 docker compose up -d
 ```
 
-Open [http://localhost](http://localhost) in your browser.
+Open [http://localhost](http://localhost) in your browser. Caddy redirects to `https://localhost` with a certificate from its own internal CA. That CA lives inside the container and is not trusted by your browser, so expect a certificate warning on this local address; for a server, use a real domain (below).
 
 > **First login (without demo mode):** Open [http://localhost/setup](http://localhost/setup) to create your first admin account.
-> With `VAKT_DEMO=true` the login screen shows auto-generated credentials instead.
+> With `VAKT_DEMO=true` the login screen shows buttons to sign in as a demo admin or analyst instead (no credentials to copy).
 
 ### Remote deployment (production)
 
@@ -130,7 +130,9 @@ VAKT_DEMO=true docker compose up -d
 
 This needs the `.env` from the standard setup above (secrets generated). The variable only applies to this start; to keep demo mode across restarts, put `VAKT_DEMO=true` into `.env` instead. Demo mode is for a local try-out only, never for an instance with real compliance data.
 
-The login screen will show ready-to-use credentials automatically. When you're ready to set up your real instance, stop the demo (`docker compose down`) and run the standard setup above.
+The login screen then shows two buttons, **Admin** and **Analyst**. Each click creates a separate demo organisation with sample data for that visitor and signs you in; it is deleted automatically after 4 hours. No password is shown or needed.
+
+When you're ready to set up your real instance, start from an empty database: demo organisations stay in the database once demo mode is off (they are only cleaned up while it is on), and the `/setup` wizard only runs while there is no organisation at all. If this installation has only ever run the demo, `docker compose down -v` removes it together with **all** its volumes — database, uploads, certificates and the downloaded AI model. Never run that on an instance with real data. Then start without `VAKT_DEMO` and open `/setup`.
 
 > **Migrations** run automatically on every `docker compose up -d` — a dedicated `migrate` container applies all pending migrations before the API and worker start.
 
@@ -216,18 +218,22 @@ The most important environment variables:
 
 | Variable | Default | Description |
 |---|---|---|
-| `VAKT_DB_URL` | — | PostgreSQL connection string (required) |
-| `VAKT_REDIS_URL` | — | Redis connection string (required) |
 | `VAKT_SECRET_KEY` | — | 32-byte hex master encryption key (required) |
+| `POSTGRES_PASSWORD` | — | Database password (required for the Docker Compose stack) |
+| `REDIS_PASSWORD` | — | Redis password (required for the Docker Compose stack) |
+| `VAKT_DB_URL` | — | PostgreSQL connection string. Only needed outside Docker Compose: the Compose stack ignores it and connects with `POSTGRES_PASSWORD` |
+| `VAKT_REDIS_URL` | — | Redis connection string. Only needed outside Docker Compose: the Compose stack builds it from `REDIS_PASSWORD` |
+| `VAKT_DOMAIN` | `localhost` | Public domain; Caddy fetches a Let's Encrypt certificate for it |
+| `VAKT_FRONTEND_URL` | `http://localhost:5173` | Public URL used in links in e-mails |
 | `VAKT_MODULES_ENABLED` | `vaktcomply` | Compatibility only — `vaktcomply` is the single module and always on; names of archived modules are ignored and logged as a warning |
-| `AUTO_MIGRATE` | `false` | Run DB migrations automatically on startup |
-| `VAKT_DEMO` | `false` | Enable demo mode for local try-out (auto-generates login credentials) |
+| `AUTO_MIGRATE` | `false` | Lets the API run pending migrations on startup. Not needed with Docker Compose, where the `migrate` container does this on every start |
+| `VAKT_DEMO` | `false` | Demo mode for a local try-out: the login page offers demo sign-in buttons, each creating a temporary demo organisation |
 | `VAKT_AI_PROVIDER` | `ollama` | AI provider: `ollama` (default, local) · `openai` (OpenAI-compatible) · `disabled` |
 | `VAKT_AI_BASE_URL` | `http://ollama:11434/v1` | Base URL of the AI API (OpenAI-compatible) |
 | `VAKT_AI_API_KEY` | — | API key for the AI provider |
 | `VAKT_AI_MODEL` | `qwen2.5:7b` | Model name (e.g. `mistral-small-latest` for a cloud provider) |
-| `VAKT_SMTP_HOST` | — | SMTP host for notifications, invitations and policy acceptance mails |
-| `VAKT_SMTP_PORT` | — | SMTP port |
+| `VAKT_SMTP_HOST` | `localhost` | SMTP host for notifications, invitations and policy acceptance mails |
+| `VAKT_SMTP_PORT` | `1025` | SMTP port |
 | `VAKT_SMTP_USER` | — | SMTP username (required for port 587/465) |
 | `VAKT_SMTP_PASS` | — | SMTP password (required for port 587/465) |
 | `VAKT_SMTP_FROM` | `noreply@vakt.local` | Sender address for notification and invitation emails |
@@ -246,9 +252,11 @@ To switch to a different model:
 
 ```bash
 docker compose exec ollama ollama pull phi3.5:mini
-echo 'VAKT_AI_MODEL=phi3.5:mini' >> .env
-docker compose restart api worker
+sed -i "s/^VAKT_AI_MODEL=.*/VAKT_AI_MODEL=phi3.5:mini/" .env
+docker compose up -d
 ```
+
+Use `docker compose up -d`, not `docker compose restart`: a restart keeps the old container configuration and does not read the changed `.env`.
 
 **Model alternatives** (all CPU-only, choose based on your RAM budget):
 
@@ -261,7 +269,7 @@ docker compose restart api worker
 | `phi3.5:mini` | 2.3 GB | MIT | Microsoft, structured outputs |
 | `gemma2:2b` | 1.6 GB | Gemma Terms | Google, more restrictive license |
 
-You can point Vakt at an external OpenAI-compatible provider instead (e.g. Mistral AI EU, OpenAI). **Then your data leaves your server:** every AI request — including control, risk and incident content — goes to that provider. You need a data processing agreement with it (GDPR Art. 28), and for providers outside the EU additional transfer safeguards. Vakt does not warn about this in the UI.
+You can point Vakt at an external OpenAI-compatible provider instead (e.g. Mistral AI EU, OpenAI). **Then your data leaves your server:** every AI request — including control, risk and incident content — goes to that provider. You need a data processing agreement with it (GDPR Art. 28), and for providers outside the EU additional transfer safeguards. In the UI, Vakt only marks answers from an external provider with a "Cloud" badge; it does not ask for confirmation before sending.
 
 ```env
 VAKT_AI_BASE_URL=https://api.mistral.ai/v1
@@ -283,7 +291,8 @@ graph TD
     API --> DB["PostgreSQL 16"]
     API --> Redis["Redis 7\n(Queue · Sessions)"]
     Redis --> Worker["Worker\n(Go / Asynq)"]
-    Worker --> Ollama["Ollama\n(Local LLM — optional)"]
+    API --> Ollama["Ollama\n(Local LLM — optional)"]
+    Worker --> Ollama
     Worker --> DB
 ```
 

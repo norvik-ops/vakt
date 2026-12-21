@@ -189,8 +189,8 @@ Was beim Update passiert:
 - Liegengebliebene Aufgaben dieser Module in Redis verwirft der Worker.
 - Das Asset-Inventar liegt unter `/vaktcomply/assets`; `/vaktscan/assets` funktioniert als Alias weiter.
 
-Wer eines der Module braucht: Es liegt vollständig im Git-Tag `archiv/module-vollstaendig` und lässt
-sich von dort einzeln zurückholen.
+Der Code der Module ist nicht Teil des öffentlichen Repositorys. Wer eines davon braucht, meldet
+sich über die GitHub-Issues.
 
 ### Dienst `vakt-scanners` entfällt (ab v0.46.20)
 
@@ -294,14 +294,17 @@ helm dependency update ./helm/vakt    # PostgreSQL/Redis-Subcharts auflösen
 helm upgrade vakt ./helm/vakt --namespace vakt --values values.yaml
 ```
 
-Helm führt den migrate-Job vor dem API-Rollout aus (init-Container-Pattern).
+Helm führt den migrate-Job vor dem API-Rollout aus: `templates/migrate-job.yaml` ist ein `pre-install,pre-upgrade`-Hook.
 
 ## Migrationssicherheit
 
-- Migrationen sind vorwärtskompatibel: v0.N → v0.N+1 sicher
-- Rückwärts-Migrationen (`.down.sql`) existieren aber sind nur für Notfälle gedacht
-- Breaking-Changes werden in Major-Versionen (v1.0, v2.0) angekündigt
-- Jede Migration hat `up` und `down` — bei Fehler: `.down.sql` manuell ausführen
+- Migrationen laufen nur vorwärts: Ein Update von v0.N auf v0.N+1 ist der getestete Weg.
+- Zu jeder Migration gibt es eine `.down.sql`, und `docker compose run --rm migrate down N`
+  existiert. Beides ist **kein** Rückweg für Produktion: Down-Migrationen über viele Versionen
+  sind ungetestet und können Daten löschen. Der Rückweg ist das Backup von vor dem Update
+  (`scripts/update.sh` legt es an, Restore siehe [backup-restore.md](backup-restore.md)).
+- Vor v1.0 können auch Minor-Versionen Breaking Changes enthalten. Sie stehen im `CHANGELOG.md`
+  als **Breaking:** und mit den nötigen Schritten in diesem Dokument.
 
 ## Versionsspezifische Hinweise
 
@@ -360,10 +363,10 @@ Helm führt den migrate-Job vor dem API-Rollout aus (init-Container-Pattern).
 - **Migrationen 136–138**: werden automatisch angewendet.
 - Keine Breaking Changes in bestehenden APIs.
 
-### v0.18.x (S105 — Auth & User Provisioning)
+### v0.18.x (Auth & User Provisioning)
 
-- **SAML 2.0 ist jetzt Pro-Feature** (ADR-0067, S105-4): War in v0.17.0 als CE eingeführt,
-  seit S105-4 hinter `FeatureSAMLAuth` (Pro). CE-Instanzen ohne Pro-Key sehen stattdessen
+- **SAML 2.0 ist jetzt Pro-Feature**: War in v0.17.0 als CE eingeführt,
+  seitdem hinter `FeatureSAMLAuth` (Pro). CE-Instanzen ohne Pro-Key sehen stattdessen
   einen Upgrade-Prompt in den Settings. → Upgrade-Pfad: Pro-Lizenz aktivieren oder
   auf passwortbasiertes Login wechseln.
 - **Migration 227** (`org_oidc_configs`): Neue Tabelle für OIDC/Casdoor DB-Konfiguration.
@@ -388,7 +391,7 @@ Helm führt den migrate-Job vor dem API-Rollout aus (init-Container-Pattern).
   `docker compose pull` lässt `docker-compose.yml`/`Caddyfile`/`scripts/` — und damit
   eventuelle Härtungsänderungen — auf dem alten Stand.
 
-### v0.15.0 (Sprint 28 — NIS2 Pro-Layer)
+### v0.15.0 (NIS2 Pro-Layer)
 
 - **Migration 127 automatisch:** Neue Tabelle `ck_nis2_assessment_runs` für Re-Assessment-History. Keine manuelle Aktion, keine Downtime.
 - **NIS2 Pro-Features erfordern `FeatureNIS2Reporting`-License-Flag:** Embedded-Mode (iframe), Branded PDF-Export, Re-Assessment-History, Multi-Framework-Wizard sind hinter dem Pro-Gate. CE-Features (`/nis2-check`, Score-Engine, Sign-up-Migration) bleiben unverändert kostenlos.
@@ -396,33 +399,37 @@ Helm führt den migrate-Job vor dem API-Rollout aus (init-Container-Pattern).
 - **Embedded-Mode CORS:** `Access-Control-Allow-Origin: *` wird ausschließlich auf öffentlichen NIS2-Wizard-Endpoints gesetzt. Kein Impact auf authenticated API-Endpoints. Wer einen strikten CORS-Filter vorgelagert hat, muss `/api/v1/public/nis2-assessment/*` und `/nis2-check*` in die Allow-List aufnehmen.
 - **PDF-Generator Abhängigkeit:** `github.com/go-pdf/fpdf` ist seit v0.15.0 in `go.mod`. Self-hosted-Builds mit pinned Dependencies: Paket nachholen (`go mod download`).
 
-### v0.14.3 (Sprints 24-27 — Interne Qualitätswelle)
+### v0.14.3 (Interne Qualitätswelle)
 
 Reine interne Verbesserungen. **Keine neuen Migrations, keine API-Breaking-Changes, kein manueller Eingriff nötig.**
 
 - **sqlc-Migration vollständig:** SecPulse, SecVitals, SecReflex, Vakt HR und Vakt Vault sind jetzt vollständig auf sqlc-generierte Queries umgestellt. Kein Verhaltensunterschied für laufende Instanzen — betrifft nur Maintainer, die Raw-SQL in `repository.go` gepatcht haben. Drei dokumentierte Ausnahmen in Vakt Vault bleiben Embedded-SQL (Crypto-Bytes, ON CONFLICT-Muster).
 - **IP-Lockout aktiv:** Nach 10 fehlgeschlagenen Logins von derselben IP wird die IP für 15 Minuten gesperrt. Counter liegt in Redis — bei Redis-Ausfall: kein Lockout (Fail-Open). Falls eine IP fälschlicherweise gesperrt ist: Redis-Key `login_lockout:<ip>` löschen.
+
+  > Hinweis (2026-12-20): So war es in v0.14.3. Heute sperrt Vakt nach 10 Fehlversuchen je (IP, E-Mail) und nach `VAKT_RATELIMIT_IP_MAX` (Standard 50) Fehlversuchen je IP, jeweils 15 Minuten; die Redis-Keys heißen `login_fail_ip_email:<ip>:<email>` und `login_fail_ip:<ip>`. Bei Redis-Ausfall antwortet der Login mit 503 (fail-closed), außer `VAKT_AUTH_FAIL_OPEN_ON_REDIS_OUTAGE=true`. Siehe `SECURITY.md`.
 - **Backup-HMAC:** Backup-Archive (`make backup`) werden ab v0.14.3 mit HMAC-SHA256 signiert. Bestehende Archive ohne Signatur können weiterhin restored werden — Prüfung ist optional und wird via `--verify-hmac`-Flag aktiviert (Default off, damit alte Backups weiter funktionieren).
+
+  > Hinweis (2026-12-20): Das gilt nicht mehr. `scripts/restore.sh` verlangt heute die Signaturdatei (`.sig`) neben dem Archiv und bricht ohne sie ab.
 
 ### v0.14.2 (Build-Hotfix)
 
 Funktional identisch zu v0.14.1. Reiner Build-Fix: `npm run build` war seit v0.14.0 rot wegen zweier in der OpenAPI fehlender Schemas (`HealthResponse`, `DemoStartResponse`) und eines unused-state Warnings in Setup.tsx. Wer v0.14.0 oder v0.14.1 in CI mit `npm run build` benutzt: hier upgraden — sonst nichts zu tun.
 
-### v0.14.1 (Sprint 22 Tail — Frontend-Komponenten + Cleanup-Job-Tests)
+### v0.14.1 (Frontend-Komponenten + Cleanup-Job-Tests)
 
-Schließt die in v0.14.0 zurückgestellten Items aus Sprint 22 ab. Keine Migration. Vollständig additiv.
+Schließt die in v0.14.0 zurückgestellten Items ab. Keine Migration. Vollständig additiv.
 
-- **AI-Agent-Page (`/vaktcomply/ai/agent`) nutzbar:** Login → SecVitals → AI-Agent → Goal eingeben. Backend-Endpoint `POST /api/v1/vaktcomply/ai/agent/run` existierte schon seit Sprint 18, hatte aber keine UI. Jetzt mit Live-Visualisierung der Plan/Tool-Call/Result-Events.
+- **AI-Agent-Page (`/vaktcomply/ai/agent`) nutzbar:** Login → SecVitals → AI-Agent → Goal eingeben. Backend-Endpoint `POST /api/v1/vaktcomply/ai/agent/run` existierte schon seit v0.11.0, hatte aber keine UI. Jetzt mit Live-Visualisierung der Plan/Tool-Call/Result-Events.
 - **ApiKeysPage hat Scope-Picker:** Bei "Key erstellen" jetzt Checkbox-Liste pro Modul. Personal-Keys (alte Default) bleiben das Verhalten wenn keine Box gesetzt — sind aber explizit als „Full Access" markiert (amber Badge). Bestehende Keys bleiben unverändert.
 - **API-Key-Rotation per Klick:** Drehbutton pro Key öffnet Modal mit Grace-Period-Erklärung. Frontend zeigt nach Rotation den neuen Raw-Key einmalig.
 - **`last_used_ip` wird ab v0.14.1 gepflegt** — Middleware schreibt sie nun bei jedem API-Key-Auth-Erfolg. Bestehende Keys haben den Wert leer bis zur nächsten Verwendung.
 - **SessionsPage zeigt aktuelle Session:** Vom Backend zurückgegebenes `is_current`-Flag macht die laufende Session in der Tabelle erkennbar. Neuer „Panic"-Button beendet auch die eigene Session (2-Step-confirm, auto-redirect auf `/login`). Bestehende Sessions vor dem Upgrade bekommen kein `session_id` im Frontend → die „Diese hier"-Markierung wird ab dem ersten Re-Login angezeigt.
 - **Login-Response enthält neu `session_id`:** Custom-Frontend-Forks die `LoginResponse` typisieren: das Feld ist `string | undefined`, additiv. Wer es nicht nutzt, ignoriert es.
-- **Integration-Tests ergänzt:** `cleanup_jobs_real_test.go` testet die zwei Cleanup-Jobs aus Sprint 22 mit echter Postgres via testcontainers. Run via `go test -tags=integration ./internal/integration_test/...`. CI: braucht Docker-Daemon.
+- **Integration-Tests ergänzt:** `cleanup_jobs_real_test.go` testet die zwei Cleanup-Jobs mit echter Postgres via testcontainers. Run via `go test -tags=integration ./internal/integration_test/...`. CI: braucht Docker-Daemon.
 
-### v0.14.0 (Sprint 22 — Fertigstellungs-Welle für Sprints 17-20)
+### v0.14.0 (Fertigstellungs-Welle)
 
-- **🔧 Bugfix Rotation (S22-1):** Customer mit aktiven rotierten API-Keys: die Rotation in v0.13.0 hat den alten Key sofort tot gemacht statt nach 24h Grace. **In v0.14.0 funktioniert die Grace-Period wie versprochen.** Wer in v0.13.0 eine Rotation gemacht hat und der alte Key ist immer noch im `previous_key_hash`-Feld (Grace nicht abgelaufen): nach v0.14.0-Upgrade ist der alte Key wieder gültig bis zum dokumentierten Sunset-Datum. Bestehende kaputte CI-Pipelines können sich erholen.
+- **🔧 Bugfix Rotation:** Customer mit aktiven rotierten API-Keys: die Rotation in v0.13.0 hat den alten Key sofort tot gemacht statt nach 24h Grace. **In v0.14.0 funktioniert die Grace-Period wie versprochen.** Wer in v0.13.0 eine Rotation gemacht hat und der alte Key ist immer noch im `previous_key_hash`-Feld (Grace nicht abgelaufen): nach v0.14.0-Upgrade ist der alte Key wieder gültig bis zum dokumentierten Sunset-Datum. Bestehende kaputte CI-Pipelines können sich erholen.
 - **Login-History erweitert:** v0.13.0 schrieb nur Password-Logins. v0.14.0 schreibt auch OIDC, SAML, Register-Setup. Historische Login-Versuche bleiben unverändert; ab v0.14.0 sind alle Pfade abgedeckt.
 - **Neue Endpoints (additiv):**
   - `POST /api/v1/vaktcomply/nis2-assessment/migrate-from-anonymous` — Sign-up-Übernahme der NIS2-Wizard-Antworten.
@@ -432,7 +439,7 @@ Schließt die in v0.14.0 zurückgestellten Items aus Sprint 22 ab. Keine Migrati
 - **`ScanProgressIndicator`-Komponente** verfügbar in `modules/vaktscan/components/`. Nicht automatisch auf der ScanDetailPage gemountet — Customer-Forks können sie selber an passender Stelle einbauen. Mounten in Standard-Vakt kommt in Folge-Welle.
 - **`LoginHistorySection`** ist automatisch in der AccountSettingsPage sichtbar. User sehen ab dem ersten Login nach v0.14.0 ihre Login-Historie.
 
-### v0.13.0 (Sprint 20 — Enterprise-Auth CE-Tier)
+### v0.13.0 (Enterprise-Auth CE-Tier)
 
 - **Migration 126:** Erweitert `api_keys` (rotation-fields) + neue Tabelle `login_history`. Automatisch beim Rollout.
 - **Bestehende API-Keys:** behalten `["*"]`-Scope (Default vor v0.13.0). Migration ist no-op für Bestands-Keys — sie funktionieren weiterhin wie bisher.
@@ -442,7 +449,7 @@ Schließt die in v0.14.0 zurückgestellten Items aus Sprint 22 ab. Keine Migrati
 - **Login-History:** ab sofort werden alle Login-Versuche (auch failed) in `login_history` persistiert. 90-Tage-Retention-Cleanup-Job kommt in Folge-Welle — bis dahin manuell `DELETE FROM login_history WHERE ts < NOW() - INTERVAL '90 days'`. Volumen-Schätzung: 5 Logins/User/Tag × 30 Tage = 150 Rows/User/Monat, vernachlässigbar für < 1000 User.
 - **Skeleton-Status RequireScope-Middleware:** verdrahtet + einsetzbar, aber nur als manueller Mount auf einzelnen Routen. Vollständige 200-Routes-Annotation ist Sprint-21+-Hardening-Welle. Bis dahin: API-Keys mit `["*"]`-Scope haben effektiv keine Scope-Restriktion auf Endpoints (RequirePermission greift weiterhin).
 
-### v0.12.0 (Sprint 19 — NIS2-Self-Assessment-Wizard CE)
+### v0.12.0 (NIS2-Self-Assessment-Wizard CE)
 
 - **Neue Migration 125:** `nis2_anonymous_runs` + `ck_nis2_assessments`. Automatisch beim Rollout.
 - **Neue Public-Endpoints `/api/v1/public/nis2-assessment/*`** — kein Auth, Rate-Limit 5/min/IP. Customer-WAF/Reverse-Proxy: Pfad-Prefix allow-listen.
@@ -450,7 +457,7 @@ Schließt die in v0.14.0 zurückgestellten Items aus Sprint 22 ab. Keine Migrati
 - **Cleanup-Job pending:** abgelaufene anonyme Runs müssen manuell via `DELETE FROM nis2_anonymous_runs WHERE expires_at < NOW()` gelöscht werden, bis Asynq-Periodic-Task in Folge-Welle hinzukommt. Bei < 1000 Wizard-Starts/Monat unkritisch.
 - **DSGVO:** Anonyme Runs speichern IP-Hash (sha256 + `VAKT_SECRET_KEY`-Salt), keinen Klartext. Kein VVT-Eintrag. Magic-Token in localStorage ist functional.
 
-### v0.11.0 (Sprint 18 — Agentic-AI v2)
+### v0.11.0 (Agentic-AI v2)
 
 - **Keine API-Breaking-Changes.** Ein neuer SSE-Endpoint `POST /api/v1/vaktcomply/ai/agent/run` — additiv.
 - **Keine DB-Migrations.** Audit-Trail-Erweiterung nutzt die bestehende `audit_log`-Tabelle mit `action='agent_run_start'`.
@@ -459,32 +466,32 @@ Schließt die in v0.14.0 zurückgestellten Items aus Sprint 22 ab. Keine Migrati
 - **AI-Quota:** Ein Agent-Run zählt wie eine AI-Anfrage in `VAKT_AI_RATE_LIMIT_RPM` und `VAKT_AI_DAILY_TOKEN_LIMIT_PER_ORG`. Bei intensiver Agent-Nutzung Quota anheben.
 - **`X-Accel-Buffering: no` ist gesetzt** — die nginx-Config aus v0.10.0 deckt den Agent-Stream ohne Änderung ab (matcht `/api/v1/.+/stream$`).
 
-### v0.10.0 (Sprint 17 — Realtime-Welle)
+### v0.10.0 (Realtime-Welle)
 
 - **Keine API-Breaking-Changes.** Zwei neue SSE-Endpoints (`/dashboard/notifications/stream`, `/vaktscan/scans/:id/progress/stream`) — additive Erweiterungen.
 - **nginx-Konfig anpassen:** Customer mit eigenem nginx-Reverse-Proxy MUSS einen `location ~ ^/api/v1/.+/stream$`-Block mit `proxy_buffering off` + `proxy_read_timeout 1h` setzen, sonst werden SSE-Frames gepuffert. Vollständiges Snippet in `docs/wiki/reverse-proxy.md`. Caddy/Traefik/HAProxy funktionieren ohne Anpassung. Cloudflare-Tunnel: SSE-Limit 100 s, Client-Reconnect ist im Hook bereits behandelt.
 - **Polling-Pfad bleibt funktional:** `GET /dashboard/notifications` und `GET /vaktscan/scans/:id` bleiben verfügbar. Wer ohne SSE-fähigen Proxy fährt, kann die alten Polling-Endpoints nutzen — keine Pflicht-Migration.
 - **NotificationBell-Polling entfernt:** `refetchInterval` aus `useNotifications` ist raus. Frontend hängt jetzt am Stream + React-Query-Cache. Wenn der Stream-Endpoint nicht erreichbar ist, sieht der User keine neuen Notifications mehr automatisch — das ist der Trade-off. Workaround: bei deaktiviertem Stream zurück auf `refetchInterval: 60_000` im Customer-Fork.
 
-### v0.9.0 (Sprint 16 — Frontend-Polish + Doku)
+### v0.9.0 (Frontend-Polish + Doku)
 
-- **Keine API-Änderungen, keine DB-Migrations.** Sprint 16 ist eine reine Frontend- + Doku-Welle.
+- **Keine API-Änderungen, keine DB-Migrations.** Das Release ist eine reine Frontend- + Doku-Welle.
 - **Severity-Farben als Design-Tokens:** Customer-Forks mit Custom-Tailwind-Komponenten, die `bg-[#ef4444]` u.a. nutzen, bekommen jetzt `bg-severity-critical` als saubere semantische Klasse. Alte bracket-Notations sind in `frontend/src/` 0× vorhanden — Forks sollten ihre Patches anpassen.
 - **`React.lazy()` Code-Splitting:** Wer Custom-Pages in `src/pages/` ergänzt hat, sollte sie analog auf `lazy()` umstellen, sonst landen sie im Initial-Bundle.
 - **`formatLocale()` statt `'de-DE'`:** Custom-Code, der Datums-Formatierung über `Intl.*`-APIs macht, sollte den Helper aus `frontend/src/shared/utils/locale.ts` nutzen statt hardcoded Strings. Andernfalls bleibt die Sprache des Customer-Codes auf Deutsch festgenagelt unabhängig von der User-Locale-Auswahl.
 - **`openapi-typescript` als devDependency:** `npm install` läuft 1× im Build-Pfad. CI-Step `npm run api-types:check` enforced, dass `src/api/generated.ts` synchron zur OpenAPI-Spec ist — wer den OpenAPI-Spec ändert, muss `npm run api-types` nochmal laufen lassen und das Resultat committen.
 
-### v0.8.0 (Sprint 14 + 15 — Stabilität + AI-Härtung + Observability)
+### v0.8.0 (Stabilität + AI-Härtung + Observability)
 
 - **Neue Migration 124:** `ai_usage`-Tabelle für Token-/Cost-Tracking pro Org. Läuft beim Rollout automatisch über `cmd/migrate`. Keine Customer-Aktion nötig.
 - **Goroutine-Pattern via `safego.Run` (ADR-0018):** existierende Customer-Deployments brauchen nichts zu tun. Custom-Forks, die rohe `go func()` in `internal/` einsetzen, werden vom neuen `forbidigo`-Linter geblockt — Migration auf `safego.Run` empfohlen.
 - **`cmd/worker/main.go` aufgeteilt** in main/handlers/scheduler/util. Wer das Worker-Image selbst baut, muss nichts ändern — der Build-Pfad bleibt `./cmd/worker`.
 - **`internal/shared/` Konsolidierung:** vier Pakete sind nach `internal/services/` umgezogen (`ai`, `alerting`, `evidence_auto`, `crossevidence`). Customer-Forks mit Custom-Patches in diesen Pfaden müssen den Import-Pfad aktualisieren. Eine sed-Hilfe steht im Sprint-15-Commit-Body.
-- **AI-Härtung default-on (S15-1/2/3):** Rate-Limit 30 req/min pro Org, Response-Cache 1h. Beide opt-out über die jeweiligen Env-Vars (siehe CHANGELOG). Wer Cloud-LLMs nutzt und Kosten tracken will: `VAKT_AI_COST_PER_MTOKEN_IN/OUT_MICRO_EUR` setzen.
-- **Prometheus `/metrics` default-on (S15-11):** vorher opt-in via `VAKT_METRICS_ENABLED=true`. Jetzt immer aktiv, opt-out via `VAKT_METRICS_DISABLED=true`. Endpoint bleibt IP-allowlisted (Loopback + Docker-Netz) — Customer ohne Prometheus brauchen nichts zu ändern.
+- **AI-Härtung default-on:** Rate-Limit 30 req/min pro Org, Response-Cache 1h. Beide opt-out über die jeweiligen Env-Vars (siehe CHANGELOG). Wer Cloud-LLMs nutzt und Kosten tracken will: `VAKT_AI_COST_PER_MTOKEN_IN/OUT_MICRO_EUR` setzen.
+- **Prometheus `/metrics` default-on:** vorher opt-in via `VAKT_METRICS_ENABLED=true`. Jetzt immer aktiv, opt-out via `VAKT_METRICS_DISABLED=true`. Endpoint bleibt IP-allowlisted (Loopback + Docker-Netz) — Customer ohne Prometheus brauchen nichts zu ändern.
 - **Observability-Stack erweitert:** wer das Profile `observability` nutzt, bekommt jetzt Prometheus (Port 9091) + AlertManager (Port 9093) zusätzlich zu Loki + Tempo + Grafana. Vier provisionierte Dashboards (API/Worker/AI/Demo) sind automatisch im Grafana-Folder „Vakt" verfügbar.
 
-### v0.7.0 (Sprint 13 — Reife-Sanierung Welle 2)
+### v0.7.0 (Reife-Sanierung Welle 2)
 
 - **Helm-Chart umbenannt:** `helm/sechealth/` → `helm/vakt/`. Eigene CI/CD-Pipelines, die per Pfad installieren, müssen angepasst werden:
   ```bash

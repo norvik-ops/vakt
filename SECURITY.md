@@ -136,14 +136,17 @@ then mail you the key, and your instance never speaks to us. That path is suppor
 running Vakt air-gapped is a legitimate thing to do, and it is half of why people buy it.
 
 - **Paseto v4 tokens** (not JWT — no algorithm confusion attacks); PASETO signing key domain-separated from AES-256-GCM encryption keys via HKDF-SHA256
-- **AES-256-GCM** encryption for stored secrets; HKDF key derivation per project and per service
+- **AES-256-GCM** encryption for stored secrets; one HKDF-derived sub-key per purpose (for example sessions, TOTP, webhooks, admin settings)
 - **bcrypt cost 12** for password hashing
 - **httpOnly cookies** for session tokens — not localStorage
 - SSRF protection on all outgoing URLs (AI base URL, webhook URLs)
-- Redis-backed rate limiting and brute-force lockout: account lockout after **5 failed logins** (15 min), IP-level lockout after **10 failed logins** from one IP (15 min)
-- Structured audit log (zerolog) for all mutations
+- Redis-backed login protection in two layers:
+  - **Request limit:** at most 5 login attempts per minute per (IP, e-mail) pair and 30 per minute per IP; registration and password reset at most 5 per minute per IP.
+  - **Failure lockout:** after **10 failed logins** for the same (IP, e-mail) pair, that pair is locked for 15 minutes. After **50 failed logins** from one IP across all e-mail addresses (`VAKT_RATELIMIT_IP_MAX`), the whole IP is locked for 15 minutes. There is no lockout per account alone, so nobody can lock someone else out by guessing their password.
+  - If Redis is unreachable, the lockout check fails closed (login answers 503) unless `VAKT_AUTH_FAIL_OPEN_ON_REDIS_OUTAGE=true` is set. The request limits fail open.
+- Append-only audit log in PostgreSQL with a per-organisation SHA-256 hash chain for audit-relevant actions (for example creating, changing, deleting, importing and exporting records, MFA resets); not every write request is logged
 - CSP: no `unsafe-inline` in `script-src`
-- Password minimum: 10 characters
+- Passwords: 10 to 72 characters, with at least one uppercase letter, one digit and one special character
 
 ## Security Assessment
 

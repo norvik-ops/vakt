@@ -15,7 +15,7 @@ Diese Anleitung führt dich von null bis zu einer laufenden Vakt-Instanz.
 | **Docker Compose** | v2 | v2 |
 | **Betriebssystem** | Linux (empfohlen), macOS, Windows (WSL2) | Linux |
 
-Der KI-Berater läuft standardmäßig lokal via Ollama (CPU, kein GPU, kein Cloud-API-Key). Das Default-Modell `qwen2.5:7b` (Apache 2.0, ~4.5 GB RAM, braucht 8 GB) wird beim ersten `docker compose up` automatisch gezogen — kein manueller Schritt nötig. Deaktivieren: `VAKT_AI_PROVIDER=disabled` in `.env` setzen. Auf VMs mit < 8 GB RAM auf `qwen2.5:3b` wechseln (`VAKT_AI_MODEL=qwen2.5:3b`, ~1.9 GB RAM).
+Der KI-Berater läuft standardmäßig lokal via Ollama (CPU, kein GPU, kein Cloud-API-Key). Das Default-Modell `qwen2.5:7b` (Apache 2.0, ~4.5 GB RAM, braucht 8 GB) wird beim ersten `docker compose up` automatisch gezogen — kein manueller Schritt nötig. Deaktivieren: `VAKT_AI_PROVIDER=disabled` in `.env` setzen (siehe [KI deaktivieren](#ki-deaktivieren)). Auf VMs mit < 8 GB RAM auf `qwen2.5:3b` wechseln (`VAKT_AI_MODEL=qwen2.5:3b`, ~1.9 GB RAM).
 
 ---
 
@@ -75,7 +75,7 @@ sed -i "s|^VAKT_FRONTEND_URL=.*|VAKT_FRONTEND_URL=https://vakt.example.com|" .en
 docker compose up -d
 ```
 
-Vakt startet und ist nach ca. 30–60 Sekunden erreichbar — lokal unter `http://localhost`, auf dem Server unter deiner Domain. Datenbankmigrationen laufen automatisch beim ersten Start.
+Der erste Start dauert einige Minuten (Images laden, Datenbank anlegen, Migrationen). Danach ist Vakt erreichbar — lokal unter `https://localhost` (der Browser warnt vor dem Zertifikat, weil Caddys interne CA im Container liegt), auf dem Server unter deiner Domain. Der Download des KI-Modells läuft im Hintergrund weiter und kann zusätzlich 3–30 Minuten dauern. Datenbankmigrationen laufen automatisch bei jedem Start.
 
 ### 5. Ersten Benutzer anlegen
 
@@ -91,16 +91,19 @@ Die vollständige Referenz aller Variablen findest du in der [Konfigurationsrefe
 
 | Variable | Beschreibung |
 |----------|--------------|
-| `VAKT_DB_URL` | PostgreSQL-Verbindungsstring |
-| `VAKT_REDIS_URL` | Redis-Verbindungsstring |
 | `VAKT_SECRET_KEY` | 32-Byte Hex-Master-Key (AES-256-GCM) — niemals nach erstem Start ändern |
+| `POSTGRES_PASSWORD` | Passwort der Datenbank; gilt ab dem ersten Start des Datenbank-Volumes |
+| `REDIS_PASSWORD` | Passwort für Redis |
+
+`scripts/install.sh` erzeugt alle drei. `VAKT_DB_URL` und `VAKT_REDIS_URL` brauchst du nur außerhalb
+von Docker Compose; im Compose-Stack setzt `docker-compose.yml` beide Verbindungen selbst.
 
 ### Wichtige optionale Felder
 
 | Variable | Standard | Beschreibung |
 |----------|----------|--------------|
-| `VAKT_MODULES_ENABLED` | alle (`.env.example`: `vaktcomply`) | Kommagetrennte Liste aktiver Module |
-| `AUTO_MIGRATE` | `false` | Migrationen automatisch beim Start ausführen |
+| `VAKT_MODULES_ENABLED` | `vaktcomply` | Nur noch aus Kompatibilitätsgründen gelesen: Vakt Comply ist das einzige Modul und immer aktiv |
+| `AUTO_MIGRATE` | `false` | Nur ohne Docker Compose relevant; im Compose-Stack migriert der `migrate`-Container |
 | `VAKT_FRONTEND_URL` | `http://localhost:5173` | Öffentliche URL des Frontends (für E-Mail-Links) |
 | `VAKT_AI_PROVIDER` | `ollama` | KI-Provider: `ollama` (Standard, lokal) · `openai` (OpenAI-kompatibel) · `disabled` |
 | `VAKT_AI_BASE_URL` | `http://ollama:11434/v1` | API-Endpunkt des KI-Providers |
@@ -110,7 +113,7 @@ Die vollständige Referenz aller Variablen findest du in der [Konfigurationsrefe
 
 | Variable | Standard | Beschreibung |
 |----------|----------|--------------|
-| `VAKT_SMTP_HOST` | `localhost` | SMTP-Server |
+| `VAKT_SMTP_HOST` | `localhost` | SMTP-Server (der Standard ist ein Platzhalter, der Stack enthält keinen Mailserver) |
 | `VAKT_SMTP_PORT` | `1025` | SMTP-Port |
 | `VAKT_SMTP_USER` | — | Benutzername (erforderlich für Port 587/465) |
 | `VAKT_SMTP_PASS` | — | Passwort (erforderlich für Port 587/465) |
@@ -127,15 +130,14 @@ Der Ollama-Container startet automatisch mit `docker compose up`. Der `ollama-in
 Modell wechseln (optional):
 
 ```bash
-# Anderes Modell ziehen
-docker compose exec ollama ollama pull phi3.5:mini
-
 # In .env anpassen
-VAKT_AI_MODEL=phi3.5:mini
+sed -i "s/^VAKT_AI_MODEL=.*/VAKT_AI_MODEL=phi3.5:mini/" .env
 
-# API neu starten
-docker compose restart api worker
+# Stack neu anlegen: ollama-init lädt das neue Modell, api und worker lesen die .env neu
+docker compose up -d
 ```
+
+`docker compose restart` reicht nicht: Es liest die `.env` nicht neu ein.
 
 ### Option B: Cloud-Provider (z. B. Mistral AI)
 
@@ -146,7 +148,7 @@ VAKT_AI_API_KEY=sk-...
 VAKT_AI_MODEL=mistral-small-latest
 ```
 
-Mistral AI nutzt EU-Server und ist DSGVO-freundlich. Kosten: ca. €0,001 pro Bericht.
+Die Inhalte der KI-Anfragen verlassen dann deinen Server. Dafür brauchst du einen AVV mit dem Anbieter (Art. 28 DSGVO). In der Oberfläche markiert Vakt solche Antworten mit einem „Cloud“-Hinweis.
 
 Alle OpenAI-kompatiblen Endpunkte funktionieren: OpenAI, Mistral, Groq, Ollama, LM Studio, vLLM.
 
@@ -156,13 +158,13 @@ Alle OpenAI-kompatiblen Endpunkte funktionieren: OpenAI, Mistral, Groq, Ollama, 
 VAKT_AI_PROVIDER=disabled
 ```
 
-Damit werden die KI-Buttons im UI ausgeblendet. Um auch den RAM-Footprint zu entfernen, Ollama-Container stoppen:
+Damit werden die KI-Funktionen gesperrt. Die Ollama-Dienste laufen aber weiter und belegen RAM. Für den vollen RAM-Gewinn ohne sie starten — die Angabe gehört zu **jedem** `up`, sonst starten sie wieder:
 
 ```bash
-docker compose stop ollama ollama-init
+docker compose up -d --scale ollama=0 --scale ollama-init=0
 ```
 
-Alternativ die Services `ollama` und `ollama-init` aus der `docker-compose.yml` entfernen (empfohlen für dauerhaft kleine VMs mit < 8 GB RAM).
+`docker-compose.yml` selbst nicht ändern: Die Datei wird bei jedem Update durch `scripts/update.sh` ersetzt.
 
 ---
 
@@ -182,7 +184,7 @@ Dann `docker compose up -d`. Caddy terminiert HTTPS auf Port 443, leitet Port 80
 
 ### Interne Installation / eigener TLS-Terminator
 
-Ohne `VAKT_DOMAIN` (Default `localhost`) antwortet Caddy **nur auf den Namen `localhost`** — die Site-Adresse ist ein Host-Matcher. Für Tests **auf dem Rechner selbst** ist das in Ordnung (Caddy nutzt seine interne CA, lokal vertrauenswürdig). Für ein Intranet reicht es **nicht**: Wer den Server über seine IP oder seinen Hostnamen aufruft, trifft die Site gar nicht. Gemessen: Über HTTP kommt ein leeres `200` — eine **weiße Seite** ohne jede Fehlermeldung, also nichts, wonach man suchen könnte. Über HTTPS bricht der TLS-Handshake ab, weil für diese Adresse kein Zertifikat existiert. Es gibt keine Zertifikatswarnung zum Wegklicken. Setze auch intern einen Namen: `VAKT_DOMAIN=vakt.intern.example`.
+Ohne `VAKT_DOMAIN` (Default `localhost`) antwortet Caddy **nur auf den Namen `localhost`** — die Site-Adresse ist ein Host-Matcher. Für Tests **auf dem Rechner selbst** ist das in Ordnung — mit einer Zertifikatswarnung, denn Caddys interne CA liegt im Container und ist deinem Browser unbekannt. Für ein Intranet reicht es **nicht**: Wer den Server über seine IP oder seinen Hostnamen aufruft, trifft die Site gar nicht. Gemessen: Über HTTP kommt ein leeres `200` — eine **weiße Seite** ohne jede Fehlermeldung, also nichts, wonach man suchen könnte. Über HTTPS bricht der TLS-Handshake ab, weil für diese Adresse kein Zertifikat existiert. Es gibt keine Zertifikatswarnung zum Wegklicken. Setze auch intern einen Namen: `VAKT_DOMAIN=vakt.intern.example`.
 
 Terminierst du TLS an einem vorgelagerten Load-Balancer, setze `VAKT_DOMAIN=:80`, dann serviert Caddy nur HTTP.
 
@@ -201,7 +203,7 @@ Vakt kann Benutzerkonten aus einem LDAP/AD synchronisieren:
 ```env
 VAKT_LDAP_URL=ldap://dc.meine-firma.local:389
 VAKT_LDAP_BIND_DN=CN=vakt-service,OU=ServiceAccounts,DC=meine-firma,DC=local
-VAKT_LDAP_BIND_PASS=geheimes-passwort
+VAKT_LDAP_BIND_PASS=<passwort-des-service-accounts>
 VAKT_LDAP_BASE_DN=OU=Users,DC=meine-firma,DC=local
 VAKT_LDAP_USER_FILTER=(objectClass=person)
 VAKT_LDAP_GROUP_FILTER=(objectClass=group)
@@ -212,12 +214,12 @@ VAKT_LDAP_TLS=false
 
 ## OIDC / SAML Single Sign-On
 
-SSO wird über [Casdoor](https://casdoor.org) als Proxy unterstützt. Damit lassen sich Azure AD, Okta, Keycloak und Google Workspace einbinden:
+SSO ist eine Pro-Funktion. **SAML 2.0** kann Vakt direkt mit dem Identitätsanbieter sprechen (einzurichten unter Einstellungen → Zugriff & SSO). **OIDC** läuft über [Casdoor](https://casdoor.org) als Vermittler; damit lassen sich Azure AD, Okta, Keycloak und Google Workspace einbinden:
 
 ```env
 CASDOOR_URL=https://auth.meine-firma.de
 CASDOOR_CLIENT_ID=vakt-app
-CASDOOR_CLIENT_SECRET=geheimes-secret
+CASDOOR_CLIENT_SECRET=<dein-casdoor-client-secret>
 ```
 
 ---
@@ -247,7 +249,7 @@ Vakt prüft nicht automatisch auf neue Versionen. Wenn du informiert werden möc
 
 **Option 1 — In-App-Banner:** Setze `VAKT_UPDATE_CHECK=true` in deiner `.env`. Vakt prüft dann einmal täglich die [GitHub Releases API](https://github.com/norvik-ops/vakt/releases) und zeigt Administratoren einen Hinweis-Banner in der Oberfläche. Es werden dabei keine Daten gesendet.
 
-**Option 2 — Watchtower:** Für automatische Container-Updates siehe die [Deployment-Dokumentation](../setup.md). **Watchtower aktualisiert ausschließlich Images** — `docker-compose.yml`, `Caddyfile` und `scripts/` bleiben auf dem Stand deiner Installation und müssen zusätzlich nachgezogen werden (`./scripts/update.sh` oder der Handweg aus [`docs/UPGRADE.md`](../UPGRADE.md), Schritt 2).
+**Option 2 — automatisch per Cron:** `./scripts/update.sh` regelmäßig per Cron laufen lassen (Beispiel in der [Deployment-Dokumentation](../setup.md)). Watchtower ist dafür nicht geeignet: **Watchtower aktualisiert ausschließlich Images** laufender Container, der `migrate`-Container läuft dabei nicht, und `docker-compose.yml`, `Caddyfile` und `scripts/` bleiben auf dem alten Stand.
 
 Datenbankmigrationen laufen über den `migrate`-Container, der in `docker-compose.yml` als Abhängigkeit vor `api` und `worker` eingetragen ist. Der Container startet, migriert und beendet sich, bevor `api` und `worker` hochkommen.
 
@@ -277,21 +279,20 @@ helm install vakt ./helm/vakt \
 
 1. **Organisation konfigurieren** — Sector und Bundesland setzen. Die automatische Behördenauswahl, die darauf aufbaut, gibt es nur mit Pro.
 2. **Frameworks aktivieren** — In Vakt Comply die relevanten Standards aktivieren (NIS2, ISO 27001, BSI-Grundschutz o. a.).
-3. **Benutzer einladen** — Über Einstellungen → Benutzerverwaltung weitere Teammitglieder einladen.
-4. **2FA aktivieren** — Für Admin-Accounts TOTP einrichten (Einstellungen → Sicherheit).
+3. **Benutzer einladen** — Über Einstellungen → Team weitere Teammitglieder einladen.
+4. **2FA aktivieren** — Für Admin-Accounts TOTP einrichten (Menü „Mein Account“).
 5. **SMTP konfigurieren** — Für Benachrichtigungen einen SMTP-Server eintragen.
-6. **KI-Modell laden** — Falls Ollama genutzt wird: `docker compose exec ollama ollama pull qwen2.5:7b`.
 
 ---
 
 ## Gesundheitsstatus prüfen
 
 ```bash
-# Liveness
-curl http://localhost/health
+# Liveness (-k: lokales Zertifikat, -L: Weiterleitung auf HTTPS folgen)
+curl -skL http://localhost/health
 
 # Readiness (prüft DB und Redis)
-curl http://localhost/health/ready
+curl -skL http://localhost/health/ready
 ```
 
 Beide Endpunkte antworten mit HTTP 200 wenn alles läuft.
@@ -300,10 +301,12 @@ Beide Endpunkte antworten mit HTTP 200 wenn alles läuft.
 
 ## Datensicherung
 
-Vakt speichert alle Daten in PostgreSQL. Eine einfache Backup-Strategie:
+Für Backups gibt es ein fertiges Skript. Es sichert Datenbank, Master-Key und hochgeladene
+Nachweise (Volume `uploads_data`) in einem verschlüsselten, signierten Archiv:
 
 ```bash
-docker compose exec postgres pg_dump -U vakt vakt > backup-$(date +%Y%m%d).sql
+./scripts/backup.sh   # fragt nach einer Passphrase (mindestens 12 Zeichen)
 ```
 
-Hochgeladene Dateien (Evidence-Anhänge) liegen im Docker-Volume `uploads_data` und müssen separat gesichert werden — siehe [`docs/operations/backup-restore.md`](../operations/backup-restore.md).
+Ein reiner `pg_dump` reicht nicht: Ohne Master-Key und Uploads ist ein Restore unvollständig.
+Zeitgesteuerte Backups und den Restore beschreibt [Backup & Restore](../backup-restore.md).

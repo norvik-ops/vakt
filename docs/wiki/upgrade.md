@@ -29,8 +29,10 @@ For zero-downtime upgrades in Kubernetes see the Helm section below.
 
 ## Breaking Changes Format
 
-Each release's `CHANGELOG.md` marks breaking changes with **[BREAKING]**.
-They always include:
+`CHANGELOG.md` marks breaking changes inline with **Breaking:** in the entry of the release
+that introduces them. Steps you have to take before or after the update are described in
+[`docs/UPGRADE.md`](https://github.com/norvik-ops/vakt/blob/main/docs/UPGRADE.md), in the
+section for that version. A breaking change always states:
 
 - What changed (endpoint, env var, DB column, config key)
 - What to do before upgrading (migration, env-var rename, data backfill)
@@ -39,9 +41,8 @@ They always include:
 Example:
 
 ```
-### [BREAKING] VAKT_OLLAMA_* renamed to VAKT_AI_*
-Before upgrading: rename env vars in your .env / docker-compose.override.yml.
-If skipped: AI report generation silently disabled.
+- **Breaking:** VAKT_OLLAMA_* renamed to VAKT_AI_*. Before upgrading: rename the
+  variables in your .env. If skipped: AI report generation is silently disabled.
 ```
 
 ---
@@ -66,13 +67,13 @@ Key env-var changes introduced in 0.5.x (apply if upgrading from < 0.5):
 
 ### 0.4.x → 0.5.x
 
-**[BREAKING]** The Jira integration (`VAKT_JIRA_*` env vars) was removed in 0.5.2.
+**Breaking:** The Jira integration (`VAKT_JIRA_*` env vars) was removed in 0.5.2.
 Remove any Jira env vars from your configuration before upgrading — they are ignored but will produce a startup warning.
 
-**[BREAKING]** SMTP authentication is now required on ports 587 and 465.
+**Breaking:** SMTP authentication is now required on ports 587 and 465.
 If you use port 587 or 465, set `VAKT_SMTP_USER` and `VAKT_SMTP_PASS`.
 
-**[BREAKING]** Password minimum length increased from 8 to 10 characters.
+**Breaking:** Password minimum length increased from 8 to 10 characters.
 Existing passwords are not affected. New passwords (and the setup wizard) now enforce 10 characters + complexity.
 
 ---
@@ -85,10 +86,10 @@ If `docker compose run --rm migrate` fails:
 2. Never run `DOWN` migrations in production unless instructed in the changelog.
 3. Restore from backup, investigate the failing migration SQL, and re-run.
 
-Backup before every upgrade:
+Back up before every upgrade. `./scripts/update.sh` does this itself; by hand:
 
 ```bash
-docker compose exec postgres pg_dump -U vakt vakt > backup-$(date +%Y%m%d).sql
+./scripts/backup.sh   # encrypted archive with database, master key and uploads
 ```
 
 ---
@@ -108,27 +109,34 @@ Roll back if:
 
 ### How to roll back
 
+> **The restore overwrites the database.** Everything entered since the backup was taken is
+> lost. If the broken version has already been in use, take a fresh backup of the current state
+> first (`./scripts/backup.sh`), so nothing is gone for good.
+
 ```bash
-# 1. Stop the broken version
-docker compose down
+# 1. Stop the broken version — the database keeps running, the restore needs it
+docker compose stop api worker
 
-# 2. Restore the database backup (use restore.sh or psql manually)
-./scripts/restore.sh <backup-file>
-# or: docker compose exec postgres psql -U vakt vakt < backup-YYYYMMDD.sql
+# 2. Restore the backup taken before the upgrade (needs the .tar.gz and its .sig)
+./scripts/restore.sh <backup-file.tar.gz>
 
-# 3. Start the previous image version
-VAKT_TAG=v0.X.Y docker compose up -d
+# 3. Pin the previous version in .env, then start it
+sed -i '/^VAKT_TAG=/d' .env && echo 'VAKT_TAG=v0.X.Y' >> .env
+docker compose up -d
 ```
 
 Replace `v0.X.Y` with the version that was running before the upgrade.
-The previous version tag is printed by `update.sh` at the start of each run.
+`update.sh` prints it at the start of each run (`Current tag: … (rollback reference)`).
+Setting `VAKT_TAG` in `.env` instead of on the command line keeps the pin for later commands.
+Remove the line again once a fixed version is out. Details on the restore:
+[Backup & Restore](../backup-restore.md).
 
 ### If migrations already ran
 
 If `docker compose run --rm migrate` already completed before the failure:
 
-- The DB schema is ahead of the old image — the old image may refuse to start
-  if it encounters unknown columns it doesn't expect.
+- The DB schema is ahead of the old image. The `migrate` container of the old version
+  can fail on start, because the database carries migrations it does not know.
 - Restore the DB backup first, then start the old image.
 - The backup-before-migrate step in `update.sh` is mandatory for exactly this reason.
 
@@ -179,23 +187,13 @@ helm upgrade vakt ./helm/vakt -f values.yaml --set migrateJob.enabled=false --wa
 
 ### audit_log Partition Maintenance
 
-`audit_log` is a range-partitioned table keyed on `created_at` (migration 151).
-Pre-created yearly partitions exist for 2025 – 2028; rows outside that range
-fall into `audit_log_default`.
+`audit_log` is a range-partitioned table keyed on `created_at`, with one partition per year.
+Rows outside the existing partitions fall into `audit_log_default`.
 
-**Before 2029-01-01** an operator must create the 2029 partition:
-
-```sql
-CREATE TABLE audit_log_2029 PARTITION OF audit_log
-    FOR VALUES FROM ('2029-01-01') TO ('2030-01-01');
-```
-
-This can be run against a live database without downtime.  Rows in
-`audit_log_default` continue to be served while the partition is being created.
-
-Repeat annually for each subsequent year.  A reminder has been added to
-the [2028 milestone](https://github.com/norvik-ops/vakt/milestones) —
-create the partition before the Vakt release closest to 2028-12-01.
+No manual step is needed: a monthly worker job creates the partitions for the current and the
+next two years ahead of time. It also drops partitions older than `VAKT_AUDIT_RETENTION_YEARS`
+(default 6; `0` keeps all partitions). Choose that value according to your legal retention
+period. This only works while the `worker` container is running.
 
 ---
 

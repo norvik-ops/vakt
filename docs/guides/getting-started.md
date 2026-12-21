@@ -40,11 +40,15 @@ docker compose up -d
 
 ```bash
 docker compose ps
-curl http://localhost/health
+# -k: local certificate, -L: follow the redirect to HTTPS
+curl -skL http://localhost/health
 # Expected: {"status":"ok","version":"..."}
 ```
 
-Open [http://localhost](http://localhost) in your browser.
+Open [http://localhost](http://localhost) in your browser. Caddy redirects to `https://localhost`
+and the browser warns about the certificate: it comes from Caddy's internal CA, which lives in the
+container and is unknown to your browser. For local testing you can accept the warning. A server
+reachable by others needs `VAKT_DOMAIN` (see [installation](../wiki/installation.md#https)).
 
 > **Note on AI Advisor:** The `ollama-init` container downloads the default AI model (`qwen2.5:7b`, ~4.5 GB, needs 8 GB RAM) on first start. Depending on your bandwidth this takes 3–30 minutes. On VMs with less than 8 GB RAM, set `VAKT_AI_MODEL=qwen2.5:3b` (~1.9 GB). The platform works without it — you can use all compliance features immediately.
 
@@ -92,9 +96,9 @@ To attach evidence:
 
 ## Step 5 — View Your Compliance Score
 
-1. Navigate to **Vakt Comply → Dashboard**
-2. The compliance score shows percentage of controls implemented per framework
-3. "Gap Analysis" shows which controls still need attention
+1. Navigate to **Vakt Comply → Overview** in the left sidebar
+2. The compliance score shows the percentage of controls implemented per framework
+3. Open a framework: the **Gaps** tab shows which controls still need attention
 
 That's it — you have a running Vakt instance and have started documenting your controls.
 
@@ -107,8 +111,8 @@ This is a quickstart, not a full reference. For deeper topics:
 - Vakt Comply (the only module): see [`docs/wiki/modules/comply.md`](../wiki/modules/comply.md)
 - Configuration reference: [`docs/wiki/configuration.md`](../wiki/configuration.md)
 - HTTPS/TLS setup: [`docs/wiki/installation.md`](../wiki/installation.md)
-- Backup setup: [`docs/operations/backup-restore.md`](../operations/backup-restore.md)
-- Upgrade procedure: [`docs/operations/upgrade.md`](../operations/upgrade.md)
+- Backup setup: [`docs/backup-restore.md`](../backup-restore.md)
+- Upgrade procedure: [`docs/UPGRADE.md`](../UPGRADE.md)
 
 ### Aufgabenorientierte ISMS-Workflows (ISB-Alltag)
 
@@ -124,13 +128,13 @@ Schritt-für-Schritt-Anleitungen für die eigentliche ISMS-Arbeit:
 ## Common First-Day Questions
 
 **Q: Where are my data stored?**  
-A: All data stays in the PostgreSQL container on your server. Exceptions are only what you configure yourself (e.g. an external AI endpoint, SMTP, webhooks) and, on Pro, the licence renewal: in the last month of the key's life your instance asks `api.norvikops.de` for the next key and sends only the licence token (`VAKT_LICENSE_AUTORENEW=false` turns that off). The full list is in [`SECURITY.md`](../../SECURITY.md).
+A: All data stays in the PostgreSQL container on your server. Exceptions are only what you configure yourself (e.g. an external AI endpoint, SMTP, webhooks) and, on Pro, the licence renewal: in the last quarter of the key's life (at most its last month) your instance asks `api.norvikops.de` for the next key and sends only the licence token (`VAKT_LICENSE_AUTORENEW=false` turns that off). The full list is in [`SECURITY.md`](../../SECURITY.md).
 
 **Q: Can I disable the AI advisor?**  
-A: Yes. Set `VAKT_AI_PROVIDER=disabled` in `.env` and restart. You can also remove the `ollama` and `ollama-init` services from `docker-compose.yml`.
+A: Yes. Set `VAKT_AI_PROVIDER=disabled` in `.env` and run `docker compose up -d` (`restart` does not reread `.env`). To also free the RAM, start without the Ollama services: `docker compose up -d --scale ollama=0 --scale ollama-init=0` — on every `up`. Do not edit `docker-compose.yml`; `scripts/update.sh` replaces it on each update.
 
 **Q: How do I add more users?**  
-A: Settings → Organisation → Members → Invite by email.
+A: Settings → Team → invite by email (admin role).
 
 **Q: Is there a demo I can try first?**  
 A: Yes — run a local demo, no sign-up required. The setting is read from `.env`, so add it there and start the stack:
@@ -138,4 +142,4 @@ A: Yes — run a local demo, no sign-up required. The setting is read from `.env
 echo "VAKT_DEMO=true" >> .env
 docker compose up -d
 ```
-Open [http://localhost](http://localhost) — the login screen shows ready-to-use credentials automatically.
+Open [http://localhost](http://localhost) — the login screen shows the buttons **Admin** and **Analyst**. Each click creates your own demo organisation with sample data and signs you in without a password; it is deleted after 4 hours. Never enable demo mode on an instance with real data. Details: [demo mode](../wiki/demo-mode.md).
