@@ -8,7 +8,7 @@ import (
 	"context"
 	"encoding/hex"
 	"net/http"
-	httppprof "net/http/pprof" // S98-4: pprof handlers, registered on a dedicated mux (not DefaultServeMux)
+	httppprof "net/http/pprof" // #nosec G108 -- S98-4: handlers only on a dedicated mux in registerRoutes (opt-in VAKT_PPROF_ENABLED, bound to 127.0.0.1:6060); DefaultServeMux is never served
 	"os"
 	"path/filepath"
 	"strconv"
