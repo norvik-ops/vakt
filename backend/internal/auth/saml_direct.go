@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
@@ -25,11 +26,13 @@ import (
 	"time"
 
 	"github.com/crewjam/saml"
+	pgx "github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
 	"github.com/rs/zerolog/log"
 
 	sharedcrypto "github.com/matharnica/vakt/internal/shared/crypto"
+	shareddb "github.com/matharnica/vakt/internal/shared/db"
 	"github.com/matharnica/vakt/internal/shared/logsafe"
 )
 
@@ -72,7 +75,7 @@ type OrgSAMLConfig struct {
 	ACSURL          string // Assertion Consumer Service URL
 	IDPMetadata     string // IdP metadata XML blob
 	CertPEM         string // SP X.509 certificate PEM
-	KeyPEM          string // SP RSA private key PEM (stored encrypted in DB)
+	KeyPEM          string `json:"-"` // SP RSA private key PEM (sealed in DB via SealSAMLKey); never serialised
 	Enabled         bool
 	JITProvisioning bool // S105-3: auto-create user on first SAML login
 }
@@ -120,39 +123,61 @@ func LoadOrgSAMLConfig(ctx context.Context, db *pgxpool.Pool, orgID string, mast
 	}
 
 	if len(masterKey) == 32 && len(keyEnc) > 0 {
-		// New rows are encrypted under the HKDF-derived saml service key.
-		// Legacy rows (pre-ADR-0038) used the raw master key directly; we
-		// keep the fallback so installations that have not run rotate-key
-		// yet continue to work.  rotate-key migrates legacy rows on demand.
-		samlKey := samlServiceKey(masterKey)
-		plain, err := sharedcrypto.Decrypt(samlKey, keyEnc)
+		// OpenSAMLKey tries the HKDF-derived saml key, then the pre-ADR-0038
+		// raw master key, and only then recognises a legacy plaintext PEM.
+		// A value no key opens is an error, never treated as plaintext.
+		plain, legacyPlain, err := OpenSAMLKey(masterKey, keyEnc)
 		if err != nil {
-			if legacy, legErr := sharedcrypto.Decrypt(masterKey, keyEnc); legErr == nil {
-				log.Warn().Str("org_id", orgID).Msg("saml: decrypted private key with legacy raw master — run cmd/rotate-key to migrate")
-				c.KeyPEM = string(legacy)
-				return &c, nil
-			}
-			return nil, fmt.Errorf("saml: decrypt private key: %w", err)
+			return nil, err
 		}
-		c.KeyPEM = string(plain)
+		c.KeyPEM = plain
+		if legacyPlain {
+			resealLegacySAMLKey(ctx, db, orgID, masterKey, keyEnc, plain)
+		}
 	}
 	return &c, nil
+}
+
+// resealLegacySAMLKey encrypts a plaintext key_pem the old admin path wrote
+// and writes it back. There is no SQL migration for this: the encryption
+// happens in Go with VAKT_SECRET_KEY, which the migrate step never sees.
+// The UPDATE is compare-and-set on the old value, so a concurrent admin save
+// is never overwritten. A failure is logged and the login continues — the row
+// is re-sealed on the next read or admin save.
+func resealLegacySAMLKey(ctx context.Context, db *pgxpool.Pool, orgID string, masterKey, oldStored []byte, keyPEM string) {
+	sealed, err := SealSAMLKey(masterKey, keyPEM)
+	if err != nil {
+		log.Error().Err(err).Str("org_id", orgID).Msg("saml: re-seal legacy plaintext private key failed")
+		return
+	}
+	err = shareddb.MustAffect(db.Exec(ctx,
+		`UPDATE org_saml_configs SET key_pem = $3, updated_at = NOW()
+		 WHERE org_id = $1::uuid AND key_pem = $2`,
+		orgID, oldStored, sealed,
+	))
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Compare-and-set lost: a concurrent admin save already replaced the
+		// plaintext value (with a sealed one). Nothing left to do.
+		log.Info().Str("org_id", orgID).Msg("saml: plaintext private key already replaced concurrently")
+		return
+	}
+	if err != nil {
+		log.Error().Err(err).Str("org_id", orgID).Msg("saml: write back re-sealed private key failed")
+		return
+	}
+	log.Warn().Str("org_id", orgID).Msg("saml: private key was stored in plaintext — encrypted and written back")
 }
 
 // UpsertOrgSAMLConfig writes a SAML config row (insert or update).
 // keyPEM is encrypted with masterKey before storage.
 func UpsertOrgSAMLConfig(ctx context.Context, db *pgxpool.Pool, cfg *OrgSAMLConfig, masterKey []byte) error {
-	var keyEnc []byte
-	if len(masterKey) == 32 && cfg.KeyPEM != "" {
-		// Encrypt new rows with the HKDF-derived saml key (ADR-0038).
-		samlKey := samlServiceKey(masterKey)
-		enc, err := sharedcrypto.Encrypt(samlKey, []byte(cfg.KeyPEM))
-		if err != nil {
-			return fmt.Errorf("saml: encrypt private key: %w", err)
-		}
-		keyEnc = enc
+	// Never store the key in plaintext: without a valid master key the write
+	// fails instead of falling back (SealSAMLKey, ADR-0038).
+	keyEnc, err := SealSAMLKey(masterKey, cfg.KeyPEM)
+	if err != nil {
+		return err
 	}
-	_, err := db.Exec(ctx, `
+	_, err = db.Exec(ctx, `
 		INSERT INTO org_saml_configs (org_id, entity_id, acs_url, idp_metadata, cert_pem, key_pem, enabled, updated_at)
 		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, NOW())
 		ON CONFLICT (org_id) DO UPDATE SET

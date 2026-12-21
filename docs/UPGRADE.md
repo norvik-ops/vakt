@@ -280,6 +280,20 @@ Was du tun musst:
   oder nutze ein anderes Konto. Ein Skript, das CSV-Exporte weiterverarbeitet, muss den
   vorangestellten Apostroph bei solchen Zellen entfernen, wenn es den Originalwert braucht.
 
+### SAML-Schlüssel verschlüsselt gespeichert (ab v0.46.24)
+
+Keine Migration. Wer SAML über die Oberfläche eingerichtet hat (Einstellungen, SAML-Konfiguration),
+hatte den privaten Schlüssel des SP-Zertifikats im Klartext in der Datenbank. Damit liegt er auch
+in jedem Backup aus dieser Zeit. SAML ließ sich auf diesem Weg zudem nie starten. Ab dieser
+Version wird der Schlüssel mit `VAKT_SECRET_KEY` verschlüsselt. Ein vorhandener Klartext-Schlüssel
+wird beim nächsten SAML-Aufruf oder beim nächsten Speichern der SAML-Einstellungen verschlüsselt.
+
+Was du tun musst:
+- **Nur wenn du SAML über die Oberfläche eingerichtet hattest:** In den SAML-Einstellungen das
+  SP-Zertifikat neu erzeugen und das neue Zertifikat bzw. die neuen SP-Metadaten beim IdP
+  hinterlegen. Der alte Schlüssel gilt als offengelegt, weil er in DB-Dumps und Backups lesbar ist.
+- Wer SAML nie über die Oberfläche eingerichtet hat: nichts.
+
 ### MFA wird zum echten zweiten Faktor (ab v0.42.35)
 
 Bis v0.42.34 war MFA **enrollment-only**: ein korrektes Passwort stellte sofort

@@ -335,25 +335,25 @@ func (r *Repository) GetOrgSAMLConfigPublic(ctx context.Context, orgID string) (
 	return &c, nil
 }
 
-// UpsertOrgSAMLConfig writes entity_id, acs_url, idp_metadata, enabled, jit_provisioning.
-// If no cert/key row exists yet, a new self-signed cert is generated and stored.
-func (r *Repository) UpsertOrgSAMLConfig(ctx context.Context, orgID, entityID, acsURL, idpMetadata string, enabled, jitProvisioning bool) error {
-	// Check if cert already exists
-	var existingCert, existingKey []byte
-	_ = r.db.QueryRow(ctx,
+// GetSAMLKeyMaterial returns the stored cert PEM and the stored (sealed)
+// key_pem bytes. Both are nil when no row exists.
+func (r *Repository) GetSAMLKeyMaterial(ctx context.Context, orgID string) (certPEM, keyStored []byte, err error) {
+	err = r.db.QueryRow(ctx,
 		`SELECT cert_pem, key_pem FROM org_saml_configs WHERE org_id = $1::uuid`, orgID,
-	).Scan(&existingCert, &existingKey)
-
-	certPEM := string(existingCert)
-	keyPEM := string(existingKey)
-	if certPEM == "" || keyPEM == "" {
-		var err error
-		certPEM, keyPEM, err = generateSAMLCertForRepo(orgID)
-		if err != nil {
-			return fmt.Errorf("upsert saml config: generate cert: %w", err)
-		}
+	).Scan(&certPEM, &keyStored)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, nil
 	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("get saml key material: %w", err)
+	}
+	return certPEM, keyStored, nil
+}
 
+// UpsertOrgSAMLConfig writes the full SAML SP row. keyEnc MUST already be
+// sealed with auth.SealSAMLKey — the repository never sees the plaintext key.
+// Callers go through Service.UpsertOrgSAMLConfig.
+func (r *Repository) UpsertOrgSAMLConfig(ctx context.Context, orgID, entityID, acsURL, idpMetadata, certPEM string, keyEnc []byte, enabled, jitProvisioning bool) error {
 	_, err := r.db.Exec(ctx, `
 		INSERT INTO org_saml_configs (org_id, entity_id, acs_url, idp_metadata, cert_pem, key_pem, enabled, jit_provisioning, updated_at)
 		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, NOW())
@@ -366,24 +366,20 @@ func (r *Repository) UpsertOrgSAMLConfig(ctx context.Context, orgID, entityID, a
 			enabled          = EXCLUDED.enabled,
 			jit_provisioning = EXCLUDED.jit_provisioning,
 			updated_at       = NOW()`,
-		orgID, entityID, acsURL, idpMetadata, certPEM, []byte(keyPEM), enabled, jitProvisioning,
+		orgID, entityID, acsURL, idpMetadata, certPEM, keyEnc, enabled, jitProvisioning,
 	)
 	return err
 }
 
-// RegenerateSAMLCert generates a new self-signed cert and updates the DB.
-// Returns the new certPEM (public) for display in the admin UI.
-func (r *Repository) RegenerateSAMLCert(ctx context.Context, orgID string) (string, error) {
-	certPEM, keyPEM, err := generateSAMLCertForRepo(orgID)
-	if err != nil {
-		return "", err
-	}
-	_, err = r.db.Exec(ctx,
+// UpdateSAMLCert replaces cert and key of an existing row. keyEnc MUST already
+// be sealed with auth.SealSAMLKey. Callers go through Service.RegenerateSAMLCert.
+func (r *Repository) UpdateSAMLCert(ctx context.Context, orgID, certPEM string, keyEnc []byte) error {
+	_, err := r.db.Exec(ctx,
 		`UPDATE org_saml_configs SET cert_pem = $2, key_pem = $3, updated_at = NOW()
 		 WHERE org_id = $1::uuid`,
-		orgID, certPEM, []byte(keyPEM),
+		orgID, certPEM, keyEnc,
 	)
-	return certPEM, err
+	return err
 }
 
 // ─── S105-2: OIDC/Casdoor Config ─────────────────────────────────────────────

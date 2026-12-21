@@ -69,7 +69,7 @@ func (h *Handler) UpdateOrgSAMLConfig(c echo.Context) error {
 	if err := h.validate.Struct(in); err != nil {
 		return c.JSON(http.StatusUnprocessableEntity, map[string]string{"error": err.Error(), "code": "ADMIN_VALIDATION_ERROR"})
 	}
-	if err := h.service.repo.UpsertOrgSAMLConfig(c.Request().Context(), orgID, in.EntityID, in.ACSURL, in.IDPMetadata, in.Enabled, in.JITProvisioning); err != nil {
+	if err := h.service.UpsertOrgSAMLConfig(c.Request().Context(), orgID, in.EntityID, in.ACSURL, in.IDPMetadata, in.Enabled, in.JITProvisioning); err != nil {
 		log.Error().Err(err).Str("org_id", orgID).Msg("update org saml config failed")
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to update SAML config", "code": "ADMIN_SAML_ERROR"})
 	}
@@ -79,7 +79,7 @@ func (h *Handler) UpdateOrgSAMLConfig(c echo.Context) error {
 // RegenerateSAMLCert handles POST /api/v1/admin/org/saml-config/regenerate-cert.
 func (h *Handler) RegenerateSAMLCert(c echo.Context) error {
 	orgID, _ := c.Get("org_id").(string)
-	certPEM, err := h.service.repo.RegenerateSAMLCert(c.Request().Context(), orgID)
+	certPEM, err := h.service.RegenerateSAMLCert(c.Request().Context(), orgID)
 	if err != nil {
 		log.Error().Err(err).Str("org_id", orgID).Msg("regenerate saml cert failed")
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "cert generation failed", "code": "ADMIN_SAML_CERT_ERROR"})
