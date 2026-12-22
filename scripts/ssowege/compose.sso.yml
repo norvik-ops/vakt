@@ -1,0 +1,64 @@
+# SSO-Wege-Overlay: Casdoor als echter Test-IdP (Story sso-lauffaehig 5.11, X-1).
+#
+# Wird NUR von scripts/ssowege/ssowege.sh geladen, immer als dritte Datei nach dem
+# Kunden-docker-compose.yml und scripts/kernwege/compose.kernwege.yml. Das
+# Kernwege-Overlay wird nur gelesen (127.0.0.1-Port fuer caddy, api/worker ohne
+# `egress`, env_file aus dem Laufverzeichnis); dieses Overlay fuegt nur hinzu:
+#
+#   1. casdoor + casdoor-db. Casdoor haengt am internen Netz app-net, damit die API
+#      (die selbst kein `egress` hat) den Token-Tausch und /api/get-account erreicht.
+#      Der Browser erreicht Casdoor ueber 127.0.0.1:${SSO_CASDOOR_PORT}; Playwright
+#      loest den Namen `casdoor` auf 127.0.0.1 auf (playwright.ssowege.config.ts).
+#      Deshalb lauscht Casdoor im Container auf DEMSELBEN Port wie auf dem Host:
+#      CASDOOR_URL=http://casdoor:${SSO_CASDOOR_PORT} gilt fuer Browser und API.
+#   2. Keine festen container_name, kein Port ausser auf 127.0.0.1 (ADR-0099 Regel b).
+#   3. Images per Digest gepinnt (check_image_tags.py, Invarianten E/F): Postgres mit
+#      demselben Digest wie CI und Go-Integrationstests.
+#   4. Secrets kommen aus der zweiten --env-file (secrets.env im Laufverzeichnis,
+#      0600, je Lauf zufaellig erzeugt). Die API sieht sie nicht.
+services:
+  casdoor-db:
+    image: postgres:16.14-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777
+    environment:
+      POSTGRES_USER: casdoor
+      POSTGRES_PASSWORD: ${SSO_CASDOOR_DB_PW:?}
+      POSTGRES_DB: casdoor
+    networks:
+      - sso-idp-db
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U casdoor -d casdoor"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  casdoor:
+    # v4.38.0, Index-Digest von Docker Hub (2026-12-19).
+    image: casbin/casdoor:v4.38.0@sha256:7c7113de5b67a69cdb3cd2986219eb7fa603678ef52d0dc85818759395cf3720
+    depends_on:
+      casdoor-db:
+        condition: service_healthy
+    environment:
+      driverName: postgres
+      dataSourceName: "user=casdoor password=${SSO_CASDOOR_DB_PW:?} host=casdoor-db port=5432 sslmode=disable dbname=casdoor"
+      dbName: casdoor
+      origin: "http://casdoor:${SSO_CASDOOR_PORT:?}"
+      runmode: prod
+      initAdminPassword: ${SSO_CASDOOR_ADMIN_PW:?}
+    restart: on-failure
+    volumes:
+      # Kopie der app.conf aus dem Image, nur httpport ersetzt (ssowege.sh) — Casdoor
+      # liest den Port nicht aus der Umgebung.
+      - ${SSO_DIR:?}/casdoor-app.conf:/conf/app.conf:ro
+    networks:
+      - app-net
+      - sso-idp-db
+      - sso-host
+    ports:
+      - "127.0.0.1:${SSO_CASDOOR_PORT:?}:${SSO_CASDOOR_PORT:?}"
+
+networks:
+  sso-idp-db:
+    internal: true
+  # Nur fuer den veroeffentlichten Casdoor-Port — ein Container nur an internen
+  # Netzen kann keinen Port veroeffentlichen. api/worker haengen NICHT daran.
+  sso-host: {}

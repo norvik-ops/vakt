@@ -16,6 +16,10 @@ export default tseslint.config(
       'kernwege/**',
       'kernwege-results/**',
       'playwright.kernwege.config.ts',
+      // SSO-Wege (make sso-wege): Zusatzweg gegen echten Casdoor, wie kernwege/.
+      'ssowege/**',
+      'ssowege-results/**',
+      'playwright.ssowege.config.ts',
       'src/api/generated.ts',
       'src/components/ui/**',
     ],

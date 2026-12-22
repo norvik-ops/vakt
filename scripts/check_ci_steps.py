@@ -324,6 +324,10 @@ EXPECTED_JOBS = {
         # der Kontext "Kernwege" muss im Ruleset protected-flow nachgetragen werden,
         # sonst laeuft er, ohne den Merge zu sperren.
         "kernwege": "Kernwege",
+        # Story sso-lauffaehig 5.11 (X-3): Zusatzweg gegen echten Casdoor, neu am
+        # 2026-12-22. Bewusst NICHT im Ruleset protected-flow — ob er den Merge
+        # sperrt, entscheidet der Inhaber.
+        "sso-wege": "SSO-Wege",
     },
     ".github/workflows/docs.yml": {
         "doc-consistency": "Doc consistency (drift + links)",
@@ -374,6 +378,11 @@ REQUIRED_STEPS = {
     (".github/workflows/ci.yml", "kernwege"): [
         "Playwright-Browser (Chromium)",
         "Kernwege (make kernwege)",
+    ],
+    (".github/workflows/ci.yml", "sso-wege"): [
+        "Betroffene Pfade (SSO-Weg)",
+        "SSO-Wege (make sso-wege)",
+        "SSO-Wege-Stack abraeumen (nur eigenes Projekt)",
     ],
     (".github/workflows/ci.yml", "helm-chart"): [
         "helm lint",

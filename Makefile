@@ -1,4 +1,4 @@
-.PHONY: kernwege dev api-local frontend-local stop stop-local test lint build migrate seed seed-local backup public-mirror rotate-key install-hooks test-restore test-backup test-deploy-gate test-backup-wiring test-offsite-order test-backup-sftp
+.PHONY: kernwege sso-wege dev api-local frontend-local stop stop-local test lint build migrate seed seed-local backup public-mirror rotate-key install-hooks test-restore test-backup test-deploy-gate test-backup-wiring test-offsite-order test-backup-sftp
 
 # Lokale Overrides fuer interne Ops-Ziele (z.B. BILLING_HOST). Gitignored und NICHT
 # im oeffentlichen Mirror — Infra-Namen gehoeren nicht ins Kunden-Repo.
@@ -109,6 +109,14 @@ test:
 # Optionen (Umgebung): KW_KEEP=1 KW_SKIP_BUILD=1 KW_UPDATE=0 — siehe scripts/kernwege/kernwege.sh.
 kernwege: ## Kernwege 1-10 Ende-zu-Ende gegen frische Instanz (CI-Job "Kernwege")
 	@bash scripts/kernwege/kernwege.sh
+
+# ── SSO-Wege — Zusatzweg, KEIN Kernweg (Story sso-lauffaehig 5.11) ────────────
+# Echter OIDC-Klickweg gegen einen echten Casdoor: frische Instanz (Projekt
+# vakt-sso, 127.0.0.1:18580) plus Casdoor (127.0.0.1:18581), eigene Einrichtung,
+# Playwright-Specs in frontend/ssowege/, danach abraeumen. Braucht dasselbe wie
+# make kernwege. Optionen: SSO_KEEP=1 SSO_SKIP_BUILD=1 — siehe scripts/ssowege/ssowege.sh.
+sso-wege: ## SSO-Wege (OIDC gegen echten Casdoor) gegen frische Instanz (CI-Job "SSO-Wege")
+	@bash scripts/ssowege/ssowege.sh
 
 test-restore: ## S89-1: restore.sh hardening shell test (key-leak + tamper checks)
 	@bash scripts/restore_test.sh

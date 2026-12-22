@@ -60,7 +60,7 @@ export default defineConfig({
     globals: true,
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
-    // e2e/ und kernwege/ sind Playwright-Suiten (eigener Runner), keine Vitest-Tests.
-    exclude: ['**/node_modules/**', '**/e2e/**', '**/kernwege/**'],
+    // e2e/, kernwege/ und ssowege/ sind Playwright-Suiten (eigener Runner), keine Vitest-Tests.
+    exclude: ['**/node_modules/**', '**/e2e/**', '**/kernwege/**', '**/ssowege/**'],
   },
 })

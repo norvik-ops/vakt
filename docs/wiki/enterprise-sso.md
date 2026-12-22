@@ -10,8 +10,11 @@
 >   gestartete Anfrage annimmt. Der Einstieg `GET /api/v1/auth/saml/initiate` gibt JSON zurück,
 >   keine Weiterleitung. Einen Anmelde-Weg per Klick gibt es damit derzeit nicht. Ohne Lizenz
 >   leiten `saml/initiate` und `saml/acs` auf `/login?error=sso_unavailable` (früher 402).
-> - **OIDC/Casdoor:** Der Browserweg ist vollständig (Abschnitt 1b), nur am Code und in
->   Integrationstests mit einem simulierten Casdoor geprüft, noch nicht gegen einen echten.
+> - **OIDC/Casdoor:** Der Browserweg ist vollständig (Abschnitt 1b). Ein automatischer Test
+>   klickt ihn bei jeder Änderung am SSO-Code gegen einen echten Casdoor (v4.38.0) durch:
+>   Chromium, frische Instanz. Das Cookie-Verhalten nach der Rückkehr vom IdP ist zusätzlich
+>   einmalig in Firefox und WebKit geprüft. Nicht geprüft: Safari mit Tracking-Schutz (ITP),
+>   Firefox mit strengem Tracking-Schutz und andere IdPs (Entra ID, Okta, Keycloak).
 >   Der Login liest nur die Umgebungsvariablen `CASDOOR_*`; die in der Oberfläche gespeicherte
 >   OIDC-Konfiguration wird beim Login noch nicht benutzt.
 >
