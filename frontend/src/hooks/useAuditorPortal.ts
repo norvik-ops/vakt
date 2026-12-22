@@ -164,7 +164,14 @@ export function downloadAuditorZip(token: string) {
   void fetch('/api/v1/auditor/vaktcomply/export.zip', {
     headers: { Authorization: `Bearer ${token}` },
   })
-    .then((r) => r.blob())
+    .then((r) => {
+      // Ohne diese Prüfung wurde eine JSON-Fehlermeldung als .zip gespeichert
+      // (Codex-Kernwege 2026-12-22, Befund 6, gleiches Muster). Das Portal liegt
+      // außerhalb des Layouts und hat keinen Toaster: kein Download ist hier das
+      // Ergebnis, wie beim PDF-Export daneben.
+      if (!r.ok) throw new Error('ZIP_FAILED')
+      return r.blob()
+    })
     .then((blob) => {
       const url = URL.createObjectURL(blob)
       a.href = url

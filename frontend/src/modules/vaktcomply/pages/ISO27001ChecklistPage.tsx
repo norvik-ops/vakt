@@ -1,11 +1,15 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronRight, Download, FileDown } from 'lucide-react'
 import { PageHeader } from '../../../shared/components/PageHeader'
 import { Badge } from '../../../components/ui/badge'
 import { Button } from '../../../components/ui/button'
 import { useFrameworks, useDownloadAuditPackage, useDownloadSoAPDF } from '../hooks/useFrameworks'
 import { TermTooltip } from '../../../shared/components/TermTooltip'
+import { FeatureLock } from '../../../shared/components/ProGate'
+import { isUnsoldFeature } from '../../../shared/featureTiers'
+import type { FeatureLockedError } from '../../../api/client'
 
 // ─── Data ──────────────────────────────────────────────────────────────────────
 
@@ -236,9 +240,12 @@ export default function ISO27001ChecklistPage() {
   const [expanded, setExpanded] = useState<Record<string, boolean>>(
     Object.fromEntries(CLAUSES.map((c) => [c.id, true])),
   )
+  const { t } = useTranslation()
   const { data: frameworks } = useFrameworks()
   const downloadSoA = useDownloadSoAPDF()
   const downloadAuditPackage = useDownloadAuditPackage()
+  // 402 beim Export: die Sperre als FeatureLock zeigen statt einer kaputten Datei.
+  const [locked, setLocked] = useState<FeatureLockedError | null>(null)
 
   const iso27001 = frameworks?.find((f) =>
     f.name.toLowerCase().includes('iso 27001') || f.name.toLowerCase().includes('iso27001'),
@@ -259,7 +266,7 @@ export default function ISO27001ChecklistPage() {
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => { downloadSoA(iso27001.id, iso27001.name); }}
+                onClick={() => { setLocked(null); void downloadSoA(iso27001.id, iso27001.name, { onLocked: setLocked }); }}
               >
                 <FileDown className="w-4 h-4 mr-1.5" />
                 SoA exportieren
@@ -267,15 +274,25 @@ export default function ISO27001ChecklistPage() {
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => { downloadAuditPackage(iso27001.id, iso27001.name); }}
+                onClick={() => { setLocked(null); void downloadAuditPackage({ onLocked: setLocked }); }}
+                aria-describedby="iso-audit-package-hint"
               >
                 <Download className="w-4 h-4 mr-1.5" />
-                Audit-Paket exportieren (ZIP)
+                {t('vaktcomply.iso27001Checklist.exportAuditPackage')}
               </Button>
             </div>
           )
         }
       />
+
+      {/* Der Knopf lädt den Haupt-Export (kein Framework-Filter): das sichtbar sagen. */}
+      {iso27001 && (
+        <p id="iso-audit-package-hint" className="px-6 pt-2 text-xs text-secondary">
+          {t('vaktcomply.iso27001Checklist.exportAuditPackageHint')}
+        </p>
+      )}
+
+      {locked && <FeatureLock kind={isUnsoldFeature(locked.feature) ? 'unsold' : 'pro'} />}
 
       <div className="p-6 space-y-4">
         {/* Summary badges */}

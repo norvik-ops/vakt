@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '../../../api/client'
+import { downloadBlob } from '../../../shared/utils/downloadBlob'
 import type { Control, Evidence, UpdateControlInput, ComplianceScore } from '../types'
 import { EVIDENCE_REGISTER_KEY } from './useEvidenceRegister'
 
@@ -113,21 +114,9 @@ export function useUpdateControl(frameworkId: string) {
 }
 
 export function useExportControl(controlId: string) {
+  // downloadBlob prüft res.ok: Ein Fehler wird gemeldet statt als .zip gespeichert.
   return () => {
-    void fetch(`/api/v1/vaktcomply/controls/${controlId}/export`, {
-      credentials: 'include',
-    })
-      .then((r) => r.blob())
-      .then((blob) => {
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = `control-${controlId}.zip`
-        document.body.appendChild(a)
-        a.click()
-        a.remove()
-        URL.revokeObjectURL(url)
-      })
+    void downloadBlob(`/api/v1/vaktcomply/controls/${controlId}/export`, `control-${controlId}.zip`)
   }
 }
 

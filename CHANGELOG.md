@@ -6,6 +6,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Behoben
+- **Das Audit-Paket der ISO-27001-Seite enthält die hochgeladenen Belegdateien.** Der Knopf
+  „Audit-Paket exportieren (ZIP, alle Frameworks)“ unter *ISO 27001 Annex A* lädt jetzt dasselbe Paket wie die
+  Framework-Übersicht. Vorher fehlten darin die Belege selbst, es lagen nur Textzettel bei. Das
+  Paket umfasst alle aktiven Frameworks.
+- **Exporte ohne Lizenz oder mit Serverfehler speichern keine kaputte Datei mehr.** SoA-PDF,
+  Framework-PDF, Kontroll-Export und das ZIP im Auditor-Portal prüfen die Antwort. Fehlt die
+  Pro-Lizenz, zeigt Vakt den Lizenz-Hinweis, statt eine JSON-Fehlermeldung als `.pdf` oder `.zip`
+  herunterzuladen.
+
 ---
 ## [0.46.24] — 2026-12-22
 

@@ -1641,6 +1641,10 @@
       "derived_one": "aus {{count}} Nachweis abgeleitet",
       "derived_other": "aus {{count}} Nachweisen abgeleitet",
       "derivedHint": "Diesen Status hat niemand gesetzt: Er ergibt sich aus den angehängten Nachweisen (1 Nachweis = in Bearbeitung, ab 2 = umgesetzt), zum Beispiel aus einer bestätigten Richtlinie. Kontrolle öffnen, um die Nachweise zu prüfen."
+    },
+    "iso27001Checklist": {
+      "exportAuditPackage": "Audit-Paket exportieren (ZIP, alle Frameworks)",
+      "exportAuditPackageHint": "Das Audit-Paket enthält alle aktiven Frameworks samt hochgeladener Belegdateien."
     }
   },
   "settingsPage": {

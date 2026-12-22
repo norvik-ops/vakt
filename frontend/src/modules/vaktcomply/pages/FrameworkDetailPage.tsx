@@ -908,7 +908,7 @@ export default function FrameworkDetailPage() {
               <FileDown className="w-4 h-4 mr-1" />
               RTF Export
             </Button>
-            <Button variant="outline" size="sm" onClick={() => { downloadPDF(frameworkId, framework ? displayName : undefined); }}>
+            <Button variant="outline" size="sm" onClick={() => { void downloadPDF(frameworkId, framework ? displayName : undefined); }}>
               <FileDown className="w-4 h-4 mr-1" />
               PDF Export
             </Button>

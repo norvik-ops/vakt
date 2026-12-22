@@ -1641,6 +1641,10 @@
       "derived_one": "derived from {{count}} piece of evidence",
       "derived_other": "derived from {{count}} pieces of evidence",
       "derivedHint": "Nobody set this status: it follows from the attached evidence (1 piece = in progress, 2 or more = implemented), for example from an accepted policy. Open the control to review the evidence."
+    },
+    "iso27001Checklist": {
+      "exportAuditPackage": "Export audit package (ZIP, all frameworks)",
+      "exportAuditPackageHint": "The audit package contains all active frameworks including uploaded evidence files."
     }
   },
   "settingsPage": {

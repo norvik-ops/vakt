@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '../../../api/client'
+import { downloadBlob, type DownloadBlobOptions } from '../../../shared/utils/downloadBlob'
 import type { Framework, ReadinessReport, GapAnalysis, Control } from '../types'
 import type { CursorPaginatedResponse } from '../../../shared/types/pagination'
 
@@ -148,65 +149,51 @@ export function useFrameworkControls(frameworkId: string) {
   })
 }
 
+// Downloads laufen über downloadBlob: Es prüft res.ok, speichert bei einem
+// Fehler nichts und zeigt bei 402 den Lizenz-Hinweis. Vorher wurde die
+// JSON-Fehlermeldung einer Pro-Route als .pdf/.zip gespeichert
+// (Codex-Kernwege 2026-12-22, Befund 6). Mit `onLocked` zeigt die Seite die
+// Sperre selbst (ProGate), sonst kommt ein Toast.
+
 export function useDownloadFrameworkPDF() {
-  return (frameworkId: string, frameworkName?: string) => {
-    void fetch(`/api/v1/vaktcomply/frameworks/${frameworkId}/export-pdf`, {
-      credentials: 'include',
-    })
-      .then((r) => r.blob())
-      .then((blob) => {
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = frameworkName
-          ? `${frameworkName} Compliance.pdf`
-          : `framework-${frameworkId.slice(0, 8)}.pdf`
-        document.body.appendChild(a)
-        a.click()
-        a.remove()
-        URL.revokeObjectURL(url)
-      })
-  }
+  return (frameworkId: string, frameworkName?: string, options?: DownloadBlobOptions) =>
+    downloadBlob(
+      `/api/v1/vaktcomply/frameworks/${frameworkId}/export-pdf`,
+      frameworkName ? `${frameworkName} Compliance.pdf` : `framework-${frameworkId.slice(0, 8)}.pdf`,
+      undefined,
+      options,
+    )
 }
 
 export function useDownloadSoAPDF() {
-  return (frameworkId: string, frameworkName?: string) => {
-    void fetch(`/api/v1/vaktcomply/frameworks/${frameworkId}/soa.pdf`, {
-      credentials: 'include',
-    })
-      .then((r) => r.blob())
-      .then((blob) => {
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = frameworkName
-          ? `${frameworkName} — Statement of Applicability.pdf`
-          : `soa-${frameworkId.slice(0, 8)}.pdf`
-        document.body.appendChild(a)
-        a.click()
-        a.remove()
-        URL.revokeObjectURL(url)
-      })
-  }
+  return (frameworkId: string, frameworkName?: string, options?: DownloadBlobOptions) =>
+    downloadBlob(
+      `/api/v1/vaktcomply/frameworks/${frameworkId}/soa.pdf`,
+      frameworkName
+        ? `${frameworkName} — Statement of Applicability.pdf`
+        : `soa-${frameworkId.slice(0, 8)}.pdf`,
+      undefined,
+      options,
+    )
 }
 
+/**
+ * Das Audit-Paket der Organisation — derselbe Export wie auf der
+ * Framework-Übersicht und in Kernweg 9 (`/vaktcomply/export/audit-package`,
+ * shared/audit). Nur er enthält die hochgeladenen Belegdateien.
+ *
+ * Bis 2026-12-22 rief der Knopf der ISO-27001-Seite
+ * `/frameworks/:id/audit-package.zip` auf: Dieser Export schreibt nur Index,
+ * Zusammenfassung und Textdateien, die Belege fehlten (Codex-Kernwege, Befund 3;
+ * Geschwister von R1-14c-03/R1-KW-12). Der Haupt-Export kennt keinen
+ * Framework-Filter, das Paket umfasst also alle aktiven Frameworks.
+ */
 export function useDownloadAuditPackage() {
-  return (frameworkId: string, frameworkName?: string) => {
-    void fetch(`/api/v1/vaktcomply/frameworks/${frameworkId}/audit-package.zip`, {
-      credentials: 'include',
-    })
-      .then((r) => r.blob())
-      .then((blob) => {
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = frameworkName
-          ? `audit-package-${frameworkName}.zip`
-          : `audit-package-${frameworkId.slice(0, 8)}.zip`
-        document.body.appendChild(a)
-        a.click()
-        a.remove()
-        URL.revokeObjectURL(url)
-      })
-  }
+  return (options?: DownloadBlobOptions) =>
+    downloadBlob(
+      '/api/v1/vaktcomply/export/audit-package',
+      `audit-paket-${new Date().toISOString().slice(0, 10)}.zip`,
+      undefined,
+      options,
+    )
 }

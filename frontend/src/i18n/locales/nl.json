@@ -1641,6 +1641,10 @@
       "derived_one": "afgeleid uit {{count}} bewijsstuk",
       "derived_other": "afgeleid uit {{count}} bewijsstukken",
       "derivedHint": "Niemand heeft deze status ingesteld: hij volgt uit het bijgevoegde bewijs (1 stuk = in uitvoering, 2 of meer = geïmplementeerd), bijvoorbeeld uit een geaccepteerd beleid. Open de control om het bewijs te controleren."
+    },
+    "iso27001Checklist": {
+      "exportAuditPackage": "Auditpakket exporteren (ZIP, alle frameworks)",
+      "exportAuditPackageHint": "Het auditpakket bevat alle actieve frameworks inclusief de geüploade bewijsbestanden."
     }
   },
   "settingsPage": {

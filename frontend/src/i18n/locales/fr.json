@@ -1641,6 +1641,10 @@
       "derived_one": "déduit de {{count}} preuve",
       "derived_other": "déduit de {{count}} preuves",
       "derivedHint": "Personne n'a défini ce statut : il découle des preuves jointes (1 preuve = en cours, 2 ou plus = mis en œuvre), par exemple d'une politique acceptée. Ouvrez le contrôle pour vérifier les preuves."
+    },
+    "iso27001Checklist": {
+      "exportAuditPackage": "Exporter le dossier d'audit (ZIP, tous les référentiels)",
+      "exportAuditPackageHint": "Le dossier d'audit contient tous les référentiels actifs, avec les fichiers de preuve téléversés."
     }
   },
   "settingsPage": {

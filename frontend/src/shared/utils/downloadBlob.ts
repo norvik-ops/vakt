@@ -1,5 +1,6 @@
+import i18next from 'i18next'
 import { toast } from '../hooks/useToast'
-import { readCsrfToken } from '../../api/client'
+import { FeatureLockedError, readCsrfToken } from '../../api/client'
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
@@ -24,11 +25,23 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
  * in. The token is attached for non-safe methods, from the canonical
  * readCsrfToken() so the in-memory fallback survives a proxy that rewrites
  * Set-Cookie.
+ *
+ * Lizenz-Sperre (Codex-Kernwege 2026-12-22, Befund 6): Eine Pro-Route antwortet
+ * ohne Lizenz mit 402 und JSON. Das wird zu einem FeatureLockedError, derselben
+ * Fehlerklasse, die ProGate/FeatureLock überall als Sperre darstellt. Gibt der
+ * Aufrufer `onLocked` mit, zeigt er die Sperre selbst (z. B. per <ProGate>);
+ * sonst kommt ein Toast mit dem Lizenz-Hinweis statt des rohen Fehlerschlüssels.
  */
+export interface DownloadBlobOptions {
+  /** Wird bei 402 statt des Toasts aufgerufen. */
+  onLocked?: (err: FeatureLockedError) => void
+}
+
 export async function downloadBlob(
   url: string,
   filename: string,
   init?: RequestInit,
+  options?: DownloadBlobOptions,
 ): Promise<boolean> {
   const method = (init?.method ?? 'GET').toUpperCase()
   const csrf = SAFE_METHODS.has(method) ? null : readCsrfToken()
@@ -40,6 +53,10 @@ export async function downloadBlob(
       // v0.42.22 spread-order rule.
       headers: { ...(init?.headers as Record<string, string> | undefined), ...(csrf ? { 'X-CSRF-Token': csrf } : {}) },
     })
+    if (res.status === 402) {
+      const locked = (await res.json().catch(() => ({}))) as { feature?: string }
+      throw new FeatureLockedError(locked.feature ?? 'unknown')
+    }
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string }
       throw new Error(body.error ?? body.message ?? `HTTP ${res.status.toString()}`)
@@ -55,6 +72,11 @@ export async function downloadBlob(
     URL.revokeObjectURL(objectURL)
     return true
   } catch (err) {
+    if (err instanceof FeatureLockedError) {
+      if (options?.onLocked) options.onLocked(err)
+      else toast(i18next.t('errors.pro.hintShort'), 'error')
+      return false
+    }
     toast(err instanceof Error ? err.message : 'Export fehlgeschlagen', 'error')
     return false
   }
