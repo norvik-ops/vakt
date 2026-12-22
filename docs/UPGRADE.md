@@ -280,30 +280,42 @@ Was du tun musst:
   oder nutze ein anderes Konto. Ein Skript, das CSV-Exporte weiterverarbeitet, muss den
   vorangestellten Apostroph bei solchen Zellen entfernen, wenn es den Originalwert braucht.
 
-### OIDC-Login als Browserweg, neue Redirect-URI (ab v0.46.24)
+### SSO: OIDC als Browserweg, SAML-Schlüssel verschlüsselt (ab v0.46.24)
 
-Keine Migration. Betrifft nur Instanzen, die OIDC über Casdoor (`CASDOOR_*`) nutzen.
+Keine Migration. Betrifft nur Instanzen mit SSO: OIDC über Casdoor (`CASDOOR_*`) oder SAML, das über
+die Oberfläche eingerichtet wurde. Wer kein SSO nutzt, muss nichts tun.
 
-Der OIDC-Login läuft jetzt ganz über den Server: Casdoor schickt den Browser an das Backend
-zurück, das die Sitzung setzt und auf `/auth/sso-complete` weiterleitet. Der State ist an den
-Browser gebunden (Cookie `oidc_state`). Das schließt einen Login-CSRF, bei dem ein fremder Link
-das Opfer in das Konto des Angreifers einloggen konnte.
+Noch nicht enthalten: SSO-Login per SAML im Browser, Einladung per SSO und eine OIDC-Konfiguration
+über die Oberfläche. OIDC wird weiter über die Umgebungsvariablen eingerichtet; die
+OIDC-Einstellungen in der Oberfläche weisen darauf hin.
+
+**Was sich ändert.** Der OIDC-Login läuft jetzt ganz über den Server: Casdoor schickt den Browser an
+das Backend zurück, das die Sitzung setzt und auf `/auth/sso-complete` weiterleitet. Der State ist an
+den Browser gebunden (Cookie `oidc_state`). Das schließt einen Login-CSRF, bei dem ein fremder Link
+das Opfer in das Konto des Angreifers einloggen konnte. Der private Schlüssel des SAML-SP-Zertifikats
+wird mit `VAKT_SECRET_KEY` verschlüsselt gespeichert; bisher lag er bei über die Oberfläche
+eingerichtetem SAML im Klartext in der Datenbank und damit in jedem Backup aus dieser Zeit.
 
 Was du tun musst:
-- **Redirect-URI in Casdoor umstellen.** Alt: `<VAKT_FRONTEND_URL>/auth/callback`. Neu:
-  `<VAKT_FRONTEND_URL>/api/v1/auth/oidc/callback`. Ohne diese Änderung lehnt Casdoor den
-  Rücksprung ab oder er endet auf einer Seite, die es nicht gibt.
-- **JIT bewusst einschalten, falls gewünscht.** Bisher legte jeder SSO-Login ein unbekanntes
-  Konto an. Jetzt ist das aus (`CASDOOR_JIT_PROVISIONING`, Standard `false`): Unbekannte Nutzer
-  landen auf `/login?error=sso_user_not_provisioned`. Wer das alte Verhalten will, setzt
-  `CASDOOR_JIT_PROVISIONING=true`; neue Konten werden Viewer der Organisation dieser Instanz.
-- **Alle drei Variablen setzen.** `CASDOOR_URL`, `CASDOOR_CLIENT_ID` und `CASDOOR_CLIENT_SECRET`
-  gelten nur zusammen. Fehlt eine, ist der SSO-Knopf aus und das Log nennt beim Start die
-  fehlende Variable.
-- **Eigene Skripte gegen die API prüfen.** `POST /api/v1/auth/oidc/callback` gibt es nicht mehr
-  (Antwort `405`). `GET /api/v1/auth/oidc/initiate` antwortet mit `302` statt mit JSON
-  `{state, redirect_url}`. Ohne Lizenz antworten `oidc/initiate`, `oidc/callback`,
-  `saml/initiate` und `saml/acs` mit `302` auf `/login?error=sso_unavailable` statt mit `402`.
+1. **OIDC: Redirect-URI in Casdoor umstellen.** Alt: `<VAKT_FRONTEND_URL>/auth/callback`. Neu:
+   `<VAKT_FRONTEND_URL>/api/v1/auth/oidc/callback`. Ohne diese Änderung lehnt Casdoor den
+   Rücksprung ab oder er endet auf einer Seite, die es nicht gibt.
+2. **OIDC: Alle drei Variablen setzen.** `CASDOOR_URL`, `CASDOOR_CLIENT_ID` und
+   `CASDOOR_CLIENT_SECRET` gelten nur zusammen. Fehlt eine, ist der SSO-Knopf aus und das Log nennt
+   beim Start die fehlende Variable.
+3. **OIDC: JIT bewusst einschalten, falls gewünscht.** Bisher legte jeder SSO-Login ein unbekanntes
+   Konto an. Jetzt ist das aus (`CASDOOR_JIT_PROVISIONING`, Standard `false`): Unbekannte Nutzer
+   landen auf `/login?error=sso_user_not_provisioned`. Wer das alte Verhalten will, setzt
+   `CASDOOR_JIT_PROVISIONING=true`; neue Konten werden Viewer der Organisation dieser Instanz.
+4. **SAML, nur wenn über die Oberfläche eingerichtet:** In den SAML-Einstellungen das
+   SP-Zertifikat neu erzeugen und das neue Zertifikat bzw. die neuen SP-Metadaten beim IdP
+   hinterlegen. Der alte Schlüssel gilt als offengelegt, weil er in DB-Dumps und Backups lesbar
+   ist. Ein vorhandener Klartext-Schlüssel wird beim nächsten SAML-Aufruf oder beim nächsten
+   Speichern der SAML-Einstellungen verschlüsselt; ältere Backups ändert das nicht.
+5. **Eigene Skripte gegen die API prüfen.** `POST /api/v1/auth/oidc/callback` gibt es nicht mehr
+   (Antwort `405`). `GET /api/v1/auth/oidc/initiate` antwortet mit `302` statt mit JSON
+   `{state, redirect_url}`. Ohne Lizenz antworten `oidc/initiate`, `oidc/callback`,
+   `saml/initiate` und `saml/acs` mit `302` auf `/login?error=sso_unavailable` statt mit `402`.
 
 Was sich sonst ändert:
 - Der SSO-Knopf erscheint nur noch, wenn `GET /api/v1/auth/sso/methods` `oidc: true` meldet,
@@ -314,20 +326,11 @@ Was sich sonst ändert:
   älteren Werten (etwa `google`) werden beim nächsten Login über eine vom IdP bestätigte E-Mail
   neu verknüpft; das steht als `sso_identity_relinked` im Audit-Log. Ist die E-Mail beim IdP
   nicht bestätigt, schlägt der Login mit `sso_email_not_verified` fehl.
-
-### SAML-Schlüssel verschlüsselt gespeichert (ab v0.46.24)
-
-Keine Migration. Wer SAML über die Oberfläche eingerichtet hat (Einstellungen, SAML-Konfiguration),
-hatte den privaten Schlüssel des SP-Zertifikats im Klartext in der Datenbank. Damit liegt er auch
-in jedem Backup aus dieser Zeit. SAML ließ sich auf diesem Weg zudem nie starten. Ab dieser
-Version wird der Schlüssel mit `VAKT_SECRET_KEY` verschlüsselt. Ein vorhandener Klartext-Schlüssel
-wird beim nächsten SAML-Aufruf oder beim nächsten Speichern der SAML-Einstellungen verschlüsselt.
-
-Was du tun musst:
-- **Nur wenn du SAML über die Oberfläche eingerichtet hattest:** In den SAML-Einstellungen das
-  SP-Zertifikat neu erzeugen und das neue Zertifikat bzw. die neuen SP-Metadaten beim IdP
-  hinterlegen. Der alte Schlüssel gilt als offengelegt, weil er in DB-Dumps und Backups lesbar ist.
-- Wer SAML nie über die Oberfläche eingerichtet hat: nichts.
+- Deaktivierte Konten (`is_active = FALSE`, etwa per SCIM) und Konten ohne Mitgliedschaft in der
+  Organisation bekommen per SSO keine Sitzung mehr (`sso_account_inactive`).
+- Die 2FA-Pflicht gilt unverändert auch für SSO-Nutzer: Verlangt die Organisation TOTP, müssen sie
+  TOTP in Vakt einrichten, sonst bekommen sie `MFA_REQUIRED`. Mit eingerichtetem TOTP gilt der
+  SSO-Login als zweiter Faktor, Vakt fragt kein TOTP zusätzlich ab.
 
 ### MFA wird zum echten zweiten Faktor (ab v0.42.35)
 

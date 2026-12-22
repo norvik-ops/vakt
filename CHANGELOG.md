@@ -6,14 +6,26 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
-> **Upgrade-Hinweis:** Keine Migration. Wer OIDC über Casdoor nutzt, muss in Casdoor die
-> Redirect-URI auf `<VAKT_FRONTEND_URL>/api/v1/auth/oidc/callback` umstellen; JIT ist jetzt
-> standardmäßig aus. Details: `docs/UPGRADE.md`, Abschnitt „OIDC-Login als Browserweg, neue
-> Redirect-URI (ab v0.46.24)“.
+---
+## [0.46.24] — 2026-12-22
+
+> **Upgrade-Hinweis:** Keine Migration. **Breaking für alle, die OIDC über Casdoor nutzen:** In
+> Casdoor die Redirect-URI auf `<VAKT_FRONTEND_URL>/api/v1/auth/oidc/callback` umstellen;
+> `POST /api/v1/auth/oidc/callback` gibt es nicht mehr; die JIT-Anlage unbekannter Nutzer ist
+> jetzt standardmäßig aus. **Wer SAML über die Oberfläche eingerichtet hatte:** SP-Zertifikat neu
+> erzeugen und beim IdP hinterlegen. Details: `docs/UPGRADE.md`, Abschnitt „SSO: OIDC als
+> Browserweg, SAML-Schlüssel verschlüsselt (ab v0.46.24)“.
+>
+> **Noch nicht enthalten:** SSO-Login per SAML im Browser, Einladung per SSO und eine
+> OIDC-Konfiguration über die Oberfläche kommen erst in einem späteren Release. OIDC wird weiter
+> über die Umgebungsvariablen `CASDOOR_*` eingerichtet; die OIDC-Einstellungen in der Oberfläche
+> weisen darauf hin.
 
 ### Breaking
 - **`POST /api/v1/auth/oidc/callback` entfällt.** Der Rückweg von Casdoor ist jetzt
   `GET /api/v1/auth/oidc/callback` und leitet weiter, statt JSON zu liefern. Ein POST bekommt `405`.
+- **Neue Redirect-URI für OIDC.** Alt: `<VAKT_FRONTEND_URL>/auth/callback`, neu:
+  `<VAKT_FRONTEND_URL>/api/v1/auth/oidc/callback`. Ohne Umstellung in Casdoor scheitert der Login.
 - **`GET /api/v1/auth/oidc/initiate` leitet zu Casdoor weiter (`302`)**, statt JSON
   `{state, redirect_url}` zu liefern. Der Parameter `provider` wird ignoriert.
 - **Ohne Lizenz leiten die SSO-Browserrouten auf `/login?error=sso_unavailable`** statt `402`
@@ -41,7 +53,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   (Audit-Eintrag `sso_identity_relinked`).
 - **SSO nur mit gültiger Lizenz und nicht im Demo-Modus.** Eine abgelaufene Lizenz sperrt auch
   einen Login, der vor dem Ablauf gestartet wurde. `/health.sso_enabled` folgt derselben Regel.
-- **Deaktivierte Konten bekommen per SSO keine Sitzung mehr:** OIDC, SAML über Casdoor und Direkt-SAML lehnen ein Konto mit `is_active = FALSE` (etwa per SCIM deaktiviert) oder ohne Mitgliedschaft in der Organisation mit `sso_account_inactive` ab, statt eine Sitzung auszugeben oder mit HTTP 500 abzubrechen.
+- **Deaktivierte Konten bekommen per SSO keine Sitzung mehr:** OIDC, SAML über Casdoor und
+  Direkt-SAML lehnen ein Konto mit `is_active = FALSE` (etwa per SCIM deaktiviert) oder ohne
+  Mitgliedschaft in der Organisation mit `sso_account_inactive` ab, statt eine Sitzung auszugeben
+  oder mit HTTP 500 abzubrechen.
+- **Der private SAML-SP-Schlüssel wird verschlüsselt gespeichert.** Wer SAML über die Oberfläche
+  eingerichtet hatte, hatte den Schlüssel im Klartext in der Datenbank und damit in jedem Backup.
+  Jetzt wird er mit `VAKT_SECRET_KEY` verschlüsselt; ein vorhandener Klartext-Schlüssel wird beim
+  nächsten SAML-Aufruf oder beim nächsten Speichern der SAML-Einstellungen verschlüsselt. Ältere
+  Backups enthalten ihn weiter im Klartext, deshalb das Zertifikat neu erzeugen.
+- **Unverändert:** Verlangt eine Organisation TOTP, müssen auch SSO-Nutzer TOTP in Vakt
+  einrichten. Ob Vakt der MFA des IdP vertraut, ist noch nicht entschieden.
+
+### Tests und CI
+- **Echter OIDC-Klickweg gegen Casdoor** als eigener CI-Job „SSO-Wege“ (`make sso-wege`): Knopf,
+  Casdoor, Rückweg und Dashboard sowie die Fehlerwege, im Browser gegen eine frische Instanz.
+- **Der Public-Mirror-Sync** läuft nur noch einzeln je Ref und in einem eigenen Verzeichnis je
+  Lauf. Zwei gleichzeitige Läufe löschen sich nicht mehr gegenseitig den Klon.
 
 ---
 ## [0.46.23] — 2026-12-21
