@@ -639,6 +639,12 @@ func (h *Handler) OIDCCallback(c echo.Context) error {
 				"code":  "AUTH_OIDC_NOT_CONFIGURED",
 			})
 		}
+		if errors.Is(err, ErrSSOAccountInactive) {
+			return c.JSON(http.StatusForbidden, map[string]string{
+				"error": "account inactive",
+				"code":  "sso_account_inactive",
+			})
+		}
 		log.Error().Err(err).Str("provider", input.Provider).Msg("OIDC login failed")
 		return c.JSON(http.StatusInternalServerError, map[string]string{
 			"error": "OIDC login failed",
@@ -690,6 +696,12 @@ func (h *Handler) SAMLCallback(c echo.Context) error {
 			return c.JSON(http.StatusNotImplemented, map[string]string{
 				"error": err.Error(),
 				"code":  "AUTH_SAML_NOT_CONFIGURED",
+			})
+		}
+		if errors.Is(err, ErrSSOAccountInactive) {
+			return c.JSON(http.StatusForbidden, map[string]string{
+				"error": "account inactive",
+				"code":  "sso_account_inactive",
 			})
 		}
 		log.Error().Err(err).Msg("SAML login failed")

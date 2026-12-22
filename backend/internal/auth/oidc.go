@@ -99,6 +99,23 @@ var ErrOIDCNoEmail = errors.New("OIDC: identity provider returned no email addre
 // for the same reason once an organisation exists (ErrRegistrationDisabled).
 var ErrNoOrganization = errors.New("SSO: instance has no organisation yet — run first-run setup before signing in via SSO")
 
+// ErrSSOAccountInactive is returned when an SSO login matches an account that
+// is deactivated (users.is_active = FALSE, e.g. SCIM PATCH active=false) or has
+// no membership in the organisation. No session is issued.
+//
+// E1 (R1-KW-205): the password login and /auth/refresh refused inactive
+// accounts, the SSO paths did not — a deactivated user still got a session.
+// A missing membership surfaced as HTTP 500. Both now end here.
+var ErrSSOAccountInactive = errors.New("SSO: account is deactivated or not a member of the organisation")
+
+// ssoFailureResult maps an SSO provisioning error to the login_history result.
+func ssoFailureResult(err error, fallback string) string {
+	if errors.Is(err, ErrSSOAccountInactive) {
+		return "inactive"
+	}
+	return fallback
+}
+
 // casdoorTokenResponse is the JSON response from Casdoor's token endpoint.
 type casdoorTokenResponse struct {
 	AccessToken string `json:"access_token"`
@@ -311,7 +328,7 @@ func (s *Service) OIDCLogin(ctx context.Context, cfg *config.Config, provider, c
 	userID, orgID, roles, err := s.provisionOIDCUser(ctx, profile.Sub, provider, profile.Email, profile.Name, profile.Avatar, "", profile.EmailVerified, true)
 	if err != nil {
 		// S22-3: failed OIDC-Provisionierung wird auch persistiert
-		s.recordLogin(ctx, "", "", profile.Email, deviceHint, "oidc", "oidc_failed")
+		s.recordLogin(ctx, "", "", profile.Email, deviceHint, "oidc", ssoFailureResult(err, "oidc_failed"))
 		return nil, fmt.Errorf("OIDC: provision user: %w", err)
 	}
 
@@ -396,7 +413,7 @@ func (s *Service) SAMLLogin(ctx context.Context, cfg *config.Config, samlRespons
 	userID, orgID, roles, err := s.provisionOIDCUser(ctx, samlResp.Sub, "saml", samlResp.Email, samlResp.Name, "", "", true, true)
 	if err != nil {
 		// S22-3: failed SAML auch persistieren.
-		s.recordLogin(ctx, "", "", samlResp.Email, deviceHint, "saml", "oidc_failed")
+		s.recordLogin(ctx, "", "", samlResp.Email, deviceHint, "saml", ssoFailureResult(err, "oidc_failed"))
 		return nil, fmt.Errorf("SAML: provision user: %w", err)
 	}
 
@@ -458,7 +475,7 @@ func (s *Service) provisionSAMLUser(ctx context.Context, orgID, nameID, email, d
 
 	userID, resolvedOrgID, roles, err := s.provisionOIDCUser(ctx, subject, providerSAMLDirect, email, displayName, "", orgID, true, jitEnabled)
 	if err != nil {
-		s.recordLogin(ctx, orgID, "", email, deviceHint, "saml_direct", "provision_failed")
+		s.recordLogin(ctx, orgID, "", email, deviceHint, "saml_direct", ssoFailureResult(err, "provision_failed"))
 		return nil, err
 	}
 	authResp, tokErr := s.issueTokenPair(ctx, userID, resolvedOrgID, roles, deviceHint, true /* SSO: IdP-authenticated */)
@@ -506,8 +523,9 @@ func (s *Service) provisionOIDCUser(ctx context.Context, oidcSubject, provider, 
 	// its subject to the Casdoor one.
 	// orgid-lint: global — targetOrgID == "" only on the Casdoor paths (see above).
 	var userID string
+	var isActive bool
 	err := s.db.QueryRow(ctx, `
-		SELECT u.id::text FROM users u
+		SELECT u.id::text, u.is_active FROM users u
 		WHERE u.oidc_subject = $1
 		  AND CASE WHEN $2::text = ''
 		      THEN u.oidc_provider IS DISTINCT FROM $4
@@ -516,20 +534,25 @@ func (s *Service) provisionOIDCUser(ctx context.Context, oidcSubject, provider, 
 		        WHERE om.user_id = u.id AND om.org_id::text = $2)
 		      END`,
 		oidcSubject, targetOrgID, provider, providerSAMLDirect,
-	).Scan(&userID)
+	).Scan(&userID, &isActive)
 
 	if err != nil {
 		// No existing user by subject — try to find by email (may already have a local account).
 		// orgid-lint: global — bound to targetOrgID for direct SAML, unbound only on the Casdoor paths.
 		emailErr := s.db.QueryRow(ctx, `
-			SELECT u.id::text FROM users u
+			SELECT u.id::text, u.is_active FROM users u
 			WHERE u.email = $1
 			  AND ($2::text = '' OR EXISTS (
 			        SELECT 1 FROM org_members om
 			        WHERE om.user_id = u.id AND om.org_id::text = $2))`,
 			email, targetOrgID,
-		).Scan(&userID)
+		).Scan(&userID, &isActive)
 		if emailErr == nil {
+			// E1: a deactivated account is refused before anything is linked —
+			// is_active wins over every other check (story sso-lauffaehig 5.8).
+			if !isActive {
+				return "", "", nil, ErrSSOAccountInactive
+			}
 			// Linking would let an unverified-email IdP take over an existing local
 			// account.  Refuse unless the IdP has confirmed ownership.
 			if !emailVerified {
@@ -569,6 +592,9 @@ func (s *Service) provisionOIDCUser(ctx context.Context, oidcSubject, provider, 
 			}
 		}
 	} else {
+		if !isActive {
+			return "", "", nil, ErrSSOAccountInactive
+		}
 		// Update last_login_at for existing user.
 		if _, updateErr := s.db.Exec(ctx,
 			`UPDATE users SET last_login_at = NOW() WHERE id = $1::uuid`, userID,
@@ -589,6 +615,11 @@ func (s *Service) provisionOIDCUser(ctx context.Context, oidcSubject, provider, 
 		LIMIT 1`,
 		userID, targetOrgID,
 	).Scan(&orgID, &roleName)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// E1: no membership (SCIM DELETE, removed by an admin) is a refusal,
+		// not a server error.
+		return "", "", nil, ErrSSOAccountInactive
+	}
 	if err != nil {
 		return "", "", nil, fmt.Errorf("fetch org membership: %w", err)
 	}

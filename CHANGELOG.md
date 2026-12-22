@@ -6,6 +6,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Sicherheit
+- **Deaktivierte Konten bekommen per SSO keine Sitzung mehr:** OIDC, SAML über Casdoor und Direkt-SAML lehnen ein Konto mit `is_active = FALSE` (etwa per SCIM deaktiviert) oder ohne Mitgliedschaft in der Organisation mit `sso_account_inactive` ab, statt eine Sitzung auszugeben oder mit HTTP 500 abzubrechen.
+
 ---
 ## [0.46.23] — 2026-12-21
 

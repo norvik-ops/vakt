@@ -599,6 +599,9 @@ func (h *Handler) completeSAMLLogin(c echo.Context, orgID string, jitProvisionin
 		if err == ErrSAMLUserNotProvisioned {
 			return c.Redirect(http.StatusFound, "/login?error=saml_user_not_provisioned")
 		}
+		if errors.Is(err, ErrSSOAccountInactive) {
+			return c.Redirect(http.StatusFound, "/login?error=sso_account_inactive")
+		}
 		return c.Redirect(http.StatusFound, "/login?error=saml_provision_failed")
 	}
 
