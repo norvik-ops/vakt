@@ -3,19 +3,20 @@
 **Gilt ab:** v0.16.0, Ergänzungen ab v0.18.0 · **Stand:** v0.46.22  
 **Tier:** SAML Pro · OIDC/Casdoor Pro · SCIM/SIEM Pro
 
-> **Hinweis (2026-12-20): Grenzen des Anmelde-Wegs im Browser.** Diese Seite beschreibt, was der
-> Code heute tut (nur am Code geprüft, nicht live):
+> **Hinweis (2026-12-22): Grenzen des Anmelde-Wegs im Browser.** Diese Seite beschreibt, was der
+> Code heute tut:
 > - **SAML:** Die Anmeldeseite zeigt keinen SAML-Button. Ein vom IdP gestarteter Login (Kachel im
 >   IdP-Portal) wird abgelehnt (`saml_assertion_invalid`), weil Vakt nur Antworten auf eine selbst
 >   gestartete Anfrage annimmt. Der Einstieg `GET /api/v1/auth/saml/initiate` gibt JSON zurück,
->   keine Weiterleitung. Einen Anmelde-Weg per Klick gibt es damit derzeit nicht.
-> - **OIDC/Casdoor:** Der Login liest nur die Umgebungsvariablen `CASDOOR_*`. Die in der
->   Oberfläche gespeicherte OIDC-Konfiguration wird beim Login nicht benutzt (Abschnitt 1b).
->   Außerdem ruft der SSO-Button den Einstieg ohne Provider-Parameter auf, und die Oberfläche
->   hat keine Seite für den Rückweg vom Provider (`/auth/callback`).
+>   keine Weiterleitung. Einen Anmelde-Weg per Klick gibt es damit derzeit nicht. Ohne Lizenz
+>   leiten `saml/initiate` und `saml/acs` auf `/login?error=sso_unavailable` (früher 402).
+> - **OIDC/Casdoor:** Der Browserweg ist vollständig (Abschnitt 1b), nur am Code und in
+>   Integrationstests mit einem simulierten Casdoor geprüft, noch nicht gegen einen echten.
+>   Der Login liest nur die Umgebungsvariablen `CASDOOR_*`; die in der Oberfläche gespeicherte
+>   OIDC-Konfiguration wird beim Login noch nicht benutzt.
 >
-> Bis zur Korrektur: SSO vor dem Produktivbetrieb mit einem Testkonto prüfen
-> und den Passwort-Login für Admins behalten.
+> SSO vor dem Produktivbetrieb mit einem Testkonto prüfen und den Passwort-Login für Admins
+> behalten.
 
 ---
 
@@ -203,25 +204,79 @@ SAML-ACS-Fehler werden als Browser-Redirects zurückgegeben:
 
 ## 1b. OIDC/Casdoor (Pro)
 
-**Konfiguration per Umgebungsvariable.** Der OIDC-Login liest ausschließlich diese drei Werte
-aus der `.env` (Übersicht: [Konfiguration](configuration.md)):
+> Hinweis (2026-12-22): Der OIDC-Login ist seit diesem Release ein reiner Browserweg mit an den
+> Browser gebundenem State. Wer von einer älteren Version kommt: Redirect-URI in Casdoor
+> umstellen, siehe [Upgrade-Hinweise](../UPGRADE.md).
+
+**Konfiguration per Umgebungsvariable.** Der OIDC-Login liest diese Werte aus der `.env`
+(Übersicht: [Konfiguration](configuration.md)):
 
 ```env
 CASDOOR_URL=https://auth.example.com
 CASDOOR_CLIENT_ID=<Client-ID der Vakt-Anwendung in Casdoor>
 CASDOOR_CLIENT_SECRET=<Client-Secret, nicht in Git>
+# optional, Standard false:
+CASDOOR_JIT_PROVISIONING=false
 ```
 
-Danach `docker compose up -d` (die Werte werden beim Start gelesen). Ohne `CASDOOR_URL` antwortet
-`GET /api/v1/auth/oidc/initiate` mit `501 AUTH_OIDC_NOT_CONFIGURED`. Als Provider-Parameter
-nimmt der Einstieg `google`, `github` oder `keycloak` an (`?provider=…`).
+Danach `docker compose up -d` (die Werte werden beim Start gelesen). Die drei ersten Variablen
+gelten nur zusammen: Fehlt eine, ist OIDC aus und das Log nennt beim Start die fehlende Variable.
 
-**Oberflächen-Konfiguration wirkt beim Login nicht.** Unter *Admin → Einstellungen* gibt es ein
-Formular „SSO / OIDC (Casdoor)“ mit Provider-URL, Client-ID und Client-Secret (verschlüsselt
-mit `VAKT_SECRET_KEY` gespeichert). Diese Werte liest der Login-Weg derzeit nicht. Eine dort
-aktivierte Konfiguration blendet aber den SSO-Button auf der Anmeldeseite ein. Die zugehörige
+**In Casdoor als Redirect-URI eintragen:**
+
+```
+<VAKT_FRONTEND_URL>/api/v1/auth/oidc/callback
+```
+
+**Ablauf.**
+
+1. Die Anmeldeseite fragt `GET /api/v1/auth/sso/methods`. Nur bei `oidc: true` zeigt sie den
+   Knopf „Mit SSO anmelden“. `oidc` ist true mit Pro-Lizenz (nicht abgelaufen), ohne
+   Demo-Modus und mit vollständiger Konfiguration. Community sieht keinen Knopf.
+2. Der Knopf führt auf `GET /api/v1/auth/oidc/initiate`. Vakt legt einen State an (10 Minuten
+   gültig), setzt das Cookie `oidc_state` und leitet zu Casdoor weiter.
+3. Casdoor schickt den Browser auf `GET /api/v1/auth/oidc/callback` zurück. Vakt prüft, dass
+   der State zum Cookie dieses Browsers passt, und verbraucht ihn. Ein Link aus einem anderen
+   Browser oder ein zweiter Aufruf mit demselben State wird abgelehnt.
+4. Bei Erfolg setzt Vakt die Sitzungs-Cookies wie beim Passwort-Login und leitet auf
+   `/auth/sso-complete`; die Seite lädt das Konto und öffnet das Dashboard. Kein Token steht in
+   einer URL. Verlangt die Organisation TOTP, müssen auch SSO-Nutzer TOTP in Vakt einrichten;
+   ohne Einrichtung bekommen sie `MFA_REQUIRED`. Mit Einrichtung gilt der SSO-Login als
+   nachgewiesener zweiter Faktor, Vakt fragt danach kein TOTP ab. Ob Vakt der MFA des IdP
+   vertraut, ist noch nicht entschieden (Backlog).
+
+**Welche Konten sich anmelden dürfen.**
+
+- Ein Konto wird über Subject **und** Issuer gefunden. Der Issuer ist `casdoor:<CASDOOR_URL>`.
+  Dasselbe Subject eines anderen IdP trifft also nie ein fremdes Konto.
+- Ohne Treffer sucht Vakt das Konto über die E-Mail. Verknüpft wird nur, wenn der IdP die
+  E-Mail als bestätigt meldet. Ein Wechsel des IdP (neue `CASDOOR_URL`) verknüpft so neu und
+  schreibt den Audit-Eintrag `sso_identity_relinked`.
+- Das Konto muss aktiv und Mitglied der Organisation dieser Instanz sein.
+- Unbekannte Nutzer legt Vakt nur mit `CASDOOR_JIT_PROVISIONING=true` an, als Viewer der
+  Organisation dieser Instanz. Standard ist aus.
+- Die Rolle eines bestehenden Kontos ändert der SSO-Login nicht.
+
+**Fehlercodes.** Jeder Fehler endet als Weiterleitung auf `/login?error=<code>`. Die
+Anmeldeseite zeigt dazu einen Text und entfernt den Parameter.
+
+| Code | Ursache |
+|------|---------|
+| `sso_rate_limited` | Mehr als 60 Einstiege oder Rückwege je Minute und IP |
+| `sso_unavailable` | Keine oder abgelaufene Pro-Lizenz, Demo-Modus, Konfiguration unvollständig, Redis nicht erreichbar |
+| `sso_state_invalid` | State fehlt, passt nicht zum Cookie, ist verbraucht oder abgelaufen |
+| `sso_cancelled` | Abbruch beim IdP |
+| `sso_no_email` | Der IdP liefert keine E-Mail |
+| `sso_account_inactive` | Konto deaktiviert oder nicht Mitglied der Organisation dieser Instanz |
+| `sso_email_not_verified` | Konto per E-Mail gefunden, aber die E-Mail ist beim IdP nicht bestätigt |
+| `sso_user_not_provisioned` | Unbekannter Nutzer, JIT aus |
+| `sso_failed` | Alles andere, etwa Casdoor nicht erreichbar oder Token-Tausch fehlgeschlagen, oder das Konto ist schon an eine andere Identität desselben IdP gebunden |
+
+**Oberflächen-Konfiguration wirkt beim Login noch nicht.** Unter *Admin → Einstellungen* gibt
+es ein Formular „SSO / OIDC (Casdoor)“ (verschlüsselt mit `VAKT_SECRET_KEY` gespeichert). Der
+Login liest diese Werte noch nicht, und sie blenden auch keinen Knopf mehr ein. Die zugehörige
 API (`GET`/`PUT`/`DELETE /api/v1/admin/org/oidc-config`) speichert und liest nur diese Werte.
-Bis das behoben ist, die Konfiguration über die Umgebungsvariablen vornehmen.
+Bis das umgesetzt ist, die Konfiguration über die Umgebungsvariablen vornehmen.
 
 ---
 

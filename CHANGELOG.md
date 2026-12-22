@@ -6,7 +6,41 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+> **Upgrade-Hinweis:** Keine Migration. Wer OIDC über Casdoor nutzt, muss in Casdoor die
+> Redirect-URI auf `<VAKT_FRONTEND_URL>/api/v1/auth/oidc/callback` umstellen; JIT ist jetzt
+> standardmäßig aus. Details: `docs/UPGRADE.md`, Abschnitt „OIDC-Login als Browserweg, neue
+> Redirect-URI (ab v0.46.24)“.
+
+### Breaking
+- **`POST /api/v1/auth/oidc/callback` entfällt.** Der Rückweg von Casdoor ist jetzt
+  `GET /api/v1/auth/oidc/callback` und leitet weiter, statt JSON zu liefern. Ein POST bekommt `405`.
+- **`GET /api/v1/auth/oidc/initiate` leitet zu Casdoor weiter (`302`)**, statt JSON
+  `{state, redirect_url}` zu liefern. Der Parameter `provider` wird ignoriert.
+- **Ohne Lizenz leiten die SSO-Browserrouten auf `/login?error=sso_unavailable`** statt `402`
+  zu antworten: `oidc/initiate`, `oidc/callback`, `saml/initiate`, `saml/acs`.
+- **JIT-Anlage bei OIDC ist standardmäßig aus.** Neue Variable `CASDOOR_JIT_PROVISIONING`
+  (Standard `false`); mit `true` werden unbekannte Nutzer Viewer der Organisation dieser Instanz.
+
+### Hinzugefügt
+- **SSO-Login per OIDC funktioniert im Browser.** Der Knopf „Mit SSO anmelden“ führt über
+  Casdoor zurück in Vakt, die Sitzung wird per Cookie gesetzt, die neue Seite
+  `/auth/sso-complete` öffnet das Dashboard. Fehler erscheinen auf der Anmeldeseite als Text in
+  Deutsch, Englisch, Französisch und Niederländisch.
+- **`GET /api/v1/auth/sso/methods`** meldet, welche SSO-Wege die Anmeldeseite anbietet
+  (`{oidc, saml}`), unter Beachtung von Lizenz und Demo-Modus.
+- **Eigene Rate-Limits für SSO:** 60 Einstiege und 60 Rückwege je Minute und IP, 120 Abfragen
+  von `sso/methods`. Sie teilen sich den Topf nicht mehr mit Registrierung und Passwort-Reset.
+
 ### Sicherheit
+- **Login-CSRF beim OIDC-Login geschlossen.** Der State ist an den Browser gebunden (Cookie
+  `oidc_state`) und wird beim Rückweg einmalig verbraucht. Ein fremder Callback-Link meldet
+  niemanden mehr in ein anderes Konto an.
+- **SSO-Identitäten sind an den IdP gebunden.** Ein Konto wird über Subject und Issuer gefunden;
+  dasselbe Subject eines anderen IdP trifft kein fremdes Konto mehr. Der Rückfall „E-Mail als
+  Subject“ entfällt. Verknüpft wird über die E-Mail nur, wenn der IdP sie als bestätigt meldet
+  (Audit-Eintrag `sso_identity_relinked`).
+- **SSO nur mit gültiger Lizenz und nicht im Demo-Modus.** Eine abgelaufene Lizenz sperrt auch
+  einen Login, der vor dem Ablauf gestartet wurde. `/health.sso_enabled` folgt derselben Regel.
 - **Deaktivierte Konten bekommen per SSO keine Sitzung mehr:** OIDC, SAML über Casdoor und Direkt-SAML lehnen ein Konto mit `is_active = FALSE` (etwa per SCIM deaktiviert) oder ohne Mitgliedschaft in der Organisation mit `sso_account_inactive` ab, statt eine Sitzung auszugeben oder mit HTTP 500 abzubrechen.
 
 ---

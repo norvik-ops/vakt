@@ -180,18 +180,90 @@ func IsLoginRequest(c echo.Context) bool {
 	return c.Request().Method == http.MethodPost && strings.HasSuffix(c.Path(), "/auth/login")
 }
 
-// SkipLogin wraps mw so it does not run for POST …/auth/login. The auth
-// group's general IP limiter (5/min per IP) uses it: login has its own
-// per-(IP, e-mail) limit with a per-IP cap in AuthRateLimit (R1-KW-4), and the
-// group limiter would otherwise put the 5-per-IP ceiling for a whole NAT back.
-func SkipLogin(mw echo.MiddlewareFunc) echo.MiddlewareFunc {
+// Route names a route by HTTP method and the suffix of its registered path
+// (c.Path(), i.e. the route pattern after routing, not the raw URL).
+type Route struct {
+	Method     string
+	PathSuffix string
+}
+
+// OwnLimitAuthRoutes are the /auth routes that bring their own limiter and
+// therefore skip the auth group's general limit of 5 per minute and IP:
+//
+//   - POST /auth/login has the per-(IP, e-mail) limit with a per-IP cap in
+//     AuthRateLimit (R1-KW-4); the group limiter would put the 5-per-IP
+//     ceiling for a whole NAT back.
+//   - The SSO browser routes and GET /auth/sso/methods have their own pots
+//     (story sso-lauffaehig 5.7, G-12 to G-14). One SSO login costs a call to
+//     sso/methods, the entry and the return route; under the group limit two
+//     logins a minute ended in 429 — after the user had already signed in at
+//     the identity provider.
+//
+// Only these routes skip the group limiter. /register, /refresh, /logout and
+// the password reset keep it (G-14).
+var OwnLimitAuthRoutes = []Route{
+	{http.MethodPost, "/auth/login"},
+	{http.MethodGet, "/auth/sso/methods"},
+	{http.MethodGet, "/auth/oidc/initiate"},
+	{http.MethodGet, "/auth/oidc/callback"},
+	{http.MethodGet, "/auth/saml/initiate"},
+	{http.MethodPost, "/auth/saml/acs"},
+}
+
+// SkipPaths wraps mw so it does not run for the given routes. The auth group's
+// general IP limiter uses it with OwnLimitAuthRoutes.
+//
+// Matching is on the registered route pattern (c.Path()). A request in another
+// spelling does not match a route in Echo's case-sensitive router and keeps
+// the wrapped middleware.
+func SkipPaths(mw echo.MiddlewareFunc, routes ...Route) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		limited := mw(next)
 		return func(c echo.Context) error {
-			if IsLoginRequest(c) {
-				return next(c)
+			method, path := c.Request().Method, c.Path()
+			for _, r := range routes {
+				if method == r.Method && strings.HasSuffix(path, r.PathSuffix) {
+					return next(c)
+				}
 			}
 			return limited(c)
+		}
+	}
+}
+
+// IPRateLimitRedirect limits a browser route to limit calls per window and IP
+// and answers an exceeded limit with 302 to target instead of 429 JSON.
+//
+// The SSO browser routes are reached by top-level navigation (the login button,
+// the identity provider's redirect back). A 429 JSON body would be the page the
+// user sees; a redirect to /login?error=sso_rate_limited is a message
+// (story sso-lauffaehig 5.7, G-13, G-15).
+//
+// It fails open when Redis is missing or unreachable, like every auth limiter.
+// The SSO routes then refuse on their own because the state cannot be stored
+// or found (G-20), not because of the limiter.
+//
+// Redis key: "rate:<keyPrefix>:<ip>", the same scheme as IPRateLimitRedis.
+func IPRateLimitRedirect(rdb *redis.Client, keyPrefix string, limit int64, window time.Duration, target string) echo.MiddlewareFunc {
+	if rdb == nil {
+		return func(next echo.HandlerFunc) echo.HandlerFunc { return next }
+	}
+	return ipRateLimitRedirect(func(ctx context.Context, key string, ttl time.Duration) (int64, error) {
+		return incrWithTTL(ctx, rdb, key, ttl)
+	}, keyPrefix, limit, window, target)
+}
+
+func ipRateLimitRedirect(incr counterFunc, keyPrefix string, limit int64, window time.Duration, target string) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			count, err := incr(c.Request().Context(), "rate:"+keyPrefix+":"+c.RealIP(), window)
+			if err != nil {
+				return next(c) // fail open
+			}
+			if count > limit {
+				return c.Redirect(http.StatusFound, target)
+			}
+			return next(c)
 		}
 	}
 }

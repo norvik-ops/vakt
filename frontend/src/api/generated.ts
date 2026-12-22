@@ -1055,6 +1055,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/sso/methods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Which SSO ways the login page offers
+         * @description Public and not licence-gated: Community, an expired licence, demo mode or an
+         *     incomplete OIDC configuration answer 200 with both values false. Carries no
+         *     secret, URL, client ID or organisation ID. `/health.sso_enabled` is
+         *     `oidc || saml`. `saml` stays false until the SAML browser way is built.
+         *     Rate limit: 120 requests per minute and IP.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description SSO ways available on this instance */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SSOMethodsResponse"];
+                    };
+                };
+                /** @description Rate limit exceeded (RATE_LIMIT_EXCEEDED) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/oidc/initiate": {
         parameters: {
             query?: never;
@@ -1062,12 +1112,21 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Initiate OIDC/OAuth2 login flow via Casdoor (SSO Pro feature) */
+        /**
+         * Start the OIDC login via Casdoor (SSO Pro feature) — browser redirect
+         * @description The login button links here directly. Answers 302 to the Casdoor
+         *     authorization URL and sets the cookie `oidc_state` (HttpOnly, SameSite=Lax,
+         *     Path /api/v1/auth/oidc, Max-Age 600) that binds the state to this browser.
+         *     Every failure is a 302 to `/login?error=<code>`, never JSON:
+         *     `sso_rate_limited` (61st call per minute and IP), `sso_unavailable` (no
+         *     licence or expired, demo mode, OIDC not configured, Redis unreachable).
+         *     Breaking change: the endpoint used to answer 200 JSON `{state, redirect_url}`.
+         */
         get: {
             parameters: {
-                query: {
-                    /** @description OIDC provider name as configured in Casdoor */
-                    provider: string;
+                query?: {
+                    /** @description Ignored. Accepted so that old links keep working. */
+                    provider?: string;
                 };
                 header?: never;
                 path?: never;
@@ -1075,22 +1134,63 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description State and Casdoor redirect URL */
-                200: {
+                /** @description Redirect to Casdoor, or to /login?error=<code> on failure */
+                302: {
                     headers: {
+                        Location?: string;
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": {
-                            state?: string;
-                            /** Format: uri */
-                            redirect_url?: string;
-                        };
-                    };
+                    content?: never;
                 };
-                /** @description OIDC not configured */
-                501: {
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/oidc/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * OIDC redirect URI — Casdoor sends the browser back here (SSO Pro feature)
+         * @description Register `<VAKT_FRONTEND_URL>/api/v1/auth/oidc/callback` as the redirect URI
+         *     in Casdoor. The query `state` must equal the browser's `oidc_state` cookie
+         *     and is consumed atomically. On success the server sets the cookies
+         *     `access_token` and `csrf_token` (same policy as the password login) and
+         *     answers 302 to `/auth/sso-complete`. No token appears in a URL or body.
+         *     Every failure is a 302 to `/login?error=<code>`: `sso_rate_limited`,
+         *     `sso_unavailable`, `sso_state_invalid`, `sso_cancelled`, `sso_no_email`,
+         *     `sso_account_inactive`, `sso_email_not_verified`, `sso_user_not_provisioned`,
+         *     `sso_failed`. There is no POST on this path any more (breaking change; the
+         *     former JSON return route bypassed the browser binding).
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Authorization code from Casdoor */
+                    code?: string;
+                    state?: string;
+                    /** @description Set by the identity provider when the user cancelled (e.g. access_denied) */
+                    error?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Redirect to /auth/sso-complete (session cookies set) or to /login?error=<code> */
+                302: {
                     headers: {
+                        Location?: string;
                         [name: string]: unknown;
                     };
                     content?: never;
@@ -14803,94 +14903,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/auth/oidc/callback": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Complete the OIDC/OAuth2 login flow (SSO Pro feature) */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        code: string;
-                        state: string;
-                        /** @enum {string} */
-                        provider: "google" | "github" | "keycloak";
-                    };
-                };
-            };
-            responses: {
-                /** @description Session issued (access_token cookie and csrf_token cookie are also set) */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            access_token?: string;
-                            refresh_token?: string;
-                            expires_in?: number;
-                            user?: {
-                                /** Format: uuid */
-                                id?: string;
-                                /** Format: email */
-                                email?: string;
-                                display_name?: string;
-                                roles?: string[];
-                            };
-                            /** Format: uuid */
-                            session_id?: string;
-                            csrf_token?: string;
-                        };
-                    };
-                };
-                /** @description Invalid request body or invalid state parameter */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Feature not available — SSO requires Vakt Pro */
-                402: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Validation error */
-                422: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description OIDC not configured (CASDOOR_URL unset) */
-                501: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/auth/saml/acs": {
         parameters: {
             query?: never;
@@ -14946,7 +14958,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Assertion invalid, e-mail missing, or user not provisioned — redirect to /login?error=... (direct SP path only) */
+                /** @description Assertion invalid, e-mail missing, or user not provisioned — redirect to /login?error=... (direct SP path only). Also /login?error=sso_unavailable without a licence with SAML (or expired, or demo mode) and /login?error=sso_rate_limited from the 61st call per minute and IP. */
                 302: {
                     headers: {
                         [name: string]: unknown;
@@ -14955,13 +14967,6 @@ export interface paths {
                 };
                 /** @description Invalid form data or invalid request body */
                 400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Feature not available — SAML requires Vakt Pro */
-                402: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -15111,15 +15116,15 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Org context required (no org_id on the request) */
-                400: {
+                /** @description Redirect to /login?error=sso_unavailable without a licence with SAML (or expired, or demo mode), or to /login?error=sso_rate_limited from the 61st call per minute and IP */
+                302: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content?: never;
                 };
-                /** @description Feature not available — SAML requires Vakt Pro */
-                402: {
+                /** @description Org context required (no org_id on the request) */
+                400: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -30233,8 +30238,14 @@ export interface components {
             version?: string;
             /** @description True wenn die Instanz im Demo-Modus läuft (VAKT_DEMO=true). */
             demo?: boolean;
-            /** @description True wenn Casdoor-OIDC konfiguriert ist (Login-Page blendet SSO-Button ein). */
+            /** @description True genau dann, wenn GET /auth/sso/methods einen SSO-Weg meldet (Lizenz beachtet). Die Login-Seite liest /auth/sso/methods. */
             sso_enabled?: boolean;
+        };
+        SSOMethodsResponse: {
+            /** @description Login per OIDC (Casdoor) ist möglich — Lizenz mit SSO, kein Demo-Modus, Konfiguration vollständig. */
+            oidc: boolean;
+            /** @description Login per SAML ist möglich. Bis zum SAML-Browserweg immer false. */
+            saml: boolean;
         };
         DemoStartResponse: {
             /** Format: email */

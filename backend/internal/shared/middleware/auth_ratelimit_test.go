@@ -6,6 +6,7 @@ package middleware
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -271,8 +272,10 @@ func TestAuthRateLimit_failsOpenWithUnreachableRedis(t *testing.T) {
 	}
 }
 
-// SkipLogin keeps the auth group's general IP limiter off POST /auth/login and
-// on every other auth route.
+// SkipPaths(…, OwnLimitAuthRoutes...) keeps the auth group's general IP
+// limiter off POST /auth/login and the SSO routes with their own pots, and on
+// every other auth route (story sso-lauffaehig G-14). The name is historic: the
+// helper used to be SkipLogin and only knew the password login.
 func TestSkipLogin_onlyLoginBypassesTheWrappedLimiter(t *testing.T) {
 	var hits int
 	counting := func(next echo.HandlerFunc) echo.HandlerFunc {
@@ -282,21 +285,116 @@ func TestSkipLogin_onlyLoginBypassesTheWrappedLimiter(t *testing.T) {
 		}
 	}
 	e := echo.New()
-	g := e.Group("/api/v1/auth", SkipLogin(counting))
+	g := e.Group("/api/v1/auth", SkipPaths(counting, OwnLimitAuthRoutes...))
 	ok := func(c echo.Context) error { return c.NoContent(http.StatusOK) }
 	g.POST("/login", ok)
 	g.POST("/refresh", ok)
 	g.POST("/register", ok)
+	g.POST("/logout", ok)
+	g.POST("/password-reset/request", ok)
+	g.POST("/password-reset/confirm", ok)
 	g.GET("/login", ok) // not the password login
+	g.GET("/sso/methods", ok)
+	g.GET("/oidc/initiate", ok)
+	g.GET("/oidc/callback", ok)
+	g.POST("/oidc/callback", ok) // other method: must keep the group limiter
+	g.GET("/saml/initiate", ok)
+	g.POST("/saml/acs", ok)
+	g.GET("/saml/metadata", ok)
+	g.POST("/saml/callback", ok)
+
+	serve := func(method, path string) {
+		req := httptest.NewRequest(method, path, strings.NewReader(`{}`))
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		e.ServeHTTP(httptest.NewRecorder(), req)
+	}
 
 	post(t, e, "/api/v1/auth/login", "203.0.113.17", loginBody("a@example.com"))
 	assert.Equal(t, 0, hits, "POST /auth/login must skip the group limiter")
 
-	post(t, e, "/api/v1/auth/refresh", "203.0.113.17", `{}`)
-	post(t, e, "/api/v1/auth/register", "203.0.113.17", `{}`)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/auth/login", nil))
-	assert.Equal(t, 3, hits, "every other auth route keeps the group limiter")
+	for _, r := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/auth/sso/methods"},
+		{http.MethodGet, "/api/v1/auth/oidc/initiate"},
+		{http.MethodGet, "/api/v1/auth/oidc/callback"},
+		{http.MethodGet, "/api/v1/auth/saml/initiate"},
+		{http.MethodPost, "/api/v1/auth/saml/acs"},
+	} {
+		serve(r.method, r.path)
+		assert.Equal(t, 0, hits, "%s %s has its own limiter and must skip the group limiter", r.method, r.path)
+	}
+
+	keep := []struct{ method, path string }{
+		{http.MethodPost, "/api/v1/auth/refresh"},
+		{http.MethodPost, "/api/v1/auth/register"},
+		{http.MethodPost, "/api/v1/auth/logout"},
+		{http.MethodPost, "/api/v1/auth/password-reset/request"},
+		{http.MethodPost, "/api/v1/auth/password-reset/confirm"},
+		{http.MethodGet, "/api/v1/auth/login"},
+		{http.MethodPost, "/api/v1/auth/oidc/callback"},
+		{http.MethodGet, "/api/v1/auth/saml/metadata"},
+		{http.MethodPost, "/api/v1/auth/saml/callback"},
+	}
+	for _, r := range keep {
+		serve(r.method, r.path)
+	}
+	assert.Equal(t, len(keep), hits, "every other auth route keeps the group limiter")
+}
+
+// G-13: the 61st call of an SSO browser route from one IP within the window is
+// answered with a redirect, never with 429, and the handler does not run (so
+// it cannot store state).
+func TestIPRateLimitRedirect_redirectsAboveTheLimitAndSkipsTheHandler(t *testing.T) {
+	var handled int
+	e := echo.New()
+	e.IPExtractor = echo.ExtractIPDirect()
+	mw := ipRateLimitRedirect(newMemCounter().incr, "sso_init", 60, time.Minute, "/login?error=sso_rate_limited")
+	e.GET("/api/v1/auth/oidc/initiate", func(c echo.Context) error {
+		handled++
+		return c.Redirect(http.StatusFound, "https://idp.example/authorize")
+	}, mw)
+
+	get := func(ip string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/oidc/initiate", nil)
+		req.RemoteAddr = ip + ":40000"
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+	for i := 1; i <= 60; i++ {
+		rec := get("203.0.113.30")
+		require.Equal(t, "https://idp.example/authorize", rec.Header().Get(echo.HeaderLocation), "call %d", i)
+	}
+	rec := get("203.0.113.30")
+	assert.Equal(t, http.StatusFound, rec.Code)
+	assert.Equal(t, "/login?error=sso_rate_limited", rec.Header().Get(echo.HeaderLocation))
+	assert.Equal(t, 60, handled, "the 61st call must not reach the handler")
+
+	// Another IP has its own pot.
+	assert.Equal(t, "https://idp.example/authorize", get("203.0.113.31").Header().Get(echo.HeaderLocation))
+}
+
+// G-20: the redirect limiter fails open — without Redis the request reaches the
+// handler, which then refuses on its own.
+func TestIPRateLimitRedirect_failsOpen(t *testing.T) {
+	mc := newMemCounter()
+	mc.err = errors.New("redis down")
+	e := echo.New()
+	e.GET("/x", func(c echo.Context) error { return c.NoContent(http.StatusTeapot) },
+		ipRateLimitRedirect(mc.incr, "sso_return", 1, time.Minute, "/login?error=sso_rate_limited"))
+	for i := 0; i < 3; i++ {
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
+		assert.Equal(t, http.StatusTeapot, rec.Code)
+	}
+
+	nilRedis := echo.New()
+	nilRedis.GET("/x", func(c echo.Context) error { return c.NoContent(http.StatusTeapot) },
+		IPRateLimitRedirect(nil, "sso_return", 1, time.Minute, "/login?error=sso_rate_limited"))
+	for i := 0; i < 3; i++ {
+		rec := httptest.NewRecorder()
+		nilRedis.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
+		assert.Equal(t, http.StatusTeapot, rec.Code)
+	}
 }
 
 func postCT(t *testing.T, e *echo.Echo, ip, contentType, body string) *httptest.ResponseRecorder {

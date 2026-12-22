@@ -17,6 +17,8 @@ import (
 	"aidanwoods.dev/go-paseto"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/matharnica/vakt/internal/config"
+	"github.com/matharnica/vakt/internal/license"
 	"github.com/matharnica/vakt/internal/shared/logsafe"
 	"github.com/matharnica/vakt/internal/shared/password"
 	"github.com/redis/go-redis/v9"
@@ -982,29 +984,10 @@ func refreshRedisKey(rawToken string) string {
 	return "refresh:" + hex.EncodeToString(sum[:])
 }
 
-// StoreOIDCState stores a one-time OIDC state value in Redis with a 10-minute TTL.
-// The state is used to prevent OAuth2 CSRF attacks (RFC 6749 §10.12).
-func (s *Service) StoreOIDCState(ctx context.Context, state string) error {
-	if s.redis == nil {
-		return nil // skip in tests
-	}
-	return s.redis.Set(ctx, "oidc_state:"+state, "1", 10*time.Minute).Err()
-}
-
-// ValidateAndConsumeOIDCState verifies that the given state exists in Redis and
-// deletes it atomically so it cannot be reused (one-time-use).
-func (s *Service) ValidateAndConsumeOIDCState(ctx context.Context, state string) error {
-	if s.redis == nil {
-		return nil // skip in tests
-	}
-	deleted, err := s.redis.Del(ctx, "oidc_state:"+state).Result()
-	if err != nil {
-		return fmt.Errorf("state validation error: %w", err)
-	}
-	if deleted == 0 {
-		return fmt.Errorf("invalid or expired OIDC state")
-	}
-	return nil
+// SSOMethods reports which SSO ways the login page offers (GET
+// /auth/sso/methods, story 5.1). See ResolveSSOMethods for the rules.
+func (s *Service) SSOMethods(_ context.Context, cfg *config.Config, lic *license.License) SSOMethods {
+	return ResolveSSOMethods(cfg, lic)
 }
 
 // slugify converts a string to a URL-safe slug (lowercase, hyphens).

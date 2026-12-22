@@ -6,14 +6,44 @@ package auth
 import (
 	"encoding/hex"
 	"net/http"
+	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/redis/go-redis/v9"
 	"github.com/rs/zerolog/log"
 
 	sharedcrypto "github.com/matharnica/vakt/internal/shared/crypto"
 	sharedmw "github.com/matharnica/vakt/internal/shared/middleware"
 	"github.com/matharnica/vakt/internal/shared/platform/features"
 )
+
+// SSOLimiters are the per-route limiters of the SSO routes (story
+// sso-lauffaehig 5.7). They replace the auth group's 5-per-minute limit for
+// these routes (the group limiter skips them, middleware.OwnLimitAuthRoutes):
+//
+//   - Methods: GET /auth/sso/methods, 120/min per IP, 429 JSON.
+//   - Init:    GET /auth/oidc/initiate and GET /auth/saml/initiate, 60/min per
+//     IP, redirect to /login?error=sso_rate_limited; no state is stored.
+//   - Return:  GET /auth/oidc/callback and POST /auth/saml/acs, 60/min per IP,
+//     same redirect.
+//
+// A nil limiter mounts the route without it (unit tests).
+type SSOLimiters struct {
+	Methods echo.MiddlewareFunc
+	Init    echo.MiddlewareFunc
+	Return  echo.MiddlewareFunc
+}
+
+// mws drops nil entries so optional middleware can be listed inline.
+func mws(list ...echo.MiddlewareFunc) []echo.MiddlewareFunc {
+	out := make([]echo.MiddlewareFunc, 0, len(list))
+	for _, m := range list {
+		if m != nil {
+			out = append(out, m)
+		}
+	}
+	return out
+}
 
 // Register mounts the auth routes onto the given echo Group.
 //
@@ -26,27 +56,45 @@ import (
 // password-reset routes then ran WITHOUT the group's IP rate limiter, and any
 // middleware later hung on the auth group would silently miss them (R1-SA08-01).
 // Pass nil to mount the credential routes with the group middleware only.
-func Register(g *echo.Group, h *Handler, credentialLimiter echo.MiddlewareFunc) {
-	var cred []echo.MiddlewareFunc
-	if credentialLimiter != nil {
-		cred = []echo.MiddlewareFunc{credentialLimiter}
-	}
+//
+// sso carries the limiters of the SSO routes, likewise mounted here once per
+// route.
+//
+// The four SSO browser routes (oidc/initiate, oidc/callback, saml/initiate,
+// saml/acs) are reached by top-level navigation. Their licence gate is
+// features.RequireOrRedirect — 302 /login?error=sso_unavailable instead of 402
+// JSON (story 5.10, G-2) — and the rate limiter runs before it (story 5.8:
+// rate limit, then licence). The OIDC service re-checks the licence before it
+// touches Redis or Casdoor (G-21), so the route gate is not the only one.
+func Register(g *echo.Group, h *Handler, credentialLimiter echo.MiddlewareFunc, sso SSOLimiters) {
+	cred := mws(credentialLimiter)
 
 	g.POST("/register", h.Register, cred...)
 	g.POST("/login", h.Login, cred...)
 	g.POST("/refresh", h.Refresh)
 	g.POST("/logout", h.Logout)
 
-	// OIDC (OAuth2 via Casdoor sidecar) — SSO Pro feature
-	g.GET("/oidc/initiate", h.OIDCInitiate, features.Require(features.FeatureSSO))
-	g.POST("/oidc/callback", h.OIDCCallback, features.Require(features.FeatureSSO))
+	// Which SSO buttons the login page shows. Public, not licence-gated (G-2).
+	g.GET("/sso/methods", h.SSOMethods, mws(sso.Methods)...)
+
+	ssoUnavailable := SSOLoginErrorURL(SSOErrUnavailable)
+
+	// OIDC (OAuth2 via Casdoor) — SSO Pro feature. The return route is the
+	// redirect URI registered in Casdoor; there is deliberately no POST on this
+	// path any more (E-3, A-15): a JSON return route would bypass the browser
+	// binding of the state.
+	oidcGate := features.RequireOrRedirect(features.FeatureSSO, ssoUnavailable)
+	noDemo := h.refuseSSOInDemo()
+	g.GET("/oidc/initiate", h.OIDCInitiate, mws(sso.Init, oidcGate, noDemo)...)
+	g.GET("/oidc/callback", h.OIDCCallback, mws(sso.Return, oidcGate, noDemo)...)
 
 	// SAML 2.0 SP — Pro feature (moved from CE in S105-4; ADR-0022 superseded)
 	// Direct SP (crewjam/saml) when org_saml_configs row exists; falls back to Casdoor proxy.
+	samlGate := features.RequireOrRedirect(features.FeatureSAMLAuth, ssoUnavailable)
 	g.GET("/saml/metadata", h.SAMLDirectMetadata, features.Require(features.FeatureSAMLAuth))
-	g.GET("/saml/initiate", h.SAMLInitiate, features.Require(features.FeatureSAMLAuth))
+	g.GET("/saml/initiate", h.SAMLInitiate, mws(sso.Init, samlGate, noDemo)...)
 	g.POST("/saml/callback", h.SAMLCallback, features.Require(features.FeatureSAMLAuth))
-	g.POST("/saml/acs", h.SAMLDirectACS, features.Require(features.FeatureSAMLAuth))
+	g.POST("/saml/acs", h.SAMLDirectACS, mws(sso.Return, samlGate, noDemo)...)
 
 	// Password reset — local auth only, no auth middleware required.
 	g.POST("/password-reset/request", h.RequestPasswordReset, cred...)
@@ -115,4 +163,41 @@ func buildMFASensitive(h *Handler) echo.MiddlewareFunc {
 		return nil
 	}
 	return sharedmw.RequireMFASensitive(h.service.db, totpKey, ValidateTOTP)
+}
+
+// Limits of the SSO pots (story sso-lauffaehig 5.7).
+const (
+	ssoMethodsLimit = 120
+	ssoInitLimit    = 60
+	ssoReturnLimit  = 60
+	ssoLimitWindow  = time.Minute
+)
+
+// NewSSOLimiters builds the production limiters of the SSO routes on Redis.
+// The browser routes answer an exceeded limit with a redirect to
+// /login?error=sso_rate_limited, never 429 (G-13, G-15); sso/methods answers
+// 429 JSON. All three fail open without Redis (G-20). One SSO login costs one
+// call per pot, so an office behind one NAT address gets 60 logins a minute.
+func NewSSOLimiters(rdb *redis.Client) SSOLimiters {
+	rateLimited := SSOLoginErrorURL(SSOErrRateLimited)
+	return SSOLimiters{
+		Methods: sharedmw.IPRateLimitRedis(rdb, "sso_methods", ssoMethodsLimit, ssoLimitWindow, false),
+		Init:    sharedmw.IPRateLimitRedirect(rdb, "sso_init", ssoInitLimit, ssoLimitWindow, rateLimited),
+		Return:  sharedmw.IPRateLimitRedirect(rdb, "sso_return", ssoReturnLimit, ssoLimitWindow, rateLimited),
+	}
+}
+
+// refuseSSOInDemo sends the SSO browser routes to /login?error=sso_unavailable
+// on a demo instance (VAKT_DEMO=true, G-16). A demo instance has many
+// organisations and a licence that grants every feature, so the licence gate
+// alone would let SSO through. The OIDC service checks demo mode as well.
+func (h *Handler) refuseSSOInDemo() echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			if h.cfg != nil && h.cfg.DemoSeed {
+				return ssoErrorRedirect(c, SSOErrUnavailable)
+			}
+			return next(c)
+		}
+	}
 }

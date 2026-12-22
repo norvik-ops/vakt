@@ -280,6 +280,41 @@ Was du tun musst:
   oder nutze ein anderes Konto. Ein Skript, das CSV-Exporte weiterverarbeitet, muss den
   vorangestellten Apostroph bei solchen Zellen entfernen, wenn es den Originalwert braucht.
 
+### OIDC-Login als Browserweg, neue Redirect-URI (ab v0.46.24)
+
+Keine Migration. Betrifft nur Instanzen, die OIDC über Casdoor (`CASDOOR_*`) nutzen.
+
+Der OIDC-Login läuft jetzt ganz über den Server: Casdoor schickt den Browser an das Backend
+zurück, das die Sitzung setzt und auf `/auth/sso-complete` weiterleitet. Der State ist an den
+Browser gebunden (Cookie `oidc_state`). Das schließt einen Login-CSRF, bei dem ein fremder Link
+das Opfer in das Konto des Angreifers einloggen konnte.
+
+Was du tun musst:
+- **Redirect-URI in Casdoor umstellen.** Alt: `<VAKT_FRONTEND_URL>/auth/callback`. Neu:
+  `<VAKT_FRONTEND_URL>/api/v1/auth/oidc/callback`. Ohne diese Änderung lehnt Casdoor den
+  Rücksprung ab oder er endet auf einer Seite, die es nicht gibt.
+- **JIT bewusst einschalten, falls gewünscht.** Bisher legte jeder SSO-Login ein unbekanntes
+  Konto an. Jetzt ist das aus (`CASDOOR_JIT_PROVISIONING`, Standard `false`): Unbekannte Nutzer
+  landen auf `/login?error=sso_user_not_provisioned`. Wer das alte Verhalten will, setzt
+  `CASDOOR_JIT_PROVISIONING=true`; neue Konten werden Viewer der Organisation dieser Instanz.
+- **Alle drei Variablen setzen.** `CASDOOR_URL`, `CASDOOR_CLIENT_ID` und `CASDOOR_CLIENT_SECRET`
+  gelten nur zusammen. Fehlt eine, ist der SSO-Knopf aus und das Log nennt beim Start die
+  fehlende Variable.
+- **Eigene Skripte gegen die API prüfen.** `POST /api/v1/auth/oidc/callback` gibt es nicht mehr
+  (Antwort `405`). `GET /api/v1/auth/oidc/initiate` antwortet mit `302` statt mit JSON
+  `{state, redirect_url}`. Ohne Lizenz antworten `oidc/initiate`, `oidc/callback`,
+  `saml/initiate` und `saml/acs` mit `302` auf `/login?error=sso_unavailable` statt mit `402`.
+
+Was sich sonst ändert:
+- Der SSO-Knopf erscheint nur noch, wenn `GET /api/v1/auth/sso/methods` `oidc: true` meldet,
+  also mit gültiger Pro-Lizenz und ohne Demo-Modus. `/health` meldet `sso_enabled` nach
+  derselben Regel. Eine in der Oberfläche gespeicherte OIDC-Konfiguration blendet den Knopf
+  nicht mehr ein, weil der Login sie nicht liest.
+- SSO-Identitäten sind an den IdP gebunden (`casdoor:<CASDOOR_URL>`). Bestehende Konten mit
+  älteren Werten (etwa `google`) werden beim nächsten Login über eine vom IdP bestätigte E-Mail
+  neu verknüpft; das steht als `sso_identity_relinked` im Audit-Log. Ist die E-Mail beim IdP
+  nicht bestätigt, schlägt der Login mit `sso_email_not_verified` fehl.
+
 ### SAML-Schlüssel verschlüsselt gespeichert (ab v0.46.24)
 
 Keine Migration. Wer SAML über die Oberfläche eingerichtet hat (Einstellungen, SAML-Konfiguration),

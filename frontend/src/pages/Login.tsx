@@ -22,7 +22,7 @@ import type { components } from '../api/generated'
 import type { ApiRequest } from '../api/contract'
 
 type LoginResponse = components['schemas']['LoginResponse']
-type HealthResponse = components['schemas']['HealthResponse']
+type SSOMethodsResponse = components['schemas']['SSOMethodsResponse']
 
 type DemoRole = { label: string; role: 'admin' | 'analyst' }
 
@@ -43,6 +43,27 @@ type DemoErrorKey = 'auth.demoBusy' | 'auth.demoUnavailable'
  */
 export function demoErrorKey(err: unknown): DemoErrorKey {
   return err instanceof ApiError && err.status === 503 ? 'auth.demoBusy' : 'auth.demoUnavailable'
+}
+
+/**
+ * Every code the server may put into /login?error=… (story sso-lauffaehig,
+ * table 5.8) and the text it shows. The saml_* codes stay as the wiki documents
+ * them. A code not in this table shows auth.ssoError.sso_failed (G-17).
+ */
+export const LOGIN_ERROR_KEYS: Readonly<Record<string, string>> = {
+  sso_rate_limited: 'auth.ssoError.sso_rate_limited',
+  sso_unavailable: 'auth.ssoError.sso_unavailable',
+  sso_state_invalid: 'auth.ssoError.sso_state_invalid',
+  sso_cancelled: 'auth.ssoError.sso_cancelled',
+  sso_no_email: 'auth.ssoError.sso_no_email',
+  sso_account_inactive: 'auth.ssoError.sso_account_inactive',
+  sso_email_not_verified: 'auth.ssoError.sso_email_not_verified',
+  sso_user_not_provisioned: 'auth.ssoError.sso_user_not_provisioned',
+  sso_failed: 'auth.ssoError.sso_failed',
+  saml_assertion_invalid: 'auth.samlAssertionInvalid',
+  saml_missing_email: 'auth.samlMissingEmail',
+  saml_user_not_provisioned: 'auth.samlUserNotProvisioned',
+  saml_provision_failed: 'auth.samlProvisionFailed',
 }
 
 /**
@@ -106,11 +127,13 @@ export default function Login() {
     document.title = isDemo ? 'Vakt Demo' : 'Vakt'
   }, [isDemo])
 
+  // story sso-lauffaehig G-1/G-2: the button follows GET /auth/sso/methods,
+  // which already accounts for licence, demo mode and configuration. Community
+  // gets oidc=false, so it never sees a button that would end in an error.
   useEffect(() => {
-    fetch('/health')
-      .then((r) => r.json() as Promise<HealthResponse>)
-      .then((data) => { setSsoEnabled(data.sso_enabled === true) })
-      .catch(() => { /* SSO-Button bleibt ausgeblendet wenn Health-Check fehlschlägt */ })
+    apiFetch<SSOMethodsResponse>('/auth/sso/methods')
+      .then((data) => { setSsoEnabled(data.oidc) })
+      .catch(() => { /* no answer: the button stays hidden */ })
   }, [])
 
   async function handleDemoLogin(role: DemoRole['role']) {
@@ -136,19 +159,7 @@ export default function Login() {
     }
   }
 
-  const [searchParams] = useSearchParams()
-
-  useEffect(() => {
-    const samlError = searchParams.get('error')
-    if (!samlError) return
-    const msg: Record<string, string> = {
-      saml_assertion_invalid: t('auth.samlAssertionInvalid'),
-      saml_missing_email:     t('auth.samlMissingEmail'),
-      saml_user_not_provisioned: t('auth.samlUserNotProvisioned'),
-      saml_provision_failed:  t('auth.samlProvisionFailed'),
-    }
-    toast(msg[samlError] ?? t('auth.samlLoginFailed'), { variant: 'error', duration: 10000 })
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const [searchParams, setSearchParams] = useSearchParams()
 
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -157,6 +168,22 @@ export default function Login() {
   // mfa_required; the UI then asks for the TOTP/backup code.
   const [mfaToken, setMfaToken] = useState<string | null>(null)
   const [mfaCode, setMfaCode] = useState('')
+
+  // story sso-lauffaehig G-15/G-17: the SSO routes end every failure with a
+  // redirect to /login?error=<code>. Show the translated text inline and drop
+  // the parameter so a reload does not show it again. An unknown code gets the
+  // general sso_failed text — the raw value from the URL is never displayed.
+  useEffect(() => {
+    const code = searchParams.get('error')
+    if (!code) return
+    const key = Object.prototype.hasOwnProperty.call(LOGIN_ERROR_KEYS, code)
+      ? LOGIN_ERROR_KEYS[code]
+      : 'auth.ssoError.sso_failed'
+    setError(t(key))
+    const next = new URLSearchParams(searchParams)
+    next.delete('error')
+    setSearchParams(next, { replace: true })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const emailValidation = useFieldValidation(email, [required, emailRule])
   const passwordValidation = useFieldValidation(password, [required, minLength(10)])

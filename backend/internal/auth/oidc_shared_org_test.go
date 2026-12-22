@@ -65,15 +65,16 @@ func TestOIDCLogin_secondSSOUserJoinsTheSameOrganisation(t *testing.T) {
 	})
 	svc := auth.NewService(pool, nil, mustKey(t))
 	cfg := &config.Config{
-		CasdoorURL:          srv.URL,
-		CasdoorClientID:     "vakt",
-		CasdoorClientSecret: "secret",
-		FrontendURL:         "http://localhost:5173",
+		CasdoorURL:             srv.URL,
+		CasdoorClientID:        "vakt",
+		CasdoorClientSecret:    "secret",
+		FrontendURL:            "http://localhost:5173",
+		CasdoorJITProvisioning: true, // JIT is off by default (F2)
 	}
 
-	_, err := svc.OIDCLogin(ctx, cfg, "keycloak", "code-alice", "state", "go-test")
+	_, err := svc.OIDCLoginForTest(ctx, cfg, "code-alice", "go-test")
 	require.NoError(t, err, "first SSO login failed")
-	_, err = svc.OIDCLogin(ctx, cfg, "keycloak", "code-bob", "state", "go-test")
+	_, err = svc.OIDCLoginForTest(ctx, cfg, "code-bob", "go-test")
 	require.NoError(t, err, "second SSO login failed")
 
 	// Not a global count of organisations: this package shares its database
@@ -132,13 +133,14 @@ func TestOIDCLogin_jitUserJoinsInstanceOrgAsViewer(t *testing.T) {
 	})
 	svc := auth.NewService(pool, nil, mustKey(t))
 	cfg := &config.Config{
-		CasdoorURL:          srv.URL,
-		CasdoorClientID:     "vakt",
-		CasdoorClientSecret: "secret",
-		FrontendURL:         "http://localhost:5173",
+		CasdoorURL:             srv.URL,
+		CasdoorClientID:        "vakt",
+		CasdoorClientSecret:    "secret",
+		FrontendURL:            "http://localhost:5173",
+		CasdoorJITProvisioning: true, // JIT is off by default (F2)
 	}
 
-	_, err := svc.OIDCLogin(ctx, cfg, "keycloak", "code-jitrole", "state", "go-test")
+	_, err := svc.OIDCLoginForTest(ctx, cfg, "code-jitrole", "go-test")
 	require.NoError(t, err)
 
 	var orgID, roleName, cachedRole string

@@ -6,14 +6,11 @@ package auth
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -23,6 +20,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/matharnica/vakt/internal/config"
+	"github.com/matharnica/vakt/internal/license"
 	"github.com/matharnica/vakt/internal/shared/logsafe"
 )
 
@@ -543,131 +541,101 @@ type MeResponse struct {
 	CSRFToken string `json:"csrf_token,omitempty"`
 }
 
-// OIDCInitiate handles GET /api/v1/auth/oidc/initiate.
-// Generates a cryptographically random state, stores it in Redis with a 10-minute TTL,
-// and returns the Casdoor authorization URL with the state embedded (OAuth2 CSRF protection).
-func (h *Handler) OIDCInitiate(c echo.Context) error {
-	provider := c.QueryParam("provider")
-	if provider == "" {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "provider required"})
-	}
-	// R1-07-B07-3: refuse a provider the callback cannot complete, here, before
-	// the user is sent to a foreign identity provider. Otherwise they sign in
-	// there and the request fails afterwards with 422 — at the one point in the
-	// flow where the user can do nothing about it.
-	if !isSupportedOIDCProvider(provider) {
-		return c.JSON(http.StatusUnprocessableEntity, map[string]string{
-			"error": "unsupported OIDC provider: " + provider + " (supported: " + strings.Join(OIDCProviders, ", ") + ")",
-			"code":  "AUTH_OIDC_PROVIDER_UNSUPPORTED",
-		})
-	}
-
-	raw := make([]byte, 16)
-	if _, err := rand.Read(raw); err != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "state generation failed"})
-	}
-	state := hex.EncodeToString(raw)
-
-	ctx := c.Request().Context()
-	if err := h.service.StoreOIDCState(ctx, state); err != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "state storage failed"})
-	}
-
-	casdoorURL := ""
-	clientID := ""
-	frontendURL := ""
-	if h.cfg != nil {
-		casdoorURL = h.cfg.CasdoorURL
-		clientID = h.cfg.CasdoorClientID
-		frontendURL = h.cfg.FrontendURL
-	}
-	if casdoorURL == "" {
-		return c.JSON(http.StatusNotImplemented, map[string]string{
-			"error": "OIDC not configured",
-			"code":  "AUTH_OIDC_NOT_CONFIGURED",
-		})
-	}
-
-	redirectURI := strings.TrimRight(frontendURL, "/") + "/auth/callback"
-	redirectURL := strings.TrimRight(casdoorURL, "/") + "/login/oauth/authorize?" +
-		"client_id=" + clientID +
-		"&response_type=code" +
-		"&redirect_uri=" + url.QueryEscape(redirectURI) +
-		"&scope=openid+profile+email" +
-		"&state=" + state
-
-	return c.JSON(http.StatusOK, map[string]string{
-		"state":        state,
-		"redirect_url": redirectURL,
-	})
+// SSOMethods handles GET /api/v1/auth/sso/methods: which SSO buttons the login
+// page shows (story 5.1). Public and not licence-gated — Community gets 200 with
+// both values false, the login page must never fail with 402 (G-2).
+func (h *Handler) SSOMethods(c echo.Context) error {
+	lic, _ := c.Get("license").(*license.License)
+	return c.JSON(http.StatusOK, h.service.SSOMethods(c.Request().Context(), h.cfg, lic))
 }
 
-// OIDCCallback handles POST /api/v1/auth/oidc/callback.
-// It receives an OAuth2 authorization code from the frontend after Casdoor redirects
-// back, exchanges it for a Paseto token pair, and provisions the user on first login.
-func (h *Handler) OIDCCallback(c echo.Context) error {
-	var input OIDCCallbackInput
-	if err := c.Bind(&input); err != nil {
-		return c.JSON(http.StatusBadRequest, map[string]string{
-			"error": "invalid request body",
-			"code":  "AUTH_BAD_REQUEST",
-		})
-	}
-	if err := h.validate.Struct(input); err != nil {
-		return c.JSON(http.StatusUnprocessableEntity, map[string]string{
-			"error": humanValidationError(err),
-			"code":  "AUTH_VALIDATION_ERROR",
-		})
-	}
-
-	if err := h.service.ValidateAndConsumeOIDCState(c.Request().Context(), input.State); err != nil {
-		return c.JSON(http.StatusBadRequest, map[string]string{
-			"error": "invalid state parameter",
-			"code":  "AUTH_INVALID_STATE",
-		})
-	}
-
-	oidcDeviceHint := c.Request().Header.Get("User-Agent")
-	if len(oidcDeviceHint) > 120 {
-		oidcDeviceHint = oidcDeviceHint[:120]
-	}
-	resp, err := h.service.OIDCLogin(c.Request().Context(), h.cfg, input.Provider, input.Code, input.State, oidcDeviceHint)
+// OIDCInitiate handles GET /api/v1/auth/oidc/initiate: 302 to Casdoor, with the
+// state bound to this browser by the oidc_state cookie (A-2, A-3, E2). The
+// login button links here directly. Every failure is a redirect to
+// /login?error=<code> (G-15); a provider query parameter is accepted and
+// ignored (A-2).
+func (h *Handler) OIDCInitiate(c echo.Context) error {
+	lic, _ := c.Get("license").(*license.License)
+	authorizeURL, state, err := h.service.BeginOIDCLogin(c.Request().Context(), h.cfg, lic)
 	if err != nil {
-		if errors.Is(err, ErrCasdoorNotConfigured) {
-			return c.JSON(http.StatusNotImplemented, map[string]string{
-				"error": err.Error(),
-				"code":  "AUTH_OIDC_NOT_CONFIGURED",
-			})
-		}
-		if errors.Is(err, ErrSSOAccountInactive) {
-			return c.JSON(http.StatusForbidden, map[string]string{
-				"error": "account inactive",
-				"code":  "sso_account_inactive",
-			})
-		}
-		log.Error().Err(err).Str("provider", input.Provider).Msg("OIDC login failed")
-		return c.JSON(http.StatusInternalServerError, map[string]string{
-			"error": "OIDC login failed",
-			"code":  "AUTH_OIDC_FAILED",
-		})
+		code := SSOErrorCode(err)
+		log.Warn().Err(err).Str("code", code).Msg("OIDC initiate refused")
+		return ssoErrorRedirect(c, code)
 	}
+	c.SetCookie(&http.Cookie{ // nosemgrep: cookie-missing-secure -- Secure is set via variable; static analysis can't resolve it
+		Name:     oidcStateCookie,
+		Value:    state,
+		Path:     oidcStateCookiePath,
+		MaxAge:   int(oidcStateTTL / time.Second),
+		HttpOnly: true,
+		Secure:   CookieSecure(c),
+		SameSite: http.SameSiteLaxMode,
+	})
+	return c.Redirect(http.StatusFound, authorizeURL)
+}
 
-	// Set access token as httpOnly cookie — same policy as password login.
-	secure := CookieSecure(c)
+// OIDCCallback handles GET /api/v1/auth/oidc/callback, the redirect URI
+// registered in Casdoor. On success it sets the session cookies and redirects
+// to /auth/sso-complete; on any failure to /login?error=<code>. No token ever
+// appears in a URL or in a body the browser shows as a page (G-4).
+//
+// The oidc_state cookie is cleared on every answer: it is single-use, and the
+// state behind it is consumed (or was never valid) either way.
+func (h *Handler) OIDCCallback(c echo.Context) error {
+	cookieState := ""
+	if ck, err := c.Cookie(oidcStateCookie); err == nil {
+		cookieState = ck.Value
+	}
+	c.SetCookie(&http.Cookie{ // nosemgrep: cookie-missing-secure -- Secure is set via variable; static analysis can't resolve it
+		Name:     oidcStateCookie,
+		Value:    "",
+		Path:     oidcStateCookiePath,
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   CookieSecure(c),
+		SameSite: http.SameSiteLaxMode,
+	})
+
+	deviceHint := c.Request().Header.Get("User-Agent")
+	if len(deviceHint) > 120 {
+		deviceHint = deviceHint[:120]
+	}
+	lic, _ := c.Get("license").(*license.License)
+	resp, err := h.service.CompleteOIDCLogin(c.Request().Context(), h.cfg, lic, OIDCCallbackParams{
+		State:       c.QueryParam("state"),
+		CookieState: cookieState,
+		Code:        c.QueryParam("code"),
+		IdPError:    c.QueryParam("error"),
+		DeviceHint:  deviceHint,
+	})
+	if err != nil {
+		code := SSOErrorCode(err)
+		ev := log.Warn()
+		if code == SSOErrFailed || code == SSOErrUnavailable {
+			ev = log.Error()
+		}
+		ev.Err(err).Str("code", code).Msg("OIDC login refused")
+		return ssoErrorRedirect(c, code)
+	}
+	h.setSessionCookies(c, resp)
+	return c.Redirect(http.StatusFound, SSOCompletePath)
+}
+
+// setSessionCookies sets access_token and csrf_token after an SSO login, with
+// the same policy as the password login (HttpOnly, SameSite=Strict, Path
+// /api/v1, 1 h). Only the SSO browser routes use it; the password login,
+// refresh and 2FA confirmation keep their own code (story 5.3).
+func (h *Handler) setSessionCookies(c echo.Context, resp *AuthResponse) {
 	c.SetCookie(&http.Cookie{ // nosemgrep: cookie-missing-secure -- Secure is set via variable; static analysis can't resolve it
 		Name:     "access_token",
 		Value:    resp.AccessToken,
 		HttpOnly: true,
-		Secure:   secure,
+		Secure:   CookieSecure(c),
 		SameSite: http.SameSiteStrictMode,
 		Path:     "/api/v1",
-		MaxAge:   3600,
+		MaxAge:   int(AccessTokenTTL / time.Second),
 	})
-	csrfToken := GenerateCSRFToken()
-	SetCSRFCookie(c, csrfToken)
-	resp.CSRFToken = csrfToken
-
-	return c.JSON(http.StatusOK, resp)
+	SetCSRFCookie(c, GenerateCSRFToken())
 }
 
 // SAMLCallback handles POST /api/v1/auth/saml/callback (assertion consumer endpoint).

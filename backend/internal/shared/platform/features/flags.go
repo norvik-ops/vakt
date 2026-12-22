@@ -10,6 +10,8 @@
 package features
 
 import (
+	"net/http"
+
 	"github.com/labstack/echo/v4"
 
 	"github.com/matharnica/vakt/internal/license"
@@ -66,4 +68,27 @@ func IsEnabled(c echo.Context, feature Feature) bool {
 // the de-facto policy and the documented one was decoration. Keep the delegation.
 func Require(feature Feature) echo.MiddlewareFunc {
 	return license.Require(feature)
+}
+
+// RequireOrRedirect is the licence gate for routes a browser reaches by
+// top-level navigation: the SSO entries and return routes
+// (story sso-lauffaehig 5.10, G-2, G-15, G-21). Where Require answers 402 JSON,
+// this answers 302 to target — a 402 body in the browser window is no message
+// to a user, a redirect to /login?error=sso_unavailable is.
+//
+// It asks the same question as Require (license.Allows) but always as a write:
+// signing in issues a session, and an expired key does not grant that even on a
+// GET (F4: no SSO on an expired licence; admins with a password still get in).
+// Without this, the read-only carve-out for expired keys would let the GET
+// routes of the SSO flow through.
+func RequireOrRedirect(feature Feature, target string) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			lic, _ := c.Get("license").(*license.License)
+			if !license.Allows(lic, http.MethodPost, feature) {
+				return c.Redirect(http.StatusFound, target)
+			}
+			return next(c)
+		}
+	}
 }

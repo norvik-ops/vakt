@@ -193,7 +193,19 @@ components:
           description: True wenn die Instanz im Demo-Modus läuft (VAKT_DEMO=true).
         sso_enabled:
           type: boolean
-          description: True wenn Casdoor-OIDC konfiguriert ist (Login-Page blendet SSO-Button ein).
+          description: True genau dann, wenn GET /auth/sso/methods einen SSO-Weg meldet (Lizenz beachtet). Die Login-Seite liest /auth/sso/methods.
+
+    SSOMethodsResponse:
+      type: object
+      required: [oidc, saml]
+      additionalProperties: false
+      properties:
+        oidc:
+          type: boolean
+          description: Login per OIDC (Casdoor) ist möglich — Lizenz mit SSO, kein Demo-Modus, Konfiguration vollständig.
+        saml:
+          type: boolean
+          description: Login per SAML ist möglich. Bis zum SAML-Browserweg immer false.
 
     DemoStartResponse:
       type: object
@@ -3326,32 +3338,96 @@ paths:
         '422':
           description: TOTP code invalid (TOTP_INVALID_CODE) or already used (TOTP_CODE_REPLAYED)
 
-  /auth/oidc/initiate:
+  /auth/sso/methods:
     get:
-      summary: Initiate OIDC/OAuth2 login flow via Casdoor (SSO Pro feature)
+      summary: Which SSO ways the login page offers
+      description: |
+        Public and not licence-gated: Community, an expired licence, demo mode or an
+        incomplete OIDC configuration answer 200 with both values false. Carries no
+        secret, URL, client ID or organisation ID. `/health.sso_enabled` is
+        `oidc || saml`. `saml` stays false until the SAML browser way is built.
+        Rate limit: 120 requests per minute and IP.
       tags: [auth]
-      parameters:
-        - name: provider
-          in: query
-          required: true
-          schema:
-            type: string
-          description: OIDC provider name as configured in Casdoor
+      security: []
       responses:
         '200':
-          description: State and Casdoor redirect URL
+          description: SSO ways available on this instance
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  state:
-                    type: string
-                  redirect_url:
-                    type: string
-                    format: uri
-        '501':
-          description: OIDC not configured
+                $ref: '#/components/schemas/SSOMethodsResponse'
+        '429':
+          description: Rate limit exceeded (RATE_LIMIT_EXCEEDED)
+
+  /auth/oidc/initiate:
+    get:
+      summary: Start the OIDC login via Casdoor (SSO Pro feature) — browser redirect
+      description: |
+        The login button links here directly. Answers 302 to the Casdoor
+        authorization URL and sets the cookie `oidc_state` (HttpOnly, SameSite=Lax,
+        Path /api/v1/auth/oidc, Max-Age 600) that binds the state to this browser.
+        Every failure is a 302 to `/login?error=<code>`, never JSON:
+        `sso_rate_limited` (61st call per minute and IP), `sso_unavailable` (no
+        licence or expired, demo mode, OIDC not configured, Redis unreachable).
+        Breaking change: the endpoint used to answer 200 JSON `{state, redirect_url}`.
+      tags: [auth]
+      security: []
+      parameters:
+        - name: provider
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Ignored. Accepted so that old links keep working.
+      responses:
+        '302':
+          description: Redirect to Casdoor, or to /login?error=<code> on failure
+          headers:
+            Location:
+              schema:
+                type: string
+
+  /auth/oidc/callback:
+    get:
+      summary: OIDC redirect URI — Casdoor sends the browser back here (SSO Pro feature)
+      description: |
+        Register `<VAKT_FRONTEND_URL>/api/v1/auth/oidc/callback` as the redirect URI
+        in Casdoor. The query `state` must equal the browser's `oidc_state` cookie
+        and is consumed atomically. On success the server sets the cookies
+        `access_token` and `csrf_token` (same policy as the password login) and
+        answers 302 to `/auth/sso-complete`. No token appears in a URL or body.
+        Every failure is a 302 to `/login?error=<code>`: `sso_rate_limited`,
+        `sso_unavailable`, `sso_state_invalid`, `sso_cancelled`, `sso_no_email`,
+        `sso_account_inactive`, `sso_email_not_verified`, `sso_user_not_provisioned`,
+        `sso_failed`. There is no POST on this path any more (breaking change; the
+        former JSON return route bypassed the browser binding).
+      tags: [auth]
+      security: []
+      parameters:
+        - name: code
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Authorization code from Casdoor
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: error
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Set by the identity provider when the user cancelled (e.g. access_denied)
+      responses:
+        '302':
+          description: Redirect to /auth/sso-complete (session cookies set) or to /login?error=<code>
+          headers:
+            Location:
+              schema:
+                type: string
 
   # ── Asset-Inventar (Vakt Comply; /vaktscan/assets = Alias) ─────────────────────────────────────────────────────
   /vaktcomply/assets:
@@ -14488,76 +14564,6 @@ paths:
         '422':
           description: Invalid TOTP or backup code
 
-  /auth/oidc/callback:
-    post:
-      summary: Complete the OIDC/OAuth2 login flow (SSO Pro feature)
-      tags:
-      - auth
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required:
-              - code
-              - state
-              - provider
-              properties:
-                code:
-                  type: string
-                state:
-                  type: string
-                provider:
-                  type: string
-                  enum:
-                  - google
-                  - github
-                  - keycloak
-      responses:
-        '200':
-          description: Session issued (access_token cookie and csrf_token cookie are also set)
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  access_token:
-                    type: string
-                  refresh_token:
-                    type: string
-                  expires_in:
-                    type: integer
-                  user:
-                    type: object
-                    properties:
-                      id:
-                        type: string
-                        format: uuid
-                      email:
-                        type: string
-                        format: email
-                      display_name:
-                        type: string
-                      roles:
-                        type: array
-                        items:
-                          type: string
-                  session_id:
-                    type: string
-                    format: uuid
-                  csrf_token:
-                    type: string
-        '400':
-          description: Invalid request body or invalid state parameter
-        '402':
-          description: Feature not available — SSO requires Vakt Pro
-        '422':
-          description: Validation error
-        '501':
-          description: OIDC not configured (CASDOOR_URL unset)
-
   /auth/saml/acs:
     post:
       summary: SAML assertion consumer service — consumes the IdP's SAMLResponse and issues a session
@@ -14622,11 +14628,10 @@ paths:
                     type: string
         '302':
           description: Assertion invalid, e-mail missing, or user not provisioned — redirect to /login?error=...
-            (direct SP path only)
+            (direct SP path only). Also /login?error=sso_unavailable without a licence with SAML (or expired,
+            or demo mode) and /login?error=sso_rate_limited from the 61st call per minute and IP.
         '400':
           description: Invalid form data or invalid request body
-        '402':
-          description: Feature not available — SAML requires Vakt Pro
         '422':
           description: Validation error (Casdoor fallback path)
         '500':
@@ -14716,8 +14721,9 @@ paths:
                     format: uri
         '400':
           description: Org context required (no org_id on the request)
-        '402':
-          description: Feature not available — SAML requires Vakt Pro
+        '302':
+          description: Redirect to /login?error=sso_unavailable without a licence with SAML (or expired, or
+            demo mode), or to /login?error=sso_rate_limited from the 61st call per minute and IP
         '404':
           description: SAML not configured for this organisation
         '500':

@@ -36,7 +36,7 @@ import (
 //  2. Attacker controls an OIDC account at the same IdP, claiming the same
 //     email but with `emailVerified=false`.
 //  3. Mock Casdoor returns the attacker's profile.
-//  4. svc.OIDCLogin must fail with auth.ErrEmailNotVerified, NOT silently
+//  4. svc.OIDCLoginForTest must fail with auth.ErrEmailNotVerified, NOT silently
 //     link the attacker's `sub` to the victim's user row.
 func TestOIDC_EmailVerified_LinkingGate(t *testing.T) {
 	if testing.Short() {
@@ -106,7 +106,7 @@ func TestOIDC_EmailVerified_LinkingGate(t *testing.T) {
 	}
 	svc := auth.NewService(pool, nil, mustKeyIntegration(t))
 
-	_, err = svc.OIDCLogin(ctx, cfg, "google", "code123", "state123", "ua")
+	_, err = svc.OIDCLoginForTest(ctx, cfg, "code123", "ua")
 	require.Error(t, err, "OIDC login MUST fail when email is not IdP-verified and a local user with that email exists")
 	require.True(t, errors.Is(err, auth.ErrEmailNotVerified),
 		"expected ErrEmailNotVerified, got %v", err)
@@ -183,7 +183,7 @@ func TestOIDC_EmailVerified_LinksOnVerified(t *testing.T) {
 	}
 	svc := auth.NewService(pool, nil, mustKeyIntegration(t))
 
-	resp, err := svc.OIDCLogin(ctx, cfg, "google", "code123", "state123", "ua")
+	resp, err := svc.OIDCLoginForTest(ctx, cfg, "code123", "ua")
 	require.NoError(t, err, "OIDC login with verified email must succeed")
 	require.NotNil(t, resp)
 

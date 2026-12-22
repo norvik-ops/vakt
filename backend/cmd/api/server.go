@@ -17,6 +17,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/matharnica/vakt/internal/admin"
+	"github.com/matharnica/vakt/internal/auth"
 	"github.com/matharnica/vakt/internal/config"
 	"github.com/matharnica/vakt/internal/license"
 	"github.com/matharnica/vakt/internal/services/ai"
@@ -86,15 +87,12 @@ func cachedAIHealth(ctx context.Context, cfg *config.Config) componentStatus {
 // healthHandler builds the /health response. db and rdb may be nil when called
 // before the DB/Redis connections are established (early startup).
 func healthHandler(c echo.Context, cfg *config.Config, db *pgxpool.Pool, rdb *redis.Client) error {
-	// sso_enabled: env-var Casdoor OR DB-stored OIDC config (S105-2)
-	ssoEnabled := cfg.CasdoorURL != "" && cfg.CasdoorClientID != ""
-	if !ssoEnabled && db != nil {
-		ctx, cancel := context.WithTimeout(c.Request().Context(), 1*time.Second)
-		defer cancel()
-		if ok, err := admin.NewRepository(db).OIDCEnabledExists(ctx); err == nil {
-			ssoEnabled = ok
-		}
-	}
+	// sso_enabled is true exactly when GET /auth/sso/methods offers a way
+	// (story sso-lauffaehig G-3): same function, licence included (N5). It used
+	// to also read org_oidc_configs, which the login never read — the button
+	// then ended in 501 (R1-KW-188).
+	lic, _ := c.Get("license").(*license.License)
+	ssoEnabled := auth.ResolveSSOMethods(cfg, lic).Any()
 	resp := healthResponse{
 		Status:     "ok",
 		Version:    cfg.Version,
@@ -191,6 +189,7 @@ func setupEcho(lifecycleCtx context.Context, cfg *config.Config) (*echo.Echo, *e
 	// Apply the global middleware chain (request-id, OTel, security headers,
 	// logging, CORS, body limit, timeout, demo guard, license context).
 	applyMiddleware(e, cfg, log, licInst)
+	warnIncompleteCasdoorEnv(log, cfg)
 
 	// Liveness — always responds while the process is up.
 	// Enthält flags die das Frontend braucht (siehe useDemoMode, Login.tsx):
@@ -236,4 +235,15 @@ func setupEcho(lifecycleCtx context.Context, cfg *config.Config) (*echo.Echo, *e
 	registerRoutes(lifecycleCtx, e, internal, cfg, log, licInst)
 
 	return e, internal
+}
+
+// warnIncompleteCasdoorEnv logs which CASDOOR_* variable is missing when the
+// OIDC source from the environment is only partly set (story sso-lauffaehig
+// A-10). Only names, never values. Such a source does not count: the login
+// page shows no SSO button, and the entry redirects to sso_unavailable.
+func warnIncompleteCasdoorEnv(l zerolog.Logger, cfg *config.Config) {
+	if missing := cfg.CasdoorEnvMissing(); len(missing) > 0 {
+		l.Warn().Strs("missing", missing).
+			Msg("OIDC via CASDOOR_* is incomplete and therefore off — set CASDOOR_URL, CASDOOR_CLIENT_ID and CASDOOR_CLIENT_SECRET together")
+	}
 }

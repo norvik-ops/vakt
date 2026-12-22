@@ -55,13 +55,14 @@ func TestOIDC_JIT_RefusesToFoundTheInstance(t *testing.T) {
 
 	svc := auth.NewService(pool, nil, mustKeyIntegration(t))
 	cfg := &config.Config{
-		CasdoorURL:          casdoor.URL,
-		CasdoorClientID:     "test-client",
-		CasdoorClientSecret: "test-secret",
-		FrontendURL:         "http://localhost:5173",
+		CasdoorURL:             casdoor.URL,
+		CasdoorClientID:        "test-client",
+		CasdoorClientSecret:    "test-secret",
+		CasdoorJITProvisioning: true, // JIT is off by default (F2)
+		FrontendURL:            "http://localhost:5173",
 	}
 
-	_, err := svc.OIDCLogin(ctx, cfg, "google", "code123", "state123", "ua")
+	_, err := svc.OIDCLoginForTest(ctx, cfg, "code123", "ua")
 	require.Error(t, err, "SSO login on an un-setup instance must fail, not found the organisation")
 	assert.ErrorIs(t, err, auth.ErrNoOrganization)
 
@@ -99,12 +100,13 @@ func TestOIDC_JIT_ColleaguesShareOneOrganisation(t *testing.T) {
 		})
 		defer casdoor.Close()
 		cfg := &config.Config{
-			CasdoorURL:          casdoor.URL,
-			CasdoorClientID:     "test-client",
-			CasdoorClientSecret: "test-secret",
-			FrontendURL:         "http://localhost:5173",
+			CasdoorURL:             casdoor.URL,
+			CasdoorClientID:        "test-client",
+			CasdoorClientSecret:    "test-secret",
+			CasdoorJITProvisioning: true, // JIT is off by default (F2)
+			FrontendURL:            "http://localhost:5173",
 		}
-		_, err := svc.OIDCLogin(ctx, cfg, "google", "code-"+sub, "state", "ua")
+		_, err := svc.OIDCLoginForTest(ctx, cfg, "code-"+sub, "ua")
 		require.NoError(t, err, "SSO login for %s failed", email)
 	}
 

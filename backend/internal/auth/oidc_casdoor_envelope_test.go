@@ -34,7 +34,7 @@ import (
 // This test drives the same two round trips against a stub that answers in
 // Casdoor's envelope shape.
 
-// casdoorStub serves the two endpoints OIDCLogin calls. accounts maps an
+// casdoorStub serves the two endpoints the OIDC login calls. accounts maps an
 // authorization code to the account object Casdoor would return under "data".
 func casdoorStub(t *testing.T, accounts map[string]map[string]any) *httptest.Server {
 	t.Helper()
@@ -110,13 +110,14 @@ func TestOIDCLogin_secondSSOUserIsNotLockedOut(t *testing.T) {
 	})
 	svc := auth.NewService(pool, nil, mustKey(t))
 	cfg := &config.Config{
-		CasdoorURL:          srv.URL,
-		CasdoorClientID:     "vakt",
-		CasdoorClientSecret: "secret",
-		FrontendURL:         "http://localhost:5173",
+		CasdoorURL:             srv.URL,
+		CasdoorClientID:        "vakt",
+		CasdoorClientSecret:    "secret",
+		FrontendURL:            "http://localhost:5173",
+		CasdoorJITProvisioning: true, // JIT is off by default (F2)
 	}
 
-	first, err := svc.OIDCLogin(ctx, cfg, "keycloak", "code-alice", "state", "go-test")
+	first, err := svc.OIDCLoginForTest(ctx, cfg, "code-alice", "go-test")
 	require.NoError(t, err, "first SSO login failed")
 	require.NotNil(t, first)
 
@@ -129,7 +130,7 @@ func TestOIDCLogin_secondSSOUserIsNotLockedOut(t *testing.T) {
 	assert.Equal(t, alice["email"], storedEmail,
 		"the account email lives under data in Casdoor's envelope and has to reach the users row")
 
-	second, err := svc.OIDCLogin(ctx, cfg, "keycloak", "code-bob", "state", "go-test")
+	second, err := svc.OIDCLoginForTest(ctx, cfg, "code-bob", "go-test")
 	require.NoError(t, err, "second SSO user was locked out — the users_email UNIQUE index rejected the insert")
 	require.NotNil(t, second)
 
@@ -155,7 +156,7 @@ func TestOIDCLogin_linksVerifiedEmailToExistingLocalAccount(t *testing.T) {
 		`INSERT INTO users (email, display_name, role) VALUES ($1, 'Local User', 'viewer') RETURNING id::text`,
 		email,
 	).Scan(&userID))
-	orgID := seedAuthOrg(t, pool, "b071")
+	orgID := seedInstanceOrg(t, pool) // the OIDC login only admits members of the instance organisation (A-9)
 	_, err := pool.Exec(ctx,
 		`INSERT INTO org_members (org_id, user_id, role_id) SELECT $1::uuid, $2::uuid, id FROM roles WHERE name = 'Viewer'`,
 		orgID, userID)
@@ -178,7 +179,7 @@ func TestOIDCLogin_linksVerifiedEmailToExistingLocalAccount(t *testing.T) {
 		FrontendURL:         "http://localhost:5173",
 	}
 
-	_, err = svc.OIDCLogin(ctx, cfg, "keycloak", "code-local", "state", "go-test")
+	_, err = svc.OIDCLoginForTest(ctx, cfg, "code-local", "go-test")
 	require.NoError(t, err, "the IdP verified this address; ADR-0033 must not refuse the link")
 
 	var linkedSubject string
@@ -194,6 +195,7 @@ func TestOIDCLogin_linksVerifiedEmailToExistingLocalAccount(t *testing.T) {
 func TestOIDCLogin_profileWithoutEmailIsRefused(t *testing.T) {
 	pool := authTestDB(t)
 	ctx := context.Background()
+	seedInstanceOrg(t, pool)
 
 	srv := casdoorStub(t, map[string]map[string]any{
 		"code-noemail": {
@@ -210,7 +212,7 @@ func TestOIDCLogin_profileWithoutEmailIsRefused(t *testing.T) {
 		FrontendURL:         "http://localhost:5173",
 	}
 
-	_, err := svc.OIDCLogin(ctx, cfg, "keycloak", "code-noemail", "state", "go-test")
+	_, err := svc.OIDCLoginForTest(ctx, cfg, "code-noemail", "go-test")
 	require.Error(t, err)
 	assert.ErrorIs(t, err, auth.ErrOIDCNoEmail)
 
@@ -253,18 +255,5 @@ func cleanupOIDCUser(t *testing.T, pool *pgxpool.Pool, email string) {
 	t.Cleanup(drop)
 }
 
+// authOrgSeq macht Org-Slugs je Testlauf eindeutig (seedInstanceOrg).
 var authOrgSeq int
-
-func seedAuthOrg(t *testing.T, pool *pgxpool.Pool, prefix string) string {
-	t.Helper()
-	authOrgSeq++
-	slug := fmt.Sprintf("%s-%d-%d", prefix, os.Getpid(), authOrgSeq)
-	var orgID string
-	require.NoError(t, pool.QueryRow(context.Background(),
-		`INSERT INTO organizations (name, slug) VALUES ($1, $1) RETURNING id::text`, slug,
-	).Scan(&orgID))
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM organizations WHERE id = $1::uuid`, orgID)
-	})
-	return orgID
-}

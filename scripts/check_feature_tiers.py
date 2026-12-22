@@ -133,7 +133,11 @@ def framework_tiers() -> dict[str, str]:
     return out
 
 
-_GATE_ALIAS_RE = re.compile(r"(\w+)\s*:=\s*features\.Require\(features\.(Feature\w+)\)")
+# Require (402 JSON) and RequireOrRedirect (302 for browser routes, story
+# sso-lauffaehig) gate the same way. A pattern that only knows Require would
+# read a redirect-gated route as Community.
+_GATE_CALL = r"features\.Require(?:OrRedirect)?\(features\.(Feature\w+)\b"
+_GATE_ALIAS_RE = re.compile(r"(\w+)\s*:=\s*" + _GATE_CALL)
 
 
 def route_tier(anchor: str) -> tuple[str, str]:
@@ -157,7 +161,7 @@ def route_tier(anchor: str) -> tuple[str, str]:
         if literal not in line or not re.search(r"\.(GET|POST|PUT|PATCH|DELETE)\(", line):
             continue
         beleg = f"{path}:{lineno}"
-        m = re.search(r"features\.Require\(features\.(Feature\w+)\)", line)
+        m = re.search(_GATE_CALL, line)
         if m:
             return ftier.get(consts.get(m.group(1), ""), PRO), beleg
         for alias, const in aliases.items():
@@ -588,6 +592,23 @@ def selftest() -> int:
     ]
     tmp = tempfile.mkdtemp(prefix="feature-tiers-selftest-")
     ok = True
+    # route_tier muss ein Redirect-Gate genauso lesen wie features.Require —
+    # direkt an der Zeile und ueber eine Variable (oidcGate := …). Ohne Gate
+    # bleibt die Route Community; das ist die Gegenprobe.
+    routes = os.path.join(tmp, "routes.go")
+    open(routes, "w", encoding="utf-8").write(
+        'g.GET("/direct", h.A, features.RequireOrRedirect(features.FeatureSSO, "/login"))\n'
+        'oidcGate := features.RequireOrRedirect(features.FeatureSSO, ssoUnavailable)\n'
+        'g.GET("/alias", h.B, mws(sso.Init, oidcGate)...)\n'
+        'g.GET("/plain", h.C, features.Require(features.FeatureSSO))\n'
+        'g.GET("/open", h.D)\n')
+    for literal, want in (('"/direct"', PRO), ('"/alias"', PRO), ('"/plain"', PRO), ('"/open"', COMMUNITY)):
+        got, beleg = route_tier(f"{routes}::{literal}")
+        if got != want:
+            print(f"  ✗ route_tier {literal}: {got or beleg}, erwartet {want}")
+            ok = False
+        else:
+            print(f"  ✓ route_tier {literal} → {got}")
     try:
         for path, old, new, was in cases:
             backup = os.path.join(tmp, os.path.basename(path))

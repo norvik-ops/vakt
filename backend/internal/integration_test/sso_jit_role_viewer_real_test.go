@@ -44,7 +44,7 @@ import (
 // Both halves are written so they FAIL if the default is relied upon: they
 // would also have failed before migration 249, which is the point.
 
-// TestOIDC_JIT_ProvisionsViewerRole drives auth.Service.OIDCLogin with a
+// TestOIDC_JIT_ProvisionsViewerRole drives auth.Service.OIDCLoginForTest with a
 // brand-new subject/email (no pre-existing local user → JIT create path,
 // createOIDCUser) and asserts the resulting `users.role` is 'viewer'.
 func TestOIDC_JIT_ProvisionsViewerRole(t *testing.T) {
@@ -74,14 +74,15 @@ func TestOIDC_JIT_ProvisionsViewerRole(t *testing.T) {
 	defer casdoor.Close()
 
 	cfg := &config.Config{
-		CasdoorURL:          casdoor.URL,
-		CasdoorClientID:     "test-client",
-		CasdoorClientSecret: "test-secret",
-		FrontendURL:         "http://localhost:5173",
+		CasdoorURL:             casdoor.URL,
+		CasdoorClientID:        "test-client",
+		CasdoorClientSecret:    "test-secret",
+		CasdoorJITProvisioning: true, // JIT is off by default (F2)
+		FrontendURL:            "http://localhost:5173",
 	}
 	svc := auth.NewService(pool, nil, mustKeyIntegration(t))
 
-	resp, err := svc.OIDCLogin(ctx, cfg, "google", "code123", "state123", "ua")
+	resp, err := svc.OIDCLoginForTest(ctx, cfg, "code123", "ua")
 	require.NoError(t, err, "OIDC JIT login for a new verified user must succeed")
 	require.NotNil(t, resp)
 

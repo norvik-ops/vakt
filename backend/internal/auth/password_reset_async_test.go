@@ -100,7 +100,7 @@ func TestPasswordResetRequest_SameResponseForKnownAndUnknownAccount(t *testing.T
 	Register(e.Group("/auth"), NewHandler(svc, &config.Config{
 		FrontendURL: "https://vakt.example",
 		SMTPHost:    "smtp.invalid",
-	}), nil)
+	}), nil, SSOLimiters{})
 
 	kCode, kBody, kTook := postResetRequest(t, e, known)
 	uCode, uBody, uTook := postResetRequest(t, e, unknown)
@@ -138,7 +138,7 @@ func TestPasswordResetRequest_SameResponseForKnownAndUnknownAccount(t *testing.T
 func TestPasswordResetRequest_ResponseWithoutDatabase(t *testing.T) {
 	svc := NewService(nil, nil, mustInternalKey(t))
 	e := echo.New()
-	Register(e.Group("/auth"), NewHandler(svc, &config.Config{}), nil)
+	Register(e.Group("/auth"), NewHandler(svc, &config.Config{}), nil, SSOLimiters{})
 
 	code1, body1, _ := postResetRequest(t, e, "someone@example.com")
 	code2, body2, _ := postResetRequest(t, e, "not-an-email")
@@ -364,7 +364,7 @@ func TestPasswordResetRequest_CredentialLimiterStillApplies(t *testing.T) {
 		}
 	}
 	e := echo.New()
-	Register(e.Group("/auth"), &Handler{}, limiter)
+	Register(e.Group("/auth"), &Handler{}, limiter, SSOLimiters{})
 
 	code, _, _ := postResetRequest(t, e, "someone@example.com")
 	assert.Equal(t, http.StatusTooManyRequests, code)

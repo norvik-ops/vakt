@@ -53,6 +53,10 @@ type Config struct {
 	CasdoorURL             string
 	CasdoorClientID        string
 	CasdoorClientSecret    string
+	// CasdoorJITProvisioning creates an account for an unknown user at the
+	// first OIDC login over the CASDOOR_* source (role Viewer). Default off
+	// (story sso-lauffaehig F2, A-12): without it only known accounts sign in.
+	CasdoorJITProvisioning bool
 	FrontendURL            string
 	// LDAP/AD sync
 	LDAPUrl         string
@@ -429,6 +433,7 @@ func Load() (*Config, error) {
 		CasdoorURL:             getEnv("CASDOOR_URL", ""),
 		CasdoorClientID:        getEnv("CASDOOR_CLIENT_ID", ""),
 		CasdoorClientSecret:    getEnv("CASDOOR_CLIENT_SECRET", ""),
+		CasdoorJITProvisioning: getEnv("CASDOOR_JIT_PROVISIONING", "false") == "true",
 		FrontendURL:            getEnv("VAKT_FRONTEND_URL", "http://localhost:5173"),
 		LDAPUrl:                getEnv("VAKT_LDAP_URL", ""),
 		LDAPBindDN:             getEnv("VAKT_LDAP_BIND_DN", ""),
@@ -580,4 +585,33 @@ func isBlockedIP(ip net.IP) bool {
 	// AWS/GCP/Azure Instance Metadata Service.
 	imds := net.IPv4(169, 254, 169, 254)
 	return ip.Equal(imds)
+}
+
+// CasdoorEnvMissing names the CASDOOR_* variables that are missing when the
+// OIDC source from the environment is only partly configured. It returns nil
+// when all three are set (complete) or none is (OIDC per environment not in
+// use). The values themselves are never returned.
+//
+// Story sso-lauffaehig A-10: the environment source counts only when URL,
+// client ID and secret are all set; a partly set source is logged at startup
+// so the operator learns which variable is missing.
+func (c *Config) CasdoorEnvMissing() []string {
+	vars := []struct {
+		name  string
+		value string
+	}{
+		{"CASDOOR_URL", c.CasdoorURL},
+		{"CASDOOR_CLIENT_ID", c.CasdoorClientID},
+		{"CASDOOR_CLIENT_SECRET", c.CasdoorClientSecret},
+	}
+	var missing []string
+	for _, v := range vars {
+		if strings.TrimSpace(v.value) == "" {
+			missing = append(missing, v.name)
+		}
+	}
+	if len(missing) == len(vars) {
+		return nil
+	}
+	return missing
 }

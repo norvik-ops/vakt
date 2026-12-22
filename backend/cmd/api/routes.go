@@ -279,11 +279,14 @@ func registerRoutes(lifecycleCtx context.Context, e *echo.Echo, internal *echo.E
 	// endpoints (redisAuthRL: login 5/min per (IP, e-mail) + 30/min per IP,
 	// register and password reset 5/min per IP — R1-KW-4, S45-5), plus a per-IP
 	// Redis limiter on the full auth group for burst protection on the other
-	// endpoints (S78-6d). The group limiter skips POST /auth/login: login brings
-	// its own per-IP cap, and 5/min per IP on top would lock a whole office NAT
-	// out again from the 6th login of the minute.
-	authRateLimiter := sharedmw.SkipLogin(sharedmw.IPRateLimitRedis(rdb, "auth", 5, time.Minute, false))
+	// endpoints (S78-6d). The group limiter skips the routes with their own
+	// limiter (sharedmw.OwnLimitAuthRoutes): POST /auth/login brings its own
+	// per-IP cap, and 5/min per IP on top would lock a whole office NAT out
+	// again from the 6th login of the minute; the SSO routes have their own pots
+	// below (story sso-lauffaehig 5.7).
+	authRateLimiter := sharedmw.SkipPaths(sharedmw.IPRateLimitRedis(rdb, "auth", 5, time.Minute, false), sharedmw.OwnLimitAuthRoutes...)
 	redisAuthRL := sharedmw.AuthRateLimit(rdb)
+	ssoLimiters := auth.NewSSOLimiters(rdb) // own pots for the SSO routes, story sso-lauffaehig 5.7
 	authSvc := auth.NewService(pool, rdb, pasetoKey)
 	// ADR-0044: default fail-closed on Redis outage. Operators can opt back
 	// into the legacy fail-open behaviour by setting
@@ -331,6 +334,20 @@ func registerRoutes(lifecycleCtx context.Context, e *echo.Echo, internal *echo.E
 		})
 	})
 
+	// Same seam for SSO identity events: an OIDC account re-linked to a new
+	// issuer by its confirmed e-mail (IdP switch, story sso-lauffaehig I-3).
+	// Issuers only — never the subject, never a secret.
+	auth.SetSSOAuditWriter(func(ctx context.Context, e auth.SSOAuditEntry) {
+		audit.Write(ctx, pool, audit.WriteEntry{
+			OrgID:        e.OrgID,
+			UserID:       e.UserID,
+			Action:       e.Action,
+			ResourceType: "auth/sso",
+			ResourceID:   e.UserID,
+			Details:      map[string]string{"old_issuer": e.OldIssuer, "new_issuer": e.NewIssuer},
+		})
+	})
+
 	// The four credential routes carry the Redis-backed lockout (redisAuthRL) ON
 	// TOP of the group's IP rate limiter (authRateLimiter). redisAuthRL is passed
 	// into Register so it lands as per-route middleware inside the group and each
@@ -339,7 +356,7 @@ func registerRoutes(lifecycleCtx context.Context, e *echo.Echo, internal *echo.E
 	// router and dropped authRateLimiter for login/register/password-reset
 	// (R1-SA08-01, regression test internal/auth/register_dedup_test.go).
 	authGroup := api.Group("/auth", authRateLimiter)
-	auth.Register(authGroup, authHandler, redisAuthRL)
+	auth.Register(authGroup, authHandler, redisAuthRL, ssoLimiters)
 	log.Info().Msg("auth routes registered")
 
 	// All subsequent routes require a valid Paseto token

@@ -437,17 +437,6 @@ func (r *Repository) DisableOrgOIDCConfig(ctx context.Context, orgID string) err
 	return err
 }
 
-// OIDCEnabledExists returns true when any org has an active OIDC config in the DB.
-// Used by the /health endpoint to determine sso_enabled at runtime.
-func (r *Repository) OIDCEnabledExists(ctx context.Context) (bool, error) {
-	var exists bool
-	// orgid-lint: global — platform-wide boolean for /health (any org, not per-org data)
-	err := r.db.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM org_oidc_configs WHERE enabled = TRUE)`,
-	).Scan(&exists)
-	return exists, err
-}
-
 // OrgSMTPSettings holds the per-org SMTP configuration stored in the DB.
 // The password is never returned in plaintext; HasPass signals whether one is set.
 type OrgSMTPSettings struct {

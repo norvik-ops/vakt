@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -122,33 +121,6 @@ func requireNoAccessCookie(t *testing.T, rec *httptest.ResponseRecorder) {
 	}
 }
 
-// casdoorOIDCStub beantwortet die beiden Aufrufe von OIDCLogin. accounts ordnet
-// einem Autorisierungscode das Casdoor-Konto zu; der Token ist der Code selbst.
-func casdoorOIDCStub(t *testing.T, accounts map[string]map[string]any) *httptest.Server {
-	t.Helper()
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/login/oauth/access_token", func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]string
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": body["code"], "token_type": "Bearer"})
-	})
-	mux.HandleFunc("/api/get-account", func(w http.ResponseWriter, r *http.Request) {
-		account, ok := accounts[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]
-		if !ok {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status": "ok", "sub": account["id"], "name": account["name"], "data": account,
-		})
-	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return srv
-}
-
 // casdoorSAMLStub beantwortet /api/saml/login so, wie SAMLLogin es liest.
 func casdoorSAMLStub(t *testing.T, sub, email string) *httptest.Server {
 	t.Helper()
@@ -191,25 +163,30 @@ func requireCasdoorOutcome(t *testing.T, pool *pgxpool.Pool, st ssoAccountState,
 	require.Equal(t, st.wantHistory, lastLoginResult(t, pool, email))
 }
 
+// OIDC läuft seit Schritt 3b (story sso-lauffaehig A2) als Browserweg: Einstieg
+// und Rückweg per GET, Ablehnung als 302 auf /login?error=<code>. Der Test fährt
+// den ganzen Weg über newOIDCEnv (oidc_flow_test.go), Konto in der
+// Instanz-Organisation.
 func TestSSOInactive_OIDCViaCasdoor(t *testing.T) {
-	pool := samlTakeoverDB(t)
 	for _, st := range ssoAccountStates {
 		t.Run(st.name, func(t *testing.T) {
+			env := newOIDCEnv(t)
 			tag := samlTakeoverTag()
-			orgID := seedSAMLOrg(t, pool, "sso-inactive-oidc-"+tag)
 			sub := "oidc-inactive-sub-" + tag
 			email := "oidc-inactive-" + tag + "@example.com"
-			userID := seedSSOAccount(t, pool, orgID, email, sub, "google", st.active, st.member)
+			userID := env.seedAccount(email, sub, env.issuer(), st.active, st.member)
+			env.idp.add("code-"+tag, map[string]any{"id": sub, "name": "SSO Test", "email": email, "emailVerified": true})
 
-			casdoor := casdoorOIDCStub(t, map[string]map[string]any{
-				"code-" + tag: {"id": sub, "name": "SSO Test", "email": email, "emailVerified": true},
-			})
-			h := NewHandler(NewService(pool, nil, mustInternalKey(t)), &config.Config{
-				CasdoorURL: casdoor.URL, CasdoorClientID: "c", CasdoorClientSecret: "s", FrontendURL: "http://localhost",
-			})
-			rec := postJSON(t, h.OIDCCallback, "/api/v1/auth/oidc/callback",
-				map[string]string{"code": "code-" + tag, "state": "state-" + tag, "provider": "google"})
-			requireCasdoorOutcome(t, pool, st, rec, userID, email)
+			rec := env.login("code-" + tag)
+			require.NotEqual(t, http.StatusInternalServerError, rec.Code, "SSO-Login endet in 500: %s", rec.Body.String())
+			if st.wantOK {
+				require.Equal(t, SSOCompletePath, location(rec), rec.Body.String())
+				require.Equal(t, 1, sessionCount(t, env.pool, userID), "Gegenprobe: aktives Mitglied muss eine Sitzung bekommen")
+			} else {
+				requireRefused(t, rec, st.wantCode)
+				require.Equal(t, 0, sessionCount(t, env.pool, userID), "abgelehnter SSO-Login hat eine Sitzung angelegt")
+			}
+			require.Equal(t, st.wantHistory, lastLoginResult(t, env.pool, email))
 		})
 	}
 }
@@ -217,28 +194,19 @@ func TestSSOInactive_OIDCViaCasdoor(t *testing.T) {
 // Der E-Mail-Abgleich verknüpft ein bestehendes Konto mit dem Subject des IdP.
 // Ein deaktiviertes Konto wird abgelehnt, BEVOR etwas verknüpft wird.
 func TestSSOInactive_OIDCEmailMatchDoesNotLinkInactiveAccount(t *testing.T) {
-	pool := samlTakeoverDB(t)
+	env := newOIDCEnv(t)
 	tag := samlTakeoverTag()
-	orgID := seedSAMLOrg(t, pool, "sso-inactive-link-"+tag)
 	email := "oidc-link-inactive-" + tag + "@example.com"
-	userID := seedSSOAccount(t, pool, orgID, email, "", "", false, true)
+	userID := env.seedAccount(email, "", "", false, true)
+	env.idp.add("code-"+tag, map[string]any{"id": "new-sub-" + tag, "name": "SSO Test", "email": email, "emailVerified": true})
 
-	casdoor := casdoorOIDCStub(t, map[string]map[string]any{
-		"code-" + tag: {"id": "new-sub-" + tag, "name": "SSO Test", "email": email, "emailVerified": true},
-	})
-	h := NewHandler(NewService(pool, nil, mustInternalKey(t)), &config.Config{
-		CasdoorURL: casdoor.URL, CasdoorClientID: "c", CasdoorClientSecret: "s", FrontendURL: "http://localhost",
-	})
-	rec := postJSON(t, h.OIDCCallback, "/api/v1/auth/oidc/callback",
-		map[string]string{"code": "code-" + tag, "state": "state-" + tag, "provider": "google"})
-
-	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
-	require.Equal(t, 0, sessionCount(t, pool, userID))
+	requireRefused(t, env.login("code-"+tag), SSOErrAccountInactive)
+	require.Equal(t, 0, sessionCount(t, env.pool, userID))
 	var subject *string
-	require.NoError(t, pool.QueryRow(context.Background(),
+	require.NoError(t, env.pool.QueryRow(context.Background(),
 		`SELECT oidc_subject FROM users WHERE id = $1::uuid`, userID).Scan(&subject))
 	require.Nil(t, subject, "deaktiviertes Konto wurde mit dem IdP-Subject verknüpft")
-	require.Equal(t, "inactive", lastLoginResult(t, pool, email))
+	require.Equal(t, "inactive", lastLoginResult(t, env.pool, email))
 }
 
 func TestSSOInactive_SAMLViaCasdoor(t *testing.T) {

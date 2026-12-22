@@ -20,7 +20,7 @@ func TestOIDCLogin_CasdoorNotConfigured(t *testing.T) {
 	svc := auth.NewService(nil, nil, mustKey(t))
 	cfg := &config.Config{CasdoorURL: ""}
 
-	_, err := svc.OIDCLogin(context.Background(), cfg, "google", "code", "state", "")
+	_, err := svc.OIDCLoginForTest(context.Background(), cfg, "code", "")
 	require.Error(t, err)
 	assert.ErrorIs(t, err, auth.ErrCasdoorNotConfigured)
 }
@@ -35,33 +35,8 @@ func TestSAMLLogin_CasdoorNotConfigured(t *testing.T) {
 	assert.ErrorIs(t, err, auth.ErrCasdoorNotConfigured)
 }
 
-// TestOIDCLogin_CasdoorTokenError checks that a Casdoor token endpoint error
-// propagates correctly without panicking.
-func TestOIDCLogin_CasdoorTokenError(t *testing.T) {
-	// Spin up a mock Casdoor that returns an error on the token endpoint.
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/login/oauth/access_token", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(w).Encode(map[string]string{
-			"error": "invalid_client",
-		})
-	})
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-
-	svc := auth.NewService(nil, nil, mustKey(t))
-	cfg := &config.Config{
-		CasdoorURL:          srv.URL,
-		CasdoorClientID:     "test-client",
-		CasdoorClientSecret: "test-secret",
-		FrontendURL:         "http://localhost:5173",
-	}
-
-	_, err := svc.OIDCLogin(context.Background(), cfg, "google", "code123", "state123", "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid_client")
-}
+// The Casdoor token error (former TestOIDCLogin_CasdoorTokenError) is covered
+// with a real database in oidc_flow_test.go (G-19): it now writes login_history.
 
 // TestSAMLLogin_CasdoorError checks that a Casdoor SAML endpoint error propagates.
 func TestSAMLLogin_CasdoorError(t *testing.T) {

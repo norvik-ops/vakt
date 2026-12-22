@@ -39,6 +39,14 @@ type contractCase struct {
 
 var contractCases = []contractCase{
 	{name: "health", method: http.MethodGet, realPath: "/health", specPath: "/api/v1/health"},
+	// story sso-lauffaehig A2: public SSO discovery (200 JSON) and the OIDC
+	// entry, which answers 302 even without a licence (redirect gate).
+	{name: "sso_methods", method: http.MethodGet,
+		realPath: "/api/v1/auth/sso/methods", specPath: "/api/v1/auth/sso/methods"},
+	{name: "oidc_initiate_without_licence", method: http.MethodGet,
+		realPath: "/api/v1/auth/oidc/initiate", specPath: "/api/v1/auth/oidc/initiate"},
+	{name: "oidc_callback_without_licence", method: http.MethodGet,
+		realPath: "/api/v1/auth/oidc/callback?code=x&state=y", specPath: "/api/v1/auth/oidc/callback"},
 	// S78-7: Auditor session management routes. Hit without auth → 401, which
 	// the spec documents. Validates that both paths are present in the spec and
 	// that the 401 response schema matches what Echo's auth middleware emits.

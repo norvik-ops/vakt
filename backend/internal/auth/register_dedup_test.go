@@ -44,7 +44,7 @@ func TestRegisterKeepsGroupMiddlewareAndAppliesCredentialLimiter(t *testing.T) {
 	}
 
 	g := e.Group("/auth", groupMW)
-	Register(g, &Handler{}, credMW)
+	Register(g, &Handler{}, credMW, SSOLimiters{})
 
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	rec := httptest.NewRecorder()
@@ -78,7 +78,7 @@ func TestRegisterCredentialLimiterSkipsNonCredentialRoutes(t *testing.T) {
 	}
 
 	g := e.Group("/auth", shortCircuitGroup)
-	Register(g, &Handler{}, credMW)
+	Register(g, &Handler{}, credMW, SSOLimiters{})
 
 	req := httptest.NewRequest(http.MethodPost, "/auth/refresh", nil)
 	rec := httptest.NewRecorder()

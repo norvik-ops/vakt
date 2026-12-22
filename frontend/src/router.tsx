@@ -26,6 +26,7 @@ import InviteAcceptPage from './pages/InviteAcceptPage'
 import SupplierPortalPage from './pages/SupplierPortalPage'
 import ForgotPasswordPage from './pages/ForgotPasswordPage'
 import ResetPasswordPage from './pages/ResetPasswordPage'
+import SSOComplete from './pages/SSOComplete'
 import NotFoundPage from './pages/NotFoundPage'
 
 // Sprint 16 S16-3: alle anderen Page-Imports lazy. Reduziert das Initial-
@@ -178,6 +179,12 @@ const routes: RouteObject[] = [
   {
     path: '/auth/reset-password',
     element: <ResetPasswordPage />,
+  },
+  {
+    // story sso-lauffaehig G-5: landing page after an SSO login. Public and
+    // static — the session is read via fetch, never from the page request.
+    path: '/auth/sso-complete',
+    element: <SSOComplete />,
   },
   {
     element: (

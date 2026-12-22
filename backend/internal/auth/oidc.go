@@ -3,51 +3,27 @@ package auth
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/redis/go-redis/v9"
+	"github.com/rs/zerolog/log"
 
 	"github.com/matharnica/vakt/internal/config"
+	"github.com/matharnica/vakt/internal/license"
 	"github.com/matharnica/vakt/internal/shared/apperr"
-	"github.com/rs/zerolog/log"
+	shareddb "github.com/matharnica/vakt/internal/shared/db"
 )
-
-// OIDCCallbackInput is sent by the frontend after Casdoor redirects back.
-type OIDCCallbackInput struct {
-	Code     string `json:"code"     validate:"required"`
-	State    string `json:"state"    validate:"required"`
-	Provider string `json:"provider" validate:"required,oneof=google github keycloak"`
-}
-
-// OIDCProviders is the set of providers an OIDC login can be completed with.
-//
-// R1-07-B07-3: /auth/oidc/initiate took ANY provider value while the callback
-// only knows these three. A user was redirected to the identity provider, signed
-// in there successfully, and only THEN hit 422 — the failure landed at the
-// latest possible moment, after authenticating at a foreign system, where
-// nothing they can do fixes it.
-//
-// The value must stay in step with the oneof list in the Provider tag above.
-// A struct tag cannot reference a variable, so the two are pinned together by
-// oidc_provider_parity_test.go rather than by a comment.
-var OIDCProviders = []string{"google", "github", "keycloak"}
-
-// isSupportedOIDCProvider reports whether an OIDC login can be completed with
-// this provider.
-func isSupportedOIDCProvider(provider string) bool {
-	for _, p := range OIDCProviders {
-		if p == provider {
-			return true
-		}
-	}
-	return false
-}
 
 // SAMLCallbackInput carries the SAML response from the IdP.
 type SAMLCallbackInput struct {
@@ -235,110 +211,387 @@ func parseCasdoorProfile(body []byte) (casdoorUserProfile, error) {
 	return profile, nil
 }
 
-// OIDCLogin exchanges the provider code for a Paseto token pair via Casdoor.
-// When CasdoorURL is not configured the call returns ErrCasdoorNotConfigured
-// so the frontend can display a proper error state.
-// deviceHint is the caller's User-Agent header (truncated to 120 chars).
-func (s *Service) OIDCLogin(ctx context.Context, cfg *config.Config, provider, code, state, deviceHint string) (*AuthResponse, error) {
-	if cfg.CasdoorURL == "" {
+// BeginOIDCLogin starts an OIDC login for GET /auth/oidc/initiate. It returns
+// the Casdoor authorization URL and the state the handler binds to the browser
+// with the oidc_state cookie (E2, A-2, A-3).
+//
+// Refused with ErrSSOUnavailable — before anything is stored — when the
+// licence or demo mode forbids SSO, no OIDC source is complete (A-10), the
+// instance has no organisation yet, or Redis cannot store the state (G-20).
+func (s *Service) BeginOIDCLogin(ctx context.Context, cfg *config.Config, lic *license.License) (authorizeURL, state string, err error) {
+	if !ssoLicensed(cfg, lic) {
+		return "", "", ErrSSOUnavailable
+	}
+	if s.redis == nil {
+		return "", "", fmt.Errorf("%w: no Redis for the OIDC state", ErrSSOUnavailable)
+	}
+	orgID, err := s.resolveInstanceOrg(ctx)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: %w", ErrSSOUnavailable, err)
+	}
+	conf, source := s.oidcSource(cfg)
+	if conf == nil {
+		return "", "", fmt.Errorf("%w: OIDC not configured", ErrSSOUnavailable)
+	}
+
+	raw := make([]byte, 16) // 128 bit (story 5.7)
+	if _, err := rand.Read(raw); err != nil {
+		return "", "", fmt.Errorf("OIDC: state generation: %w", err)
+	}
+	state = hex.EncodeToString(raw)
+
+	record, err := json.Marshal(oidcStateRecord{OrgID: orgID, Source: source, Version: conf.Version})
+	if err != nil {
+		return "", "", fmt.Errorf("OIDC: marshal state: %w", err)
+	}
+	if err := s.redis.Set(ctx, oidcStateKeyPrefix+state, record, oidcStateTTL).Err(); err != nil {
+		return "", "", fmt.Errorf("%w: store OIDC state: %w", ErrSSOUnavailable, err)
+	}
+
+	q := url.Values{}
+	q.Set("client_id", conf.ClientID)
+	q.Set("response_type", "code")
+	q.Set("redirect_uri", oidcRedirectURI(cfg))
+	q.Set("scope", "openid profile email")
+	q.Set("state", state)
+	return strings.TrimRight(conf.ProviderURL, "/") + "/login/oauth/authorize?" + q.Encode(), state, nil
+}
+
+// OIDCCallbackParams is what GET /auth/oidc/callback hands to
+// CompleteOIDCLogin: the query parameters from the identity provider and the
+// state cookie of the browser.
+type OIDCCallbackParams struct {
+	State       string // query "state"
+	CookieState string // cookie oidc_state
+	Code        string // query "code"
+	IdPError    string // query "error" (e.g. access_denied)
+	DeviceHint  string // User-Agent, truncated
+}
+
+// CompleteOIDCLogin finishes an OIDC login for GET /auth/oidc/callback.
+// Order of the checks (story 5.8): licence → Redis/state → cancelled at the
+// IdP → token exchange → e-mail → account (is_active, membership, e-mail
+// verification) → JIT. The first failing check decides the error; map it to a
+// code with SSOErrorCode.
+//
+// Casdoor is never asked before the state is proven: the query state must
+// equal the browser's oidc_state cookie (A-6, login CSRF) and must exist in
+// Redis, where it is consumed atomically with GETDEL (A-5: a replay with the
+// original cookie finds nothing). The stored tuple (organisation, source,
+// version) must still be current (B-4).
+func (s *Service) CompleteOIDCLogin(ctx context.Context, cfg *config.Config, lic *license.License, p OIDCCallbackParams) (*AuthResponse, error) {
+	// G-21: the licence may have expired between entry and return. Checked
+	// here as well as on the route, before Redis or Casdoor are touched.
+	if !ssoLicensed(cfg, lic) {
+		return nil, ErrSSOUnavailable
+	}
+	if s.redis == nil {
+		return nil, fmt.Errorf("%w: no Redis for the OIDC state", ErrSSOUnavailable)
+	}
+	if p.State == "" || p.CookieState == "" ||
+		subtle.ConstantTimeCompare([]byte(p.State), []byte(p.CookieState)) != 1 {
+		return nil, fmt.Errorf("%w: state does not match the browser cookie", ErrSSOStateInvalid)
+	}
+
+	raw, err := s.redis.GetDel(ctx, oidcStateKeyPrefix+p.State).Bytes()
+	if errors.Is(err, redis.Nil) {
+		return nil, fmt.Errorf("%w: unknown, used or expired state", ErrSSOStateInvalid)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: read OIDC state: %w", ErrSSOUnavailable, err)
+	}
+	var rec oidcStateRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return nil, fmt.Errorf("%w: unreadable state record", ErrSSOStateInvalid)
+	}
+
+	orgID, err := s.resolveInstanceOrg(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSSOUnavailable, err)
+	}
+	conf, source := s.oidcSource(cfg)
+	if conf == nil || rec.OrgID != orgID || rec.Source != source || rec.Version != conf.Version {
+		return nil, fmt.Errorf("%w: OIDC configuration changed during the login", ErrSSOStateInvalid)
+	}
+
+	// A-8: the state is used up; the user can start again right away.
+	if p.IdPError != "" {
+		return nil, ErrSSOCancelled
+	}
+	if p.Code == "" {
+		return nil, errors.New("OIDC: callback without code")
+	}
+	return s.oidcLogin(ctx, cfg, conf, orgID, p.Code, p.DeviceHint)
+}
+
+// oidcSource returns the OIDC source the login uses and its name. Until Teil B
+// the environment is the only source.
+func (s *Service) oidcSource(cfg *config.Config) (*OIDCClientConfig, string) {
+	if conf := envOIDCConfig(cfg); conf != nil {
+		return conf, oidcSourceEnv
+	}
+	return nil, ""
+}
+
+// oidcRedirectURI is the redirect URI to register in Casdoor. The return route
+// lives in the backend (story 5.2), so it is the API path, not an SPA page.
+func oidcRedirectURI(cfg *config.Config) string {
+	return strings.TrimRight(cfg.FrontendURL, "/") + oidcCallbackPath
+}
+
+// oidcLoginEnv exchanges an authorization code at the CASDOOR_* source and
+// signs the user in to the instance organisation. It is the part of
+// CompleteOIDCLogin after the state is proven and bypasses licence, state and
+// browser binding, so it is unexported; tests reach it through
+// OIDCLoginForTest (oidc_export_test.go, oidc_testhook_integration.go).
+// Returns ErrCasdoorNotConfigured when the environment source is incomplete.
+func (s *Service) oidcLoginEnv(ctx context.Context, cfg *config.Config, code, deviceHint string) (*AuthResponse, error) {
+	conf := envOIDCConfig(cfg)
+	if conf == nil {
 		return nil, ErrCasdoorNotConfigured
 	}
-
-	// Step 1: Exchange authorization code for access token.
-	redirectURI := strings.TrimRight(cfg.FrontendURL, "/") + "/auth/callback"
-	tokenBody := map[string]string{
-		"grant_type":    "authorization_code",
-		"client_id":     cfg.CasdoorClientID,
-		"client_secret": cfg.CasdoorClientSecret,
-		"code":          code,
-		"redirect_uri":  redirectURI,
-	}
-	tokenBodyJSON, err := json.Marshal(tokenBody)
+	orgID, err := s.resolveInstanceOrg(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("OIDC: marshal token request: %w", err)
+		return nil, err
 	}
+	return s.oidcLogin(ctx, cfg, conf, orgID, code, deviceHint)
+}
 
-	tokenURL := strings.TrimRight(cfg.CasdoorURL, "/") + "/api/login/oauth/access_token"
-	httpClient := &http.Client{Timeout: 10 * time.Second}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, bytes.NewReader(tokenBodyJSON))
+func (s *Service) oidcLogin(ctx context.Context, cfg *config.Config, conf *OIDCClientConfig, orgID, code, deviceHint string) (*AuthResponse, error) {
+	profile, err := fetchCasdoorProfile(ctx, conf, code, oidcRedirectURI(cfg))
 	if err != nil {
-		return nil, fmt.Errorf("OIDC: create token request: %w", err)
+		// G-19: token exchange or account lookup failed — no account, no
+		// session, but a trace in login_history.
+		s.recordLogin(ctx, orgID, "", "", deviceHint, "oidc", "oidc_failed")
+		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("OIDC: token exchange request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("OIDC: read token response: %w", err)
-	}
-
-	var tokenResp casdoorTokenResponse
-	if err := json.Unmarshal(respBody, &tokenResp); err != nil {
-		return nil, fmt.Errorf("OIDC: parse token response: %w", err)
-	}
-	if tokenResp.Error != "" {
-		return nil, fmt.Errorf("OIDC: token exchange error: %s", tokenResp.Error)
-	}
-	if tokenResp.AccessToken == "" {
-		return nil, fmt.Errorf("OIDC: empty access token from Casdoor")
-	}
-
-	// Step 2: Fetch user profile using access token.
-	profileURL := strings.TrimRight(cfg.CasdoorURL, "/") + "/api/get-account"
-	profileReq, err := http.NewRequestWithContext(ctx, http.MethodGet, profileURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("OIDC: create profile request: %w", err)
-	}
-	profileReq.Header.Set("Authorization", "Bearer "+tokenResp.AccessToken)
-
-	profileResp, err := httpClient.Do(profileReq)
-	if err != nil {
-		return nil, fmt.Errorf("OIDC: profile request: %w", err)
-	}
-	defer profileResp.Body.Close()
-
-	profileBody, err := io.ReadAll(profileResp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("OIDC: read profile response: %w", err)
-	}
-
-	profile, err := parseCasdoorProfile(profileBody)
-	if err != nil {
-		return nil, fmt.Errorf("OIDC: parse profile response: %w", err)
-	}
-	if profile.Sub == "" && profile.Email == "" {
-		return nil, fmt.Errorf("OIDC: received empty user profile from Casdoor")
-	}
-	// Normalize: if sub is missing, fall back to email as identity key.
+	// I-2: no subject, no login. The e-mail is never the subject: it would let
+	// whoever controls an address at another IdP claim the account.
 	if profile.Sub == "" {
-		profile.Sub = profile.Email
+		s.recordLogin(ctx, orgID, "", profile.Email, deviceHint, "oidc", "oidc_failed")
+		return nil, ErrOIDCNoSubject
 	}
 
-	// Step 3: Provision or load user.
-	// emailVerified is sourced from Casdoor's profile. False forbids linking to
-	// existing local accounts (ADR-0033).
-	// targetOrgID is "": Casdoor-proxied OIDC carries no org context, so a
-	// newly provisioned user joins the instance's organisation.
-	userID, orgID, roles, err := s.provisionOIDCUser(ctx, profile.Sub, provider, profile.Email, profile.Name, profile.Avatar, "", profile.EmailVerified, true)
+	issuer := oidcIssuer(conf.ProviderURL)
+	userID, roles, err := s.provisionCasdoorOIDCUser(ctx, orgID, issuer, profile, conf.JIT)
 	if err != nil {
-		// S22-3: failed OIDC-Provisionierung wird auch persistiert
-		s.recordLogin(ctx, "", "", profile.Email, deviceHint, "oidc", ssoFailureResult(err, "oidc_failed"))
+		s.recordLogin(ctx, orgID, "", profile.Email, deviceHint, "oidc", ssoFailureResult(err, "oidc_failed"))
 		return nil, fmt.Errorf("OIDC: provision user: %w", err)
 	}
 
-	authResp, tokenErr := s.issueTokenPair(ctx, userID, orgID, roles, deviceHint, true /* SSO: IdP-authenticated */)
-	if tokenErr != nil {
-		return authResp, tokenErr
+	// G-18: an SSO login counts as MFA-checked — the second factor is the
+	// identity provider's job.
+	authResp, err := s.issueTokenPair(ctx, userID, orgID, roles, deviceHint, true)
+	if err != nil {
+		return nil, err
 	}
-	// S22-3: erfolgreicher OIDC-Login in login_history persistieren.
 	s.recordLogin(ctx, orgID, userID, profile.Email, deviceHint, "oidc", "ok")
 	return authResp, nil
+}
+
+// fetchCasdoorProfile exchanges the code for an access token at Casdoor and
+// reads the account. Every failure — timeout, 5xx, Casdoor error envelope,
+// empty token — is an error; the caller maps it to sso_failed (G-19).
+func fetchCasdoorProfile(ctx context.Context, conf *OIDCClientConfig, code, redirectURI string) (casdoorUserProfile, error) {
+	tokenBodyJSON, err := json.Marshal(map[string]string{
+		"grant_type":    "authorization_code",
+		"client_id":     conf.ClientID,
+		"client_secret": conf.ClientSecret,
+		"code":          code,
+		"redirect_uri":  redirectURI,
+	})
+	if err != nil {
+		return casdoorUserProfile{}, fmt.Errorf("OIDC: marshal token request: %w", err)
+	}
+
+	base := strings.TrimRight(conf.ProviderURL, "/")
+	httpClient := &http.Client{Timeout: oidcHTTPTimeout}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/login/oauth/access_token", bytes.NewReader(tokenBodyJSON))
+	if err != nil {
+		return casdoorUserProfile{}, fmt.Errorf("OIDC: create token request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	respBody, err := doCasdoor(httpClient, req)
+	if err != nil {
+		return casdoorUserProfile{}, fmt.Errorf("OIDC: token exchange: %w", err)
+	}
+	var tokenResp casdoorTokenResponse
+	if err := json.Unmarshal(respBody, &tokenResp); err != nil {
+		return casdoorUserProfile{}, fmt.Errorf("OIDC: parse token response: %w", err)
+	}
+	if tokenResp.Error != "" {
+		return casdoorUserProfile{}, fmt.Errorf("OIDC: token exchange error: %s", tokenResp.Error)
+	}
+	if tokenResp.AccessToken == "" {
+		return casdoorUserProfile{}, errors.New("OIDC: empty access token from Casdoor")
+	}
+
+	profileReq, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/get-account", nil)
+	if err != nil {
+		return casdoorUserProfile{}, fmt.Errorf("OIDC: create profile request: %w", err)
+	}
+	profileReq.Header.Set("Authorization", "Bearer "+tokenResp.AccessToken)
+	profileBody, err := doCasdoor(httpClient, profileReq)
+	if err != nil {
+		return casdoorUserProfile{}, fmt.Errorf("OIDC: profile request: %w", err)
+	}
+	profile, err := parseCasdoorProfile(profileBody)
+	if err != nil {
+		return casdoorUserProfile{}, fmt.Errorf("OIDC: parse profile response: %w", err)
+	}
+	return profile, nil
+}
+
+// doCasdoor sends req and returns the body of a 2xx answer. Any other status
+// is an error, so a 5xx page is never parsed as a profile.
+func doCasdoor(client *http.Client, req *http.Request) ([]byte, error) {
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, fmt.Errorf("read response: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return nil, fmt.Errorf("Casdoor answered HTTP %d", resp.StatusCode)
+	}
+	return body, nil
+}
+
+// provisionCasdoorOIDCUser finds or creates the account for an OIDC login
+// through a Casdoor source and returns its role in orgID, the instance
+// organisation (story 5.5).
+//
+// Order (story 5.8): account by subject AND issuer (I-1), else by e-mail →
+// is_active → membership in orgID → e-mail verification (only for the e-mail
+// match, ADR-0033) → else JIT.
+//
+//   - A deactivated account or one without a membership in orgID — including an
+//     account that only belongs to another organisation (A-9) — is refused with
+//     ErrSSOAccountInactive. The answer does not reveal another organisation.
+//   - An account found by e-mail is (re)linked to this issuer and subject. If
+//     it carried another issuer before (IdP switch, or an account from before
+//     the issuer binding), the audit trail gets sso_identity_relinked (I-3).
+//   - Unknown user: JIT on → Viewer in orgID (G-8); off → ErrOIDCUserNotProvisioned (G-9).
+func (s *Service) provisionCasdoorOIDCUser(ctx context.Context, orgID, issuer string, p casdoorUserProfile, jit bool) (string, []string, error) {
+	if p.Email == "" {
+		log.Warn().Str("issuer", issuer).Msg("OIDC: identity provider returned no email address")
+		return "", nil, ErrOIDCNoEmail
+	}
+
+	var userID string
+	var isActive bool
+	// orgid-lint: global — identity lookup before an org is known for the user; bound to the issuer (I-1), membership in orgID is checked below.
+	err := s.db.QueryRow(ctx, `
+		SELECT id::text, is_active FROM users
+		WHERE oidc_subject = $1 AND oidc_provider = $2`,
+		p.Sub, issuer,
+	).Scan(&userID, &isActive)
+	switch {
+	case err == nil:
+		if !isActive {
+			return "", nil, ErrSSOAccountInactive
+		}
+		role, err := s.ssoMembershipRole(ctx, userID, orgID)
+		if err != nil {
+			return "", nil, err
+		}
+		//idempotent: last_login_at is a best-effort timestamp; a missed row only skips the update
+		if _, err := s.db.Exec(ctx, `UPDATE users SET last_login_at = NOW() WHERE id = $1::uuid`, userID); err != nil {
+			log.Warn().Err(err).Str("user_id", userID).Msg("OIDC: failed to update last_login_at")
+		}
+		return userID, []string{role}, nil
+	case !errors.Is(err, pgx.ErrNoRows):
+		return "", nil, fmt.Errorf("OIDC: subject lookup: %w", err)
+	}
+
+	var oldIssuer, oldSubject string
+	// orgid-lint: global — users.email is unique per instance; membership in orgID is checked below.
+	err = s.db.QueryRow(ctx, `
+		SELECT id::text, is_active, COALESCE(oidc_provider, ''), COALESCE(oidc_subject, '')
+		FROM users WHERE email = $1`,
+		p.Email,
+	).Scan(&userID, &isActive, &oldIssuer, &oldSubject)
+	switch {
+	case err == nil:
+		if !isActive {
+			return "", nil, ErrSSOAccountInactive
+		}
+		role, err := s.ssoMembershipRole(ctx, userID, orgID)
+		if err != nil {
+			return "", nil, err
+		}
+		if !p.EmailVerified {
+			log.Warn().Str("issuer", issuer).Msg("OIDC: refusing to link unverified email to existing account")
+			return "", nil, ErrEmailNotVerified
+		}
+		// Same issuer, different subject: the account already belongs to another
+		// identity at THIS IdP. A second IdP account that claims the same
+		// (verified) e-mail must not take it over. Only a change of issuer (IdP
+		// switch, I-3) or an account without a stored identity is relinked.
+		if oldIssuer == issuer && oldSubject != "" && oldSubject != p.Sub {
+			log.Warn().Str("user_id", userID).Str("issuer", issuer).
+				Msg("OIDC: refusing to relink an account already bound to another subject of the same issuer")
+			return "", nil, ErrSSOIdentityConflict
+		}
+		// Exactly one row: the account was read by e-mail just above. Zero rows
+		// (deleted in between) counts as "not linked", so no relink audit is
+		// written for a write that never happened.
+		if err := shareddb.MustAffect(s.db.Exec(ctx, `
+			UPDATE users SET oidc_subject = $1, oidc_provider = $2,
+			       avatar_url = COALESCE(NULLIF($3,''), avatar_url), last_login_at = NOW()
+			WHERE id = $4::uuid`,
+			p.Sub, issuer, p.Avatar, userID,
+		)); err != nil {
+			// The login stays in the e-mail-matched account; it just is not linked.
+			log.Warn().Err(err).Str("user_id", userID).Msg("OIDC: failed to link subject to existing user")
+		} else if (oldIssuer != "" || oldSubject != "") && ssoAuditFn != nil {
+			// An existing identity was replaced (IdP switch or legacy value).
+			// A same-issuer conflict was refused above, so this is always a relink.
+			ssoAuditFn(ctx, SSOAuditEntry{
+				OrgID: orgID, UserID: userID, Action: "sso_identity_relinked",
+				OldIssuer: oldIssuer, NewIssuer: issuer,
+			})
+		}
+		return userID, []string{role}, nil
+	case !errors.Is(err, pgx.ErrNoRows):
+		return "", nil, fmt.Errorf("OIDC: email lookup: %w", err)
+	}
+
+	if !jit {
+		return "", nil, ErrOIDCUserNotProvisioned
+	}
+	userID, err = s.createOIDCUser(ctx, orgID, p.Sub, issuer, p.Email, p.Name, p.Avatar)
+	if err != nil {
+		return "", nil, err
+	}
+	role, err := s.ssoMembershipRole(ctx, userID, orgID)
+	if err != nil {
+		return "", nil, err
+	}
+	return userID, []string{role}, nil
+}
+
+// ssoMembershipRole returns the user's role in orgID. No membership is a
+// refusal (ErrSSOAccountInactive), never a server error (G-7, A-9).
+func (s *Service) ssoMembershipRole(ctx context.Context, userID, orgID string) (string, error) {
+	var role string
+	err := s.db.QueryRow(ctx, `
+		SELECT r.name FROM org_members om
+		JOIN roles r ON r.id = om.role_id
+		WHERE om.user_id = $1::uuid AND om.org_id = $2::uuid`,
+		userID, orgID,
+	).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrSSOAccountInactive
+	}
+	if err != nil {
+		return "", fmt.Errorf("fetch org membership: %w", err)
+	}
+	return role, nil
 }
 
 // SAMLLogin processes a SAML assertion consumer response proxied via Casdoor.
