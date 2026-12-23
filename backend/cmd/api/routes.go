@@ -744,6 +744,9 @@ func registerRoutes(lifecycleCtx context.Context, e *echo.Echo, internal *echo.E
 		Host: cfg.SMTPHost, Port: cfg.SMTPPort,
 		User: cfg.SMTPUser, Pass: cfg.SMTPPass, From: cfg.SMTPFrom,
 	}, cfg.FrontendURL).WithSessionRevoker(authSvc) // S78-1: revoke sessions on remove/demote
+	// F6 (story sso-lauffaehig 5.12): an SSO login without an account accepts an
+	// open invitation. auth cannot import usermgmt (cycle), so it is injected.
+	authSvc.WithInvitationClaimer(umSvc.ClaimInvitationForSSO)
 	usermgmt.RegisterRoutes(protected.Group("/admin"), api.Group("/invite", inviteRateLimiter), umSvc, pool, mfaSensitive)
 	log.Info().Msg("user management routes registered")
 

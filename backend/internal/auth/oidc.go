@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/redis/go-redis/v9"
 	"github.com/rs/zerolog/log"
 
@@ -504,7 +505,7 @@ func doCasdoor(client *http.Client, req *http.Request) ([]byte, error) {
 //
 // Order (story 5.8): account by subject AND issuer (I-1), else by e-mail →
 // is_active → membership in orgID → e-mail verification (only for the e-mail
-// match, ADR-0033) → else JIT.
+// match, ADR-0033) → else an open invitation (F6) → else JIT.
 //
 //   - A deactivated account or one without a membership in orgID — including an
 //     account that only belongs to another organisation (A-9) — is refused with
@@ -512,8 +513,22 @@ func doCasdoor(client *http.Client, req *http.Request) ([]byte, error) {
 //   - An account found by e-mail is (re)linked to this issuer and subject. If
 //     it carried another issuer before (IdP switch, or an account from before
 //     the issuer binding), the audit trail gets sso_identity_relinked (I-3).
+//   - Unknown user with an open invitation of orgID (story 5.12, G-6a): the
+//     invitation is accepted, its role wins over JIT, also when JIT is off.
+//     With emailVerified = false → ErrEmailNotVerified, no JIT fallback.
 //   - Unknown user: JIT on → Viewer in orgID (G-8); off → ErrOIDCUserNotProvisioned (G-9).
+//
+// A concurrent login of the same person that created the account first (unique
+// users.email, G-6d) is retried once; the retry finds that account by subject.
 func (s *Service) provisionCasdoorOIDCUser(ctx context.Context, orgID, issuer string, p casdoorUserProfile, jit bool) (string, []string, error) {
+	userID, roles, err := s.provisionCasdoorOIDCUserOnce(ctx, orgID, issuer, p, jit)
+	if retryAfterRace(err) || lostInvitationRace(err) {
+		return s.provisionCasdoorOIDCUserOnce(ctx, orgID, issuer, p, jit)
+	}
+	return userID, roles, err
+}
+
+func (s *Service) provisionCasdoorOIDCUserOnce(ctx context.Context, orgID, issuer string, p casdoorUserProfile, jit bool) (string, []string, error) {
 	if p.Email == "" {
 		log.Warn().Str("issuer", issuer).Msg("OIDC: identity provider returned no email address")
 		return "", nil, ErrOIDCNoEmail
@@ -598,6 +613,23 @@ func (s *Service) provisionCasdoorOIDCUser(ctx context.Context, orgID, issuer st
 		return userID, []string{role}, nil
 	case !errors.Is(err, pgx.ErrNoRows):
 		return "", nil, fmt.Errorf("OIDC: email lookup: %w", err)
+	}
+
+	// F6 (story 5.12): no account. A real open invitation of this organisation
+	// comes before JIT. An unverified e-mail with a valid invitation ends here
+	// (ErrEmailNotVerified from the claimer) and never falls back to JIT.
+	userID, _, err = s.claimInvitation(ctx, orgID, SSOIdentity{
+		Subject: p.Sub, Issuer: issuer, Email: p.Email, DisplayName: p.Name, EmailVerified: p.EmailVerified,
+	})
+	switch {
+	case err == nil:
+		role, err := s.ssoMembershipRole(ctx, userID, orgID)
+		if err != nil {
+			return "", nil, err
+		}
+		return userID, []string{role}, nil
+	case !errors.Is(err, ErrNoInvitation):
+		return "", nil, err
 	}
 
 	if !jit {
@@ -696,13 +728,24 @@ func (s *Service) SAMLLogin(ctx context.Context, cfg *config.Config, samlRespons
 	if samlResp.Sub == "" && samlResp.Email == "" {
 		return nil, fmt.Errorf("SAML: received empty user profile from Casdoor")
 	}
+	// I-2, as on the OIDC path: no subject, no login. The e-mail used to become
+	// the subject here, so the subject lookup matched an account bound to
+	// oidc_subject = e-mail without any e-mail confirmation (security review F6).
 	if samlResp.Sub == "" {
-		samlResp.Sub = samlResp.Email
+		s.recordLogin(ctx, "", "", samlResp.Email, deviceHint, "saml", "oidc_failed")
+		return nil, ErrOIDCNoSubject
 	}
 
-	// SAML assertions carry an XML-DSig that Casdoor verifies before answering us,
-	// so the email is considered IdP-verified.
-	userID, orgID, roles, err := s.provisionOIDCUser(ctx, samlResp.Sub, "", "saml", samlResp.Email, samlResp.Name, "", "", true, true)
+	// This path never sees the SAML assertion itself, only Casdoor's answer, so
+	// the e-mail counts as confirmed only when Casdoor states emailVerified =
+	// true; a missing field is unconfirmed, as on the OIDC path (ADR-0033). It
+	// gates both linking an existing account by e-mail and accepting an
+	// invitation (security review F6). Before, linking was hard-wired to true,
+	// so a Casdoor account claiming someone else's e-mail could take over that
+	// Vakt account. An account already bound by subject is unaffected.
+	// JIT follows CASDOOR_JIT_PROVISIONING like the OIDC path (default off);
+	// it used to be hard-wired on here (security review F6).
+	userID, orgID, roles, err := s.provisionOIDCUser(ctx, samlResp.Sub, "", "saml", samlResp.Email, samlResp.Name, "", "", profile.EmailVerified, cfg.CasdoorJITProvisioning)
 	if err != nil {
 		// S22-3: failed SAML auch persistieren.
 		s.recordLogin(ctx, "", "", samlResp.Email, deviceHint, "saml", ssoFailureResult(err, "oidc_failed"))
@@ -806,7 +849,20 @@ func (s *Service) provisionSAMLUser(ctx context.Context, orgID, nameID, email, d
 // 3.3/I-1, ADR-0103): the subject lookup matches only the same provider. An
 // account found by e-mail is relinked only if it has no stored identity or one
 // of ANOTHER issuer (audit sso_identity_relinked, I-3); see identityConflict.
+//
+// An unknown user with an open invitation of the organisation accepts it (F6,
+// story 5.12) before JIT, also when createIfNotFound is false. A concurrent
+// login that created the account first (unique users.email, G-6d) is retried
+// once; the retry finds that account by subject.
 func (s *Service) provisionOIDCUser(ctx context.Context, oidcSubject, legacySubject, provider, email, displayName, avatarURL, targetOrgID string, emailVerified, createIfNotFound bool) (string, string, []string, error) {
+	userID, orgID, roles, err := s.provisionOIDCUserOnce(ctx, oidcSubject, legacySubject, provider, email, displayName, avatarURL, targetOrgID, emailVerified, createIfNotFound)
+	if retryAfterRace(err) || lostInvitationRace(err) {
+		return s.provisionOIDCUserOnce(ctx, oidcSubject, legacySubject, provider, email, displayName, avatarURL, targetOrgID, emailVerified, createIfNotFound)
+	}
+	return userID, orgID, roles, err
+}
+
+func (s *Service) provisionOIDCUserOnce(ctx context.Context, oidcSubject, legacySubject, provider, email, displayName, avatarURL, targetOrgID string, emailVerified, createIfNotFound bool) (string, string, []string, error) {
 	// Fail closed on a profile without an email — for every SSO path, since all
 	// of them (OIDC, SAML via Casdoor, direct SAML) provision through here.
 	// The old behaviour was to create the account with an empty email, which the
@@ -896,11 +952,9 @@ func (s *Service) provisionOIDCUser(ctx context.Context, oidcSubject, legacySubj
 				}
 			}
 		} else {
-			if !createIfNotFound {
-				return "", "", nil, ErrSAMLUserNotProvisioned
-			}
-			// Truly new user — create the account inside the organisation that
-			// already exists. Never a fresh one (R1-W2FIX-SSO-01).
+			// Truly new user — the account belongs to the organisation that
+			// already exists (direct SAML: the one whose IdP signed; Casdoor
+			// paths: the instance organisation). Never a fresh one (R1-W2FIX-SSO-01).
 			orgID := targetOrgID
 			if orgID == "" {
 				orgID, err = s.resolveInstanceOrg(ctx)
@@ -908,9 +962,23 @@ func (s *Service) provisionOIDCUser(ctx context.Context, oidcSubject, legacySubj
 					return "", "", nil, err
 				}
 			}
-			userID, err = s.createOIDCUser(ctx, orgID, oidcSubject, provider, email, displayName, avatarURL)
-			if err != nil {
-				return "", "", nil, err
+			// F6 (story 5.12): a real open invitation of this organisation comes
+			// before JIT and also applies when JIT is off. Its role wins.
+			claimedID, _, claimErr := s.claimInvitation(ctx, orgID, SSOIdentity{
+				Subject: oidcSubject, Issuer: provider, Email: email, DisplayName: displayName, EmailVerified: emailVerified,
+			})
+			switch {
+			case claimErr == nil:
+				userID = claimedID
+			case !errors.Is(claimErr, ErrNoInvitation):
+				return "", "", nil, claimErr
+			case !createIfNotFound:
+				return "", "", nil, ErrSAMLUserNotProvisioned
+			default:
+				userID, err = s.createOIDCUser(ctx, orgID, oidcSubject, provider, email, displayName, avatarURL)
+				if err != nil {
+					return "", "", nil, err
+				}
 			}
 		}
 	} else {
@@ -995,6 +1063,23 @@ func (s *Service) createOIDCUser(ctx context.Context, orgID, oidcSubject, provid
 		}
 	}()
 
+	// users.email is unique but case-sensitive. The lookups before JIT compare
+	// exactly, so "kim@x" from the IdP misses a deactivated "Kim@x" — and JIT
+	// would hand out an active twin next to it, bypassing the deactivation
+	// (same class as the F6 security review). Any spelling of the address
+	// already taken is refused; normalising stored e-mails stays R1-KW-210.
+	var taken bool
+	// orgid-lint: global — users.email is unique per instance; the check must see every account.
+	if err = tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM users WHERE lower(email) = lower($1))`, email,
+	).Scan(&taken); err != nil {
+		return "", fmt.Errorf("check existing account: %w", err)
+	}
+	if taken {
+		err = errJITEmailTaken
+		return "", err
+	}
+
 	var userID string
 	// role is set to the least-privilege 'viewer' explicitly (V24-a): SSO users get
 	// the Viewer org_members role below, and users.role must match — the default is
@@ -1031,4 +1116,37 @@ func (s *Service) createOIDCUser(ctx context.Context, orgID, oidcSubject, provid
 	}
 
 	return userID, nil
+}
+
+// errJITEmailTaken refuses a JIT account because the e-mail is already taken in
+// some spelling. It is also what a concurrent login of the same person sees
+// once the other one committed — so the provisioning retries once and then
+// finds the account by subject (G-6d).
+//
+// Deliberately NOT an ErrSSOAccountInactive: on the direct-SAML path an
+// account outside the organisation must keep ending as the generic
+// saml_provision_failed (C-7, it must not reveal another organisation). The
+// Casdoor paths map it to sso_account_inactive (SSOErrorCode, SAMLCallback).
+var errJITEmailTaken = errors.New("SSO: an account with this e-mail already exists")
+
+// retryAfterRace reports whether a provisioning attempt lost a race against a
+// concurrent login of the same person and is worth one more run: a unique
+// violation on users.email (23505), the JIT e-mail check, or — defensively,
+// the lock order in usermgmt should rule it out — a deadlock (40P01), which
+// would otherwise end as a 500 (code review F6).
+func retryAfterRace(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "40P01" {
+		return true
+	}
+	return apperr.IsConflict(err) || errors.Is(err, errJITEmailTaken)
+}
+
+// lostInvitationRace reports a "not provisioned" refusal with JIT off. With an
+// invitation, a concurrent login of the same person may have accepted it a
+// moment ago: this login waited on the invitation lock, then found nothing
+// open. One more run finds the new account by subject instead of refusing
+// (code review F6). Without an invitation the second run refuses the same way.
+func lostInvitationRace(err error) bool {
+	return errors.Is(err, ErrOIDCUserNotProvisioned) || errors.Is(err, ErrSAMLUserNotProvisioned)
 }

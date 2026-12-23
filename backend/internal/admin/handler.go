@@ -89,38 +89,6 @@ func (h *Handler) ListAuditLogs(c echo.Context) error {
 	})
 }
 
-// InviteUser handles POST /api/v1/admin/users/invite.
-func (h *Handler) InviteUser(c echo.Context) error {
-	orgID, _ := c.Get("org_id").(string)
-	inviterID, _ := c.Get("user_id").(string)
-
-	var input InviteInput
-	if err := c.Bind(&input); err != nil {
-		return c.JSON(http.StatusBadRequest, map[string]string{
-			"error": "invalid request body",
-			"code":  "ADMIN_BAD_REQUEST",
-		})
-	}
-	if err := h.validate.Struct(input); err != nil {
-		return c.JSON(http.StatusUnprocessableEntity, map[string]string{
-			"error": err.Error(),
-			"code":  "ADMIN_VALIDATION_ERROR",
-		})
-	}
-
-	if err := h.service.InviteUser(c.Request().Context(), orgID, inviterID, input); err != nil {
-		log.Error().Err(err).Str("org_id", orgID).Str("email_redacted", logsafe.RedactEmail(input.Email)).Msg("invite user failed")
-		return c.JSON(http.StatusInternalServerError, map[string]string{
-			"error": "failed to invite user",
-			"code":  "ADMIN_INVITE_ERROR",
-		})
-	}
-
-	return c.JSON(http.StatusCreated, map[string]string{
-		"message": "invitation created",
-	})
-}
-
 // CreateUser handles POST /api/v1/admin/users.
 // Creates a user directly (no email invite, no SMTP required). The user is
 // immediately active. Admin sees the initial password; it cannot be retrieved again.

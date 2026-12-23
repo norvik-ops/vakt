@@ -119,7 +119,7 @@ func SSOErrorCode(err error) string {
 		return SSOErrCancelled
 	case errors.Is(err, ErrOIDCNoEmail):
 		return SSOErrNoEmail
-	case errors.Is(err, ErrSSOAccountInactive):
+	case errors.Is(err, ErrSSOAccountInactive), errors.Is(err, errJITEmailTaken):
 		return SSOErrAccountInactive
 	case errors.Is(err, ErrEmailNotVerified):
 		return SSOErrEmailNotVerified
@@ -184,6 +184,60 @@ type OIDCClientConfig struct {
 // an organisation. nil, nil means no active row. Wired in Teil B (story 5.4);
 // declared here so the state record already carries source and version.
 type OIDCConfigSource func(ctx context.Context, orgID string) (*OIDCClientConfig, error)
+
+// SSOIdentity is what an SSO login knows about the person when no account
+// matched: the subject and the issuer tag it is bound to (stored in
+// users.oidc_subject / users.oidc_provider), the e-mail and the display name.
+// EmailVerified is true when the identity provider confirmed the e-mail (OIDC
+// emailVerified; on direct SAML the signed assertion counts as confirmed; the
+// Casdoor SAML proxy only when Casdoor reports emailVerified = true).
+type SSOIdentity struct {
+	Subject       string
+	Issuer        string
+	Email         string
+	DisplayName   string
+	EmailVerified bool
+}
+
+// InvitationClaimer accepts an open invitation for an SSO login (story
+// sso-lauffaehig 5.12, F6). Only a real row in user_invitations of orgID counts:
+// same e-mail ignoring case, accepted_at IS NULL, expires_at > NOW().
+//
+// On success the account (without password, bound to Subject/Issuer), the
+// membership with the invitation's role and accepted_at are written in ONE
+// transaction, and the new user ID and the role name (roles.name) come back.
+// Errors:
+//   - ErrNoInvitation: no valid invitation — the caller goes on to JIT.
+//   - ErrEmailNotVerified: a valid invitation exists, but EmailVerified is
+//     false. The invitation stays open, the caller must NOT fall back to JIT.
+//   - ErrSSOAccountInactive: an account with this e-mail exists after all
+//     (other spelling, deactivated). users.is_active = FALSE is never an
+//     invitation; the invitation stays open.
+//
+// The function lives in shared/usermgmt (it owns user_invitations and the role
+// mapping) and is injected by the composition root, because usermgmt imports
+// auth and not the other way round.
+type InvitationClaimer func(ctx context.Context, orgID string, id SSOIdentity) (userID, roleName string, err error)
+
+// ErrNoInvitation is returned by an InvitationClaimer when there is no valid
+// open invitation for the identity.
+var ErrNoInvitation = errors.New("SSO: no valid open invitation")
+
+// WithInvitationClaimer wires the invitation acceptance for SSO logins (F6).
+// Call once at startup from the composition root.
+func (s *Service) WithInvitationClaimer(c InvitationClaimer) *Service {
+	s.invitationClaimer = c
+	return s
+}
+
+// claimInvitation runs the injected claimer. Without one there is never an
+// invitation (ErrNoInvitation).
+func (s *Service) claimInvitation(ctx context.Context, orgID string, id SSOIdentity) (string, string, error) {
+	if s.invitationClaimer == nil {
+		return "", "", ErrNoInvitation
+	}
+	return s.invitationClaimer(ctx, orgID, id)
+}
 
 // envOIDCConfig returns the OIDC source from CASDOOR_*, or nil when any of
 // URL, client ID or secret is missing (A-10: only complete counts).

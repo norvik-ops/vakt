@@ -214,7 +214,14 @@ func (h *Handler) AcceptInvitation(c echo.Context) error {
 	}
 
 	if err := h.svc.AcceptInvitation(c.Request().Context(), in); err != nil {
-		log.Debug().Err(err).Msg("accept invitation")
+		// "Not found or expired" is the normal user error; anything else (DB,
+		// existing account, weak password) is worth a warning. Neither the
+		// e-mail nor the token is logged; the client answer stays generic.
+		if errors.Is(err, ErrInvitationNotFound) {
+			log.Debug().Err(err).Msg("accept invitation")
+		} else {
+			log.Warn().Err(err).Msg("accept invitation failed")
+		}
 		return c.JSON(http.StatusBadRequest, map[string]string{
 			"error": "Einladung konnte nicht angenommen werden",
 			"code":  "INVITE_ACCEPT_ERROR",

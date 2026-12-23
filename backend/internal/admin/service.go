@@ -29,12 +29,6 @@ type AuditLog struct {
 	Timestamp    time.Time `json:"timestamp"`
 }
 
-// InviteInput is the request body for POST /admin/users/invite.
-type InviteInput struct {
-	Email string `json:"email" validate:"required,email"`
-	Role  string `json:"role"  validate:"required,oneof=Admin SecurityAnalyst Viewer AuditorReadOnly"`
-}
-
 // CreateUserInput is the request body for POST /admin/users (direct creation, no SMTP needed).
 type CreateUserInput struct {
 	Email    string `json:"email"    validate:"required,email"`
@@ -48,7 +42,7 @@ type CreateUserResult struct {
 }
 
 // simpleUserRole maps a platform role name (roles.name — the value carried in
-// InviteInput.Role / CreateUserInput.Role, used for the org_members role_id
+// CreateUserInput.Role, used for the org_members role_id
 // lookup) to the denormalised users.role value.
 //
 // users.role is a cache of the org_members role that usermgmt.requireAdmin reads;
@@ -217,53 +211,6 @@ func (s *Service) ListAuditLogs(ctx context.Context, orgID string, page, limit i
 	}
 
 	return logs, total, nil
-}
-
-// InviteUser creates a pending invitation for a new org member.
-// The user row is created immediately with is_active=false; activation flow
-// is handled outside this epic.
-func (s *Service) InviteUser(ctx context.Context, orgID, invitedByID string, input InviteInput) error {
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin transaction: %w", err)
-	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback(ctx)
-		}
-	}()
-
-	// Upsert the invited user (may already exist in another org).
-	var userID string
-	err = tx.QueryRow(ctx, `
-		INSERT INTO users (email, is_active, role)
-		VALUES ($1, FALSE, $2)
-		ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email
-		RETURNING id::text`, input.Email, simpleUserRole(input.Role)).Scan(&userID)
-	if err != nil {
-		return fmt.Errorf("upsert invited user: %w", err)
-	}
-
-	var roleID string
-	err = tx.QueryRow(ctx, `SELECT id::text FROM roles WHERE name = $1`, input.Role).Scan(&roleID)
-	if err != nil {
-		return fmt.Errorf("lookup role %q: %w", input.Role, err)
-	}
-
-	var inviterID *string
-	if invitedByID != "" {
-		inviterID = &invitedByID
-	}
-	_, err = tx.Exec(ctx, `
-		INSERT INTO org_members (org_id, user_id, role_id, invited_by)
-		VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid)
-		ON CONFLICT (org_id, user_id) DO NOTHING`,
-		orgID, userID, roleID, inviterID)
-	if err != nil {
-		return fmt.Errorf("insert org member: %w", err)
-	}
-
-	return tx.Commit(ctx)
 }
 
 // CreateUser directly creates an active user in the org without requiring SMTP.

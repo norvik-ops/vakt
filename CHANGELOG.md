@@ -7,6 +7,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Breaking
+- **SAML über den Casdoor-Proxy verknüpft bestehende Konten nur noch mit bestätigter E-Mail.**
+  `POST /api/v1/auth/saml/callback` hat ein vorhandenes Vakt-Konto bisher per E-Mail übernommen,
+  auch wenn Casdoor die E-Mail nicht bestätigt hatte. Ein Casdoor-Konto mit einer fremden,
+  unbestätigten E-Mail konnte so ein bestehendes Konto übernehmen. Jetzt gilt dieselbe Regel wie
+  bei OIDC: Ohne `emailVerified = true` von Casdoor endet der Login mit 403
+  `sso_email_not_verified`. Konten, die schon über ihr Casdoor-Subject gebunden sind, melden sich
+  weiter an.
+- **Casdoor-SAML-Proxy: JIT nur noch mit `CASDOOR_JIT_PROVISIONING=true`.** Der Proxy legte
+  unbekannte Nutzer bisher immer an, auch mit ausgeschaltetem JIT (Standard). Jetzt endet so ein
+  Login mit 403 `sso_user_not_provisioned`, wie beim OIDC-Login. Eine Einladung gilt weiter
+  auch bei JIT aus.
+- **Casdoor-SAML-Proxy: ohne Subject kein Login.** Fehlt in der Antwort von Casdoor `sub`, nahm
+  der Proxy bisher die E-Mail als Subject. Jetzt endet der Login mit 403 `sso_failed` (wie bei
+  OIDC, I-2). Altkonten, die so an die E-Mail gebunden wurden, siehe `docs/UPGRADE.md`.
 - **SAML: Einstieg und ACS sind Browser-Weiterleitungen, kein JSON mehr.**
   `GET /api/v1/auth/saml/initiate` antwortet mit `302` zum IdP statt mit JSON `{redirect_url}`.
   `POST /api/v1/auth/saml/acs` setzt die Sitzungs-Cookies und leitet auf `/auth/sso-complete`
@@ -19,8 +33,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **SAML braucht eine stabile NameID.** Vakt fragt das NameID-Format `unspecified` an statt bisher
   `transient`. Der IdP muss eine Kennung senden, die sich zwischen Logins nicht ändert; sonst lehnt
   Vakt ab dem zweiten Login ab (`saml_provision_failed`). Hinweise in `docs/UPGRADE.md`.
+- **`POST /api/v1/admin/users/invite` entfernt.** Der Endpunkt legte Konten mit
+  `is_active = FALSE` an, also im selben Zustand, den SCIM nach einer Deaktivierung hinterlässt.
+  Die Oberfläche nutzte ihn nicht mehr. Eingeladen wird nur noch über
+  `POST /api/v1/admin/invitations` (*Team → Einladen*). Konten aus dem alten Endpunkt bleiben
+  gesperrt; Hinweise in `docs/UPGRADE.md`.
 
 ### Hinzugefügt
+- **Einladung per SSO annehmen.** Wer unter *Team → Einladen* eingeladen ist und noch kein Konto
+  hat, kann sich direkt per SSO anmelden (OIDC, SAML über Casdoor, Direkt-SAML). Vakt legt das
+  Konto ohne Passwort an, gibt ihm die Rolle aus der Einladung und markiert die Einladung als
+  angenommen, in einem Schritt und nur einmal. Das gilt auch bei ausgeschalteter JIT-Anlage; bei
+  eingeschalteter schlägt die Rolle der Einladung die JIT-Rolle Viewer. Bei OIDC nur mit vom IdP
+  bestätigter E-Mail, sonst `sso_email_not_verified`.
 - **Anmelden mit SAML per Knopf.** Die Anmeldeseite zeigt „Mit SAML anmelden“, sobald Direkt-SAML
   aktiv und ladbar ist und die Lizenz SAML enthält (`/auth/sso/methods.saml`). Ein Klick führt
   zum IdP und zurück ins Dashboard.
@@ -47,6 +72,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   mehrere E-Mail-Attribute verschiedene Werte, wird der Login abgelehnt (`saml_assertion_invalid`).
 - **Lizenz auf dem Rückweg geprüft.** Läuft die Lizenz zwischen Einstieg und Rückweg ab, wird die
   SAML-Antwort nicht verarbeitet (`sso_unavailable`).
+- **Eine Einladung hebt keine Deaktivierung auf.** Ein per SCIM deaktiviertes oder entferntes
+  Konto bleibt beim SSO-Login gesperrt (`sso_account_inactive`), auch wenn für seine E-Mail eine
+  offene Einladung besteht; die Einladung bleibt dann unverbraucht. Gibt es ein Konto mit
+  derselben E-Mail in anderer Schreibweise, legt die Einladung kein zweites an. Nur Einladungen
+  der Organisation dieser Instanz zählen.
+- **SAML über den Casdoor-Proxy nimmt eine Einladung nur mit bestätigter E-Mail an.** Meldet
+  Casdoor nicht ausdrücklich `emailVerified`, endet der Login bei offener Einladung mit
+  `sso_email_not_verified` (403). Zum Verknüpfen bestehender Konten siehe Breaking.
+- **Keine Rest-Einladung.** Wird eine Einladung angenommen (Link oder SSO), gelten weitere offene
+  Einladungen derselben Person in dieser Organisation ebenfalls als angenommen. Zwei gleichzeitige
+  Logins derselben Person mit mehreren Einladungen enden in genau einem Konto mit der Rolle der
+  neuesten Einladung, ohne Deadlock; auch bei JIT aus gelingt der zweite Login.
+- **Einladungslink: einmalig und ohne Zwilling.** Die Annahme per Link beansprucht die Einladung
+  atomar und legt kein Konto an, wenn es die E-Mail schon in anderer Schreibweise gibt.
+- **JIT legt keinen Zwilling an.** Gibt es ein Konto mit derselben E-Mail in anderer
+  Schreibweise (etwa deaktiviert), lehnt die JIT-Anlage per SSO ab (`sso_account_inactive`,
+  bei Direkt-SAML weiter `saml_provision_failed`), statt ein zweites, aktives Konto anzulegen.
 
 ### Behoben
 - **Das Audit-Paket der ISO-27001-Seite enthält die hochgeladenen Belegdateien.** Der Knopf

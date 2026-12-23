@@ -1,11 +1,14 @@
 import fs from 'node:fs'
 import { expect, request, test, type APIRequestContext, type Page } from '@playwright/test'
-import { SSO, casdoorSignIn, dbCount, expectDashboard, me, newSSOPage, secrets } from './lib/sso'
+import {
+  SSO, casdoorSignIn, createInvitation, dbCount, expectDashboard, invitationAcceptedAt, me, newSSOPage, secrets,
+} from './lib/sso'
 
 /**
  * SSO-Weg SAML, vom Nutzer gestartet, gegen einen echten Casdoor als SAML-IdP (Story
  * sso-lauffaehig, Schritt 4 / Teil C). Belegt im Browser: C-1, die E2E-Anteile von
- * C-2, C-3, C-4, C-6, C-9 (Casdoor mit Standard-Attributen) und C-10.
+ * C-2, C-3, C-4, C-6, C-9 (Casdoor mit Standard-Attributen), C-10 und den SAML-Anteil von
+ * G-6a (Einladung per SSO, F6).
  *
  * Läuft nach 10-oidc-env.spec.ts (workers: 1, Dateien in Namensreihenfolge): Die
  * Einrichtung (/setup, Pro-Testschlüssel) hat 10 erledigt; läuft diese Datei allein,
@@ -18,6 +21,8 @@ test.describe.configure({ mode: 'serial' })
 const S = secrets()
 const SAML_APP = 'admin/vakt-saml'
 const SAML_USER = { name: 'sso-saml', email: 'saml-neu@ssowege.test' } as const
+// F6 (G-6a): offene Einladung, kein Konto (scripts/ssowege/sso-idp-setup.py).
+const SAML_INVITED_USER = { name: 'sso-saml-eingeladen', email: 'saml-eingeladen@ssowege.test' } as const
 const ADMIN_USER = 'sso-admin'
 const TEXT = {
   saml_assertion_invalid: 'SAML-Assertion ungültig oder abgelaufen.',
@@ -119,6 +124,29 @@ test('C-10 JIT aus: unbekannter SAML-Nutzer wird abgelehnt, users bleibt unverä
   await expectLoginError(page, TEXT.saml_user_not_provisioned)
   expect(usersCount(), 'C-10: kein Konto angelegt').toBe(users)
   expect((await ctx.cookies()).some((c) => c.name === 'access_token')).toBe(false)
+  await ctx.close()
+})
+
+test('G-6a Einladung per Direkt-SAML (JIT aus): Konto mit der Rolle der Einladung', async ({ browser }) => {
+  const invited = SAML_INVITED_USER
+  expect(usersWith(invited.email), 'Vorbedingung: kein Konto').toBe(0)
+  const invitationID = await createInvitation(api, csrf, invited.email, 'InternalAuditor')
+  const users = usersCount()
+
+  const ctx = await browser.newContext()
+  const page = await newSSOPage(ctx)
+  await clickSAMLButton(page)
+  const acs = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/auth/saml/acs')
+  await casdoorSignIn(page, invited.name, S.SSO_USER_NEU_PW)
+  expect((await acs).headers()['location'], 'G-6a: ACS nimmt die Einladung an').toBe('/auth/sso-complete')
+  await expectDashboard(page)
+  const who = await me(page)
+  expect(who.body?.email).toBe(invited.email)
+  expect(who.body?.roles, 'G-6a: Rolle aus der Einladung').toStrictEqual(['InternalAuditor'])
+  expect(usersCount(), 'genau ein Konto angelegt').toBe(users + 1)
+  expect(dbCount(`SELECT count(*) FROM users WHERE lower(email) = lower('${invited.email}') AND oidc_provider = 'saml_direct'`),
+    'Konto an Direkt-SAML gebunden').toBe(1)
+  expect(await invitationAcceptedAt(api, invitationID), 'accepted_at gesetzt').toBeTruthy()
   await ctx.close()
 })
 

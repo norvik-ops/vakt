@@ -17,6 +17,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/matharnica/vakt/internal/auth"
 	"github.com/matharnica/vakt/internal/shared/apperr"
 	"github.com/matharnica/vakt/internal/shared/logsafe"
 	"github.com/matharnica/vakt/internal/shared/mailhdr"
@@ -30,6 +31,11 @@ import (
 // braucht von notifications sonst nichts, und eine Paket-Abhaengigkeit fuer
 // einen Fehlerwert waere Kopplung ohne Gegenwert.
 var ErrSMTPNotConfigured = errors.New("usermgmt: SMTP nicht eingerichtet — Einladung nicht versendet")
+
+// ErrInvitationNotFound means the invitation token matches no open, unexpired
+// invitation (or it was accepted concurrently). The handler logs every other
+// AcceptInvitation error as a warning.
+var ErrInvitationNotFound = errors.New("invitation not found or expired")
 
 // SMTPConfig holds the SMTP settings needed to send invitation emails.
 type SMTPConfig struct {
@@ -480,8 +486,10 @@ func (s *Service) AcceptInvitation(ctx context.Context, in AcceptInviteInput) er
 		  AND expires_at > NOW()`,
 		tokenHash,
 	).Scan(&invID, &orgID, &email, &role)
-	if err != nil {
-		return fmt.Errorf("invitation not found or expired")
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrInvitationNotFound
+	} else if err != nil {
+		return fmt.Errorf("look up invitation: %w", err)
 	}
 
 	// Enforce platform password policy before hashing.
@@ -499,11 +507,41 @@ func (s *Service) AcceptInvitation(ctx context.Context, in AcceptInviteInput) er
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback(ctx)
-		}
-	}()
+	// Rollback after a successful Commit is a no-op. Unconditional on purpose:
+	// a shadowed err in an early return must not leave the transaction open.
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Claim the invitation atomically (security review F6): the lookup above is
+	// only a fast refusal. Two concurrent accepts of the same token both passed
+	// it; the UPDATE locks the row, the second waits and then no longer matches
+	// accepted_at IS NULL, so exactly one creates an account.
+	// Same lock order as ClaimInvitationForSSO (code review F6): all open
+	// invitations of this person first, so a concurrent SSO claim and this
+	// accept cannot each hold one row and deadlock in closeOtherInvitations.
+	locked, _, _, err := lockOpenInvitations(ctx, tx, orgID, email)
+	if err != nil {
+		return err
+	}
+	// orgid-lint: global — UPDATE by PK; invID comes from the token lookup above.
+	if err := tx.QueryRow(ctx, `
+		UPDATE user_invitations SET accepted_at = NOW()
+		WHERE id = $1::uuid AND accepted_at IS NULL AND expires_at > NOW()
+		RETURNING id::text`,
+		invID,
+	).Scan(&invID); errors.Is(err, pgx.ErrNoRows) {
+		return ErrInvitationNotFound
+	} else if err != nil {
+		return fmt.Errorf("claim invitation: %w", err)
+	}
+
+	// users.email is unique, but case-sensitive: an account in another spelling
+	// must not get a second twin through the invitation (same rule as the SSO
+	// claim, ClaimInvitationForSSO).
+	if taken, err := emailTaken(ctx, tx, email); err != nil {
+		return err
+	} else if taken {
+		return fmt.Errorf("an account with this e-mail already exists")
+	}
 
 	// Both role columns come from one lookup (R1-14cA-11). users.role carries
 	// CHECK (role IN ('admin','editor','viewer')), and this used to insert the
@@ -516,13 +554,12 @@ func (s *Service) AcceptInvitation(ctx context.Context, in AcceptInviteInput) er
 
 	// Create the user.
 	var userID string
-	err = tx.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		INSERT INTO users (email, password_hash, display_name, role)
 		VALUES ($1, $2, $3, $4)
 		RETURNING id::text`,
 		email, string(passwordHash), in.Name, assign.simple,
-	).Scan(&userID)
-	if err != nil {
+	).Scan(&userID); err != nil {
 		return fmt.Errorf("create user: %w", err)
 	}
 
@@ -530,11 +567,9 @@ func (s *Service) AcceptInvitation(ctx context.Context, in AcceptInviteInput) er
 	// roles table.
 	platformRole := assign.platform
 	var roleID string
-	err = tx.QueryRow(ctx, `SELECT id::text FROM roles WHERE name = $1`, platformRole).Scan(&roleID)
-	if err != nil {
+	if err := tx.QueryRow(ctx, `SELECT id::text FROM roles WHERE name = $1`, platformRole).Scan(&roleID); err != nil {
 		// Fall back to Viewer if the role is not found.
-		err = tx.QueryRow(ctx, `SELECT id::text FROM roles WHERE name = 'Viewer'`).Scan(&roleID)
-		if err != nil {
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM roles WHERE name = 'Viewer'`).Scan(&roleID); err != nil {
 			return fmt.Errorf("lookup role: %w", err)
 		}
 	}
@@ -553,18 +588,205 @@ func (s *Service) AcceptInvitation(ctx context.Context, in AcceptInviteInput) er
 		return fmt.Errorf("insert org member: %w", err)
 	}
 
-	// Mark invitation as accepted.
-	// orgid-lint: global — UPDATE by PK; invID was verified via the org-scoped invite lookup earlier in this tx
-	_, err = tx.Exec(ctx, `
-		UPDATE user_invitations SET accepted_at = NOW()
-		WHERE id = $1::uuid`,
-		invID,
-	)
-	if err != nil {
-		return fmt.Errorf("mark invitation accepted: %w", err)
+	if err := closeOtherInvitations(ctx, tx, orgID, locked, invID); err != nil {
+		return err
 	}
 
 	return tx.Commit(ctx)
+}
+
+// emailTaken reports whether any account carries this e-mail in any spelling.
+// users.email is UNIQUE but case-sensitive (migration 001), so an INSERT alone
+// does not stop "Bob@x" next to "bob@x".
+func emailTaken(ctx context.Context, tx pgx.Tx, email string) (bool, error) {
+	var taken bool
+	// orgid-lint: global — users.email is unique per instance; the check must see every account.
+	if err := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM users WHERE lower(email) = lower($1))`, email,
+	).Scan(&taken); err != nil {
+		return false, fmt.Errorf("check existing account: %w", err)
+	}
+	return taken, nil
+}
+
+// closeOtherInvitations marks every other open invitation of orgID for the same
+// e-mail (any spelling) as accepted, in the transaction that accepted one of
+// them. Without it a second, still valid invitation for the same person stays
+// in the list and keeps a usable token (security review F6). accepted_at, not a
+// DELETE: the rows stay in the invitation history like the accepted one.
+//
+// Only the rows lockOpenInvitations locked are written (code review F6): an
+// invitation created while this transaction runs is not locked here, stays
+// open, and cannot make this UPDATE wait on a lock outside the fixed order.
+func closeOtherInvitations(ctx context.Context, tx pgx.Tx, orgID string, locked []string, acceptedID string) error {
+	//idempotent: zero or more rows by design — usually there is no second invitation
+	if _, err := tx.Exec(ctx, `
+		UPDATE user_invitations SET accepted_at = NOW()
+		WHERE org_id = $1::uuid AND id = ANY($2::uuid[])
+		  AND accepted_at IS NULL AND id <> $3::uuid`,
+		orgID, locked, acceptedID,
+	); err != nil {
+		return fmt.Errorf("close other invitations: %w", err)
+	}
+	return nil
+}
+
+// lockOpenInvitations locks every not yet accepted invitation of email in
+// orgID — expired ones included, because closeOtherInvitations writes them
+// too — in one fixed order (newest first, then id). Both acceptance paths call
+// it first, so two concurrent acceptances of the same person queue on the
+// same first row instead of each holding a different one and deadlocking
+// (code review F6). It returns the IDs of all locked rows (for
+// closeOtherInvitations) and the newest invitation that has not expired, or
+// "" when there is none.
+func lockOpenInvitations(ctx context.Context, tx pgx.Tx, orgID, email string) (locked []string, newestID, newestRole string, err error) {
+	// orgid-lint: scoped by org_id = $1.
+	rows, err := tx.Query(ctx, `
+		SELECT id::text, role, expires_at > NOW()
+		FROM user_invitations
+		WHERE org_id = $1::uuid AND lower(email) = lower($2) AND accepted_at IS NULL
+		ORDER BY created_at DESC, id
+		FOR UPDATE`,
+		orgID, email,
+	)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("lock invitations: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, role string
+		var valid bool
+		if err := rows.Scan(&id, &role, &valid); err != nil {
+			return nil, "", "", fmt.Errorf("lock invitations: %w", err)
+		}
+		locked = append(locked, id)
+		if valid && newestID == "" {
+			newestID, newestRole = id, role
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", "", fmt.Errorf("lock invitations: %w", err)
+	}
+	return locked, newestID, newestRole, nil
+}
+
+// ClaimInvitationForSSO accepts an open invitation for an SSO login without an
+// account (story sso-lauffaehig 5.12, F6). It is the auth.InvitationClaimer the
+// composition root wires into auth.Service; see that type for the contract.
+//
+// Only a real row in user_invitations counts: orgID, the same e-mail ignoring
+// case, accepted_at IS NULL, expires_at > NOW(). users.is_active = FALSE is
+// never an invitation — if any account already carries this e-mail (in any
+// spelling, e.g. deactivated by SCIM), the claim is refused and the invitation
+// stays open.
+//
+// The claim is atomic and one-time: lockOpenInvitations locks every open
+// invitation of the person in a fixed order and returns the newest, which is
+// marked accepted; then the account (no password, bound to the SSO identity),
+// the membership with the invitation's role (assignmentFor, as in
+// AcceptInvitation) and the closing of the other invitations follow in the
+// same transaction. Any failure rolls everything back. A second concurrent
+// claim waits on the same first row and then finds nothing open →
+// auth.ErrNoInvitation (G-6d).
+func (s *Service) ClaimInvitationForSSO(ctx context.Context, orgID string, id auth.SSOIdentity) (string, string, error) {
+	if orgID == "" || id.Email == "" || id.Subject == "" || id.Issuer == "" {
+		return "", "", auth.ErrNoInvitation
+	}
+	if !id.EmailVerified {
+		// The invitation reserves the address: an unverified e-mail with a valid
+		// invitation is refused and must not fall back to JIT. Nothing is written.
+		var open bool
+		if err := s.db.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM user_invitations
+				WHERE org_id = $1::uuid AND lower(email) = lower($2)
+				  AND accepted_at IS NULL AND expires_at > NOW())`,
+			orgID, id.Email,
+		).Scan(&open); err != nil {
+			return "", "", fmt.Errorf("look up invitation: %w", err)
+		}
+		if open {
+			return "", "", auth.ErrEmailNotVerified
+		}
+		return "", "", auth.ErrNoInvitation
+	}
+
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return "", "", fmt.Errorf("begin transaction: %w", err)
+	}
+	// Rollback after a successful Commit is a no-op.
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Lock every open invitation of this person in one fixed order before
+	// anything else (code review F6). SKIP LOCKED let two concurrent logins
+	// each take a different invitation of the same person and then deadlock on
+	// users.email / closeOtherInvitations (40P01), or accept the older role. A
+	// second login now waits here for the first one and then finds nothing open.
+	locked, invID, storedRole, err := lockOpenInvitations(ctx, tx, orgID, id.Email)
+	if err != nil {
+		return "", "", err
+	}
+	if invID == "" {
+		return "", "", auth.ErrNoInvitation
+	}
+	tag, err := tx.Exec(ctx, `UPDATE user_invitations SET accepted_at = NOW() WHERE id = $1::uuid AND org_id = $2::uuid`, invID, orgID)
+	if err := shareddb.MustAffect(tag, err); err != nil {
+		return "", "", fmt.Errorf("claim invitation: %w", err)
+	}
+
+	// users.email is unique, but case-sensitive. An account in another spelling
+	// (deactivated, or outside the organisation) must not get a second, active
+	// twin through the invitation.
+	taken, err := emailTaken(ctx, tx, id.Email)
+	if err != nil {
+		return "", "", err
+	}
+	if taken {
+		log.Warn().Str("invitation_id", invID).
+			Msg("ClaimInvitationForSSO: an account with this e-mail exists, invitation left open")
+		return "", "", auth.ErrSSOAccountInactive
+	}
+
+	// Both role columns from one lookup, as in AcceptInvitation (R1-14cA-11).
+	assign := assignmentFor(storedRole)
+	var roleID string
+	if err := tx.QueryRow(ctx, `SELECT id::text FROM roles WHERE name = $1`, assign.platform).Scan(&roleID); err != nil {
+		// Same fallback as AcceptInvitation: least privilege, never a blocked invitee.
+		assign = assignmentFor("Viewer")
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM roles WHERE name = $1`, assign.platform).Scan(&roleID); err != nil {
+			return "", "", fmt.Errorf("lookup role: %w", err)
+		}
+	}
+
+	var userID string
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO users (email, display_name, oidc_subject, oidc_provider, is_active, role)
+		VALUES ($1, NULLIF($2, ''), $3, $4, TRUE, $5)
+		RETURNING id::text`,
+		id.Email, id.DisplayName, id.Subject, id.Issuer, assign.simple,
+	).Scan(&userID); err != nil {
+		return "", "", fmt.Errorf("create user: %w", err)
+	}
+
+	tag, err = tx.Exec(ctx, `
+		INSERT INTO org_members (org_id, user_id, role_id)
+		VALUES ($1::uuid, $2::uuid, $3::uuid)`,
+		orgID, userID, roleID,
+	)
+	if err := shareddb.MustAffect(tag, err); err != nil {
+		return "", "", fmt.Errorf("insert org member: %w", err)
+	}
+
+	// No second open invitation for the same person stays behind (review F6).
+	if err := closeOtherInvitations(ctx, tx, orgID, locked, invID); err != nil {
+		return "", "", err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return "", "", fmt.Errorf("commit transaction: %w", err)
+	}
+	return userID, assign.platform, nil
 }
 
 // ---------------------------------------------------------------------------

@@ -1,14 +1,15 @@
 import fs from 'node:fs'
 import { expect, request, test, type APIRequestContext, type Page, type Response } from '@playwright/test'
 import {
-  CASDOOR_USERS, SSO, SSO_ERROR_TEXT, casdoorSignIn, clickSSOButton, compose, dbCount,
-  expectDashboard, me, newSSOPage, pageWrite, secrets, waitForHealthy,
+  CASDOOR_USERS, SSO, SSO_ERROR_TEXT, casdoorSignIn, clickSSOButton, compose, createInvitation, dbCount,
+  expectDashboard, invitationAcceptedAt, me, newSSOPage, pageWrite, secrets, waitForHealthy,
 } from './lib/sso'
 
 /**
  * SSO-Weg OIDC per Umgebungsvariable gegen einen echten Casdoor (Story
  * sso-lauffaehig, Schritt 3c / A3). Belegt im Browser: A-1, die E2E-Anteile von
- * G-1, G-4, G-5, G-8, G-9, G-10, G-11, G-15 (ein Fall), A-2, A-5 und A-8.
+ * G-1, G-4, G-5, G-6a (Einladung per SSO, F6), G-8, G-9, G-10, G-11, G-15 (ein Fall), A-2, A-5
+ * und A-8.
  *
  * Eigene Einrichtung (X-1): beforeAll legt über /setup den ersten Admin an und
  * aktiviert den Pro-Testschlüssel, den ssowege.sh mit internal/license/generator
@@ -26,6 +27,8 @@ const RISK = { title: 'SSO-Wege Testrisiko', likelihood: 2, impact: 2, treatment
 let replay: { callbackURL: string; stateCookie: string } | undefined
 
 let api: APIRequestContext
+/** CSRF-Token der Admin-Sitzung von `api` (Passwort-Login in beforeAll). */
+let adminCsrf = ''
 test.beforeAll(async () => {
   api = await request.newContext({ baseURL: SSO.baseURL })
   const status = await api.get('/api/v1/setup/status')
@@ -39,6 +42,7 @@ test.beforeAll(async () => {
   const login = await api.post('/api/v1/auth/login', { data: { email: S.SSO_ADMIN_EMAIL, password: S.SSO_ADMIN_PW } })
   expect(login.status(), 'Admin-Login mit Passwort').toBe(200)
   const csrf = ((await login.json()) as { csrf_token?: string }).csrf_token ?? ''
+  adminCsrf = csrf
   const key = fs.readFileSync(`${SSO.dir}/license-pro.key`, 'utf8').trim()
   const act = await api.post('/api/v1/license/activate', { data: { key }, headers: { 'X-CSRF-Token': csrf } })
   expect(act.status(), 'Pro-Testschlüssel aktivieren').toBe(200)
@@ -234,6 +238,34 @@ test('A-8 Abbruch beim IdP (error=access_denied) → sso_cancelled, State verbra
   await casdoorSignIn(page, CASDOOR_USERS.admin.name, S.SSO_USER_ADMIN_PW)
   await expectDashboard(page)
   expect((await me(page)).body?.email).toBe(S.SSO_ADMIN_EMAIL)
+  await ctx.close()
+})
+
+test('G-6a Einladung per SSO (JIT aus): Konto mit der Rolle der Einladung, Einladung angenommen', async ({ browser }) => {
+  const invited = CASDOOR_USERS.eingeladen
+  const users = usersCount()
+  expect(dbCount(`SELECT count(*) FROM users WHERE lower(email) = lower('${invited.email}')`), 'Vorbedingung: kein Konto').toBe(0)
+  // Wie ein Admin im Team-Dialog; Groß- und Kleinschreibung der Adresse zählt nicht.
+  const invitationID = await createInvitation(api, adminCsrf, invited.email.toUpperCase(), 'SecurityAnalyst')
+  expect(await invitationAcceptedAt(api, invitationID), 'Einladung ist offen').toBeNull()
+
+  const ctx = await browser.newContext()
+  const page = await newSSOPage(ctx)
+  await clickSSOButton(page)
+  await casdoorSignIn(page, invited.name, S.SSO_USER_NEU_PW)
+  await expectDashboard(page)
+
+  const who = await me(page)
+  expect(who.status).toBe(200)
+  expect(who.body?.email).toBe(invited.email)
+  expect(who.body?.roles, 'G-6a: Rolle aus der Einladung, nicht Viewer').toStrictEqual(['SecurityAnalyst'])
+  await expect(page.getByRole('link', { name: /Benutzerprofil öffnen/ })).toContainText(invited.display)
+  expect(usersCount(), 'G-6a: genau ein Konto angelegt, obwohl JIT aus ist').toBe(users + 1)
+  expect(dbCount(`SELECT count(*) FROM users WHERE lower(email) = lower('${invited.email}') AND password_hash IS NULL AND is_active`),
+    'Konto ohne Passwort, aktiv').toBe(1)
+  expect(await invitationAcceptedAt(api, invitationID), 'G-6a: accepted_at gesetzt').toBeTruthy()
+  // Die Rolle zählt: ein SecurityAnalyst darf schreiben (ein Viewer nicht, G-10).
+  expect(await pageWrite(page, '/api/v1/vaktcomply/risks', { ...RISK, title: 'Eingeladen per SSO' }, true), 'Schreibaufruf als SecurityAnalyst').toBe(201)
   await ctx.close()
 })
 

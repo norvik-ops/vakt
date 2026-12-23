@@ -46,11 +46,28 @@ export function secrets(): Secrets {
   return out as unknown as Secrets
 }
 
-/** Die beiden Casdoor-Nutzer aus scripts/ssowege/sso-idp-setup.py. */
+/** Casdoor-Nutzer des OIDC-Wegs aus scripts/ssowege/sso-idp-setup.py. */
 export const CASDOOR_USERS = {
   admin: { name: 'sso-admin', display: 'Sabine Admin (SSO)' },
   neu: { name: 'sso-neu', display: 'Nora Neu (SSO)', email: 'neu@ssowege.test' },
+  // F6 (G-6a): hat eine offene Vakt-Einladung, kein Konto. Passwort wie sso-neu.
+  eingeladen: { name: 'sso-eingeladen', display: 'Ida Eingeladen (SSO)', email: 'eingeladen@ssowege.test' },
 } as const
+
+/** Einladung anlegen wie im Team-Dialog (POST /admin/invitations, Admin-Sitzung mit CSRF). */
+export async function createInvitation(api: APIRequestContext, csrf: string, email: string, role: string): Promise<string> {
+  const r = await api.post('/api/v1/admin/invitations', { data: { email, role }, headers: { 'X-CSRF-Token': csrf } })
+  expect(r.status(), `Einladung für ${email} anlegen`).toBe(201)
+  return ((await r.json()) as { id: string }).id
+}
+
+/** accepted_at der Einladung aus GET /admin/invitations (null = offen). */
+export async function invitationAcceptedAt(api: APIRequestContext, id: string): Promise<string | null | undefined> {
+  const r = await api.get('/api/v1/admin/invitations')
+  expect(r.status()).toBe(200)
+  const list = (await r.json()) as { id: string; accepted_at: string | null }[]
+  return list.find((i) => i.id === id)?.accepted_at
+}
 
 /** Texte der Login-Seite zu den Fehlercodes (de.json auth.ssoError.*). */
 export const SSO_ERROR_TEXT = {

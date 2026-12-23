@@ -666,10 +666,31 @@ func (h *Handler) SAMLCallback(c echo.Context) error {
 				"code":  "AUTH_SAML_NOT_CONFIGURED",
 			})
 		}
-		if errors.Is(err, ErrSSOAccountInactive) {
+		if errors.Is(err, ErrSSOAccountInactive) || errors.Is(err, errJITEmailTaken) {
 			return c.JSON(http.StatusForbidden, map[string]string{
 				"error": "account inactive",
 				"code":  "sso_account_inactive",
+			})
+		}
+		// An open invitation, but Casdoor did not confirm the e-mail (F6).
+		if errors.Is(err, ErrEmailNotVerified) {
+			return c.JSON(http.StatusForbidden, map[string]string{
+				"error": "email not verified",
+				"code":  SSOErrEmailNotVerified,
+			})
+		}
+		// Unknown user, no invitation, CASDOOR_JIT_PROVISIONING off.
+		if errors.Is(err, ErrSAMLUserNotProvisioned) {
+			return c.JSON(http.StatusForbidden, map[string]string{
+				"error": "user not provisioned",
+				"code":  SSOErrUserNotProvisioned,
+			})
+		}
+		// Casdoor answered without a subject (I-2): refused, not a server fault.
+		if errors.Is(err, ErrOIDCNoSubject) {
+			return c.JSON(http.StatusForbidden, map[string]string{
+				"error": "SAML login failed",
+				"code":  SSOErrFailed,
 			})
 		}
 		log.Error().Err(err).Msg("SAML login failed")

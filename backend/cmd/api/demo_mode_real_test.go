@@ -168,7 +168,7 @@ func TestDemoGuardCoversEveryWriteRouteOnTheRealTree(t *testing.T) {
 		"PUT /api/v1/admin/org/ai-settings", "PUT /api/v1/admin/org/smtp",
 		"PUT /api/v1/admin/org/backup-dest", "PUT /api/v1/admin/org/ip-allowlist",
 		"POST /api/v1/webhooks", "POST /api/v1/api-keys", "POST /api/v1/admin/scim/tokens",
-		"POST /api/v1/license/activate", "POST /api/v1/admin/users/invite",
+		"POST /api/v1/license/activate", "POST /api/v1/admin/invitations",
 		"PUT /api/v1/integrations/cloud/aws/config", "POST /api/v1/auditor/invites",
 		"POST /api/v1/vaktcomply/ccm/checks",
 	} {

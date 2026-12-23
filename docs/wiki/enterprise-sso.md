@@ -62,6 +62,9 @@ Unterstützte IdPs: Azure Entra ID (Microsoft 365), Okta, OneLogin, Google Works
   Casdoor-Proxy-Login nicht per E-Mail (Schutz vor Kontoübernahme). Ein Werkzeug, das diese
   Bindung löst, gibt es derzeit nicht; wer von Direkt-SAML zu OIDC wechselt, braucht dafür Hilfe
   vom Betreiber (Backlog).
+- **Casdoor-Proxy und E-Mail.** Der SAML-Proxy über Casdoor (`POST /api/v1/auth/saml/callback`)
+  verknüpft ein bestehendes Konto per E-Mail nur, wenn Casdoor `emailVerified` meldet — wie bei
+  OIDC. Sonst `sso_email_not_verified`. Per Casdoor-Subject gebundene Konten sind nicht betroffen.
 - **Lizenz** mit SAML (Pro), kein Demo-Modus.
 
 ### 1.1 AzureAD / Microsoft Entra ID
@@ -237,7 +240,7 @@ Limit: 512 KB · Timeout: 10 s · Nur öffentliche IP-Adressen (SSRF-Schutz).
 
 ### 1.8 JIT-Provisioning (ab v0.18.0)
 
-**Just-in-Time Provisioning** legt Nutzer automatisch an, wenn sie sich zum ersten Mal via SAML einloggen (Email aus der Assertion, Rolle `Viewer` (nur lesen), kein Passwort; höhere Rechte vergibt ein Admin danach). Kein manuelles Voranlegen per Invite nötig.
+**Just-in-Time Provisioning** legt Nutzer automatisch an, wenn sie sich zum ersten Mal via SAML einloggen (Email aus der Assertion, Rolle `Viewer` (nur lesen), kein Passwort; höhere Rechte vergibt ein Admin danach). Kein manuelles Voranlegen per Invite nötig. Hat die Person eine offene Einladung, gilt deren Rolle statt Viewer, auch bei JIT aus (Abschnitt 1c).
 
 - Standard: **an**
 - Toggle: Admin → Einstellungen → Zugang → SAML 2.0 → „Neue Nutzer bei SAML-Login automatisch anlegen"
@@ -253,7 +256,7 @@ SAML-ACS-Fehler werden als Browser-Redirects zurückgegeben:
 |-------------|---------|
 | `saml_assertion_invalid` | Signatur ungültig, Assertion abgelaufen, fremde Audience, `InResponseTo` passt nicht, Antwort schon verbraucht, mehrere E-Mail-Attribute mit verschiedenen Werten, oder kein bzw. manipuliertes Cookie `saml_req_id` (vom IdP gestartet, anderer Browser, HTTP statt HTTPS) |
 | `saml_missing_email` | IdP hat kein E-Mail-Attribut übermittelt (die NameID zählt nicht als E-Mail) |
-| `saml_user_not_provisioned` | JIT deaktiviert, Nutzer nicht in Vakt vorhanden |
+| `saml_user_not_provisioned` | JIT deaktiviert, Nutzer nicht in Vakt vorhanden und ohne gültige Einladung |
 | `saml_provision_failed` | Interner Fehler beim Anlegen, NameID/E-Mail gehört einem Konto einer anderen Organisation, oder das Konto mit dieser E-Mail ist schon an eine andere NameID dieses IdP gebunden |
 | `sso_cancelled` | Der IdP hat die Anmeldung abgelehnt oder der Nutzer hat abgebrochen (Status ungleich `Success`, an die Anfrage gebunden) |
 | `sso_account_inactive` | Das Vakt-Konto ist deaktiviert |
@@ -313,8 +316,10 @@ gelten nur zusammen: Fehlt eine, ist OIDC aus und das Log nennt beim Start die f
   E-Mail als bestätigt meldet. Ein Wechsel des IdP (neue `CASDOOR_URL`) verknüpft so neu und
   schreibt den Audit-Eintrag `sso_identity_relinked`.
 - Das Konto muss aktiv und Mitglied der Organisation dieser Instanz sein.
-- Unbekannte Nutzer legt Vakt nur mit `CASDOOR_JIT_PROVISIONING=true` an, als Viewer der
-  Organisation dieser Instanz. Standard ist aus.
+- Hat ein unbekannter Nutzer eine offene Einladung, nimmt der SSO-Login sie an, auch bei JIT
+  aus (Abschnitt 1c). Seine Rolle kommt aus der Einladung.
+- Unbekannte Nutzer ohne Einladung legt Vakt nur mit `CASDOOR_JIT_PROVISIONING=true` an, als
+  Viewer der Organisation dieser Instanz. Standard ist aus.
 - Die Rolle eines bestehenden Kontos ändert der SSO-Login nicht.
 
 **Fehlercodes.** Jeder Fehler endet als Weiterleitung auf `/login?error=<code>`. Die
@@ -328,8 +333,8 @@ Anmeldeseite zeigt dazu einen Text und entfernt den Parameter.
 | `sso_cancelled` | Abbruch beim IdP |
 | `sso_no_email` | Der IdP liefert keine E-Mail |
 | `sso_account_inactive` | Konto deaktiviert oder nicht Mitglied der Organisation dieser Instanz |
-| `sso_email_not_verified` | Konto per E-Mail gefunden, aber die E-Mail ist beim IdP nicht bestätigt |
-| `sso_user_not_provisioned` | Unbekannter Nutzer, JIT aus |
+| `sso_email_not_verified` | Konto per E-Mail gefunden oder offene Einladung vorhanden, aber die E-Mail ist beim IdP nicht bestätigt |
+| `sso_user_not_provisioned` | Unbekannter Nutzer ohne gültige Einladung, JIT aus |
 | `sso_failed` | Alles andere, etwa Casdoor nicht erreichbar oder Token-Tausch fehlgeschlagen, oder das Konto ist schon an eine andere Identität desselben IdP gebunden |
 
 **Oberflächen-Konfiguration wirkt beim Login noch nicht.** Unter *Admin → Einstellungen* gibt
@@ -337,6 +342,39 @@ es ein Formular „SSO / OIDC (Casdoor)“ (verschlüsselt mit `VAKT_SECRET_KEY`
 Login liest diese Werte noch nicht, und sie blenden auch keinen Knopf mehr ein. Die zugehörige
 API (`GET`/`PUT`/`DELETE /api/v1/admin/org/oidc-config`) speichert und liest nur diese Werte.
 Bis das umgesetzt ist, die Konfiguration über die Umgebungsvariablen vornehmen.
+
+---
+
+## 1c. Einladung per SSO annehmen
+
+Hinweis (2026-12-23): neu in diesem Release.
+
+Ein Admin lädt eine Person unter *Team → Einladen* ein und wählt die Rolle. Meldet sich die
+Person danach per SSO an (OIDC, SAML über Casdoor oder Direkt-SAML), legt Vakt ihr Konto an.
+Den Link aus der Einladungsmail braucht sie dafür nicht.
+
+- **Was zählt:** eine offene Einladung der Organisation dieser Instanz mit derselben E-Mail
+  (Groß- und Kleinschreibung egal), noch nicht angenommen, nicht abgelaufen (7 Tage) und nicht
+  widerrufen.
+- **Was passiert:** Vakt legt das Konto ohne Passwort an, gibt ihm die **Rolle aus der
+  Einladung** und markiert die Einladung als angenommen. Das geschieht in einem Schritt und
+  nur einmal. Danach ist die Person eingeloggt.
+- **Gilt auch bei JIT aus.** Bei JIT an schlägt die Rolle der Einladung die JIT-Rolle Viewer.
+- **OIDC:** Nur wenn der IdP die E-Mail als bestätigt meldet. Sonst endet der Login mit
+  `sso_email_not_verified`, die Einladung bleibt offen, und Vakt legt auch per JIT kein Konto
+  an. Bei Direkt-SAML gilt die signierte Assertion als Bestätigung. Beim SAML-Proxy über
+  Casdoor (`POST /auth/saml/callback`) sieht Vakt die Assertion nicht selbst; dort zählt die
+  Einladung nur, wenn Casdoor `emailVerified` meldet, sonst `sso_email_not_verified`.
+- **Weitere offene Einladungen derselben Person** in dieser Organisation gelten mit der
+  Annahme ebenfalls als angenommen. Es gilt die Rolle der neuesten.
+- **Deaktivierte Konten bleiben gesperrt.** Gibt es schon ein Konto mit dieser E-Mail, auch
+  in anderer Schreibweise, zählt die Einladung nicht. Ein per SCIM deaktiviertes oder
+  entferntes Konto wird mit `sso_account_inactive` abgelehnt, die Einladung bleibt offen.
+
+`POST /api/v1/admin/users/invite` gibt es nicht mehr. Eingeladen wird nur noch über
+`/api/v1/admin/invitations` (Team-Dialog). Konten, die der alte Endpunkt angelegt hat, sind
+deaktiviert und bleiben gesperrt; was zu tun ist, steht in den
+[Upgrade-Hinweisen](../UPGRADE.md).
 
 ---
 

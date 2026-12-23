@@ -20,7 +20,7 @@ set -uo pipefail
 # der Lauf abhaengt: die gelesenen Kernwege-Dateien (Overlay, api-testkey), das
 # Kunden-docker-compose.yml und die Locale-Dateien (Login-/SSO-Texte, die die Spec
 # woertlich prueft — der Pfad erfasst die ganze Datei, nicht nur auth.sso*).
-PATTERN='^(backend/internal/auth/|backend/internal/admin/handler_sso[^/]*\.go$|backend/internal/shared/features/|frontend/src/pages/Login\.tsx$|frontend/src/pages/SSOComplete\.tsx$|frontend/ssowege/|frontend/playwright\.ssowege\.config\.ts$|scripts/ssowege/|scripts/kernwege/compose\.kernwege\.yml$|scripts/kernwege/api-testkey\.Dockerfile$|docker-compose\.yml$|frontend/src/i18n/locales/)'
+PATTERN='^(backend/internal/auth/|backend/internal/shared/usermgmt/|backend/internal/admin/handler_sso[^/]*\.go$|backend/internal/shared/features/|frontend/src/pages/Login\.tsx$|frontend/src/pages/SSOComplete\.tsx$|frontend/ssowege/|frontend/playwright\.ssowege\.config\.ts$|scripts/ssowege/|scripts/kernwege/compose\.kernwege\.yml$|scripts/kernwege/api-testkey\.Dockerfile$|docker-compose\.yml$|frontend/src/i18n/locales/)'
 
 # Drei Punkte: Vergleich gegen die Merge-Base, also nur die Aenderungen des PR —
 # nicht, was main seit dem Abzweig geaendert hat.

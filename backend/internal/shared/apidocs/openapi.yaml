@@ -13207,50 +13207,6 @@ paths:
         '403':
           description: Forbidden — Admin role required
 
-  /admin/users/invite:
-    post:
-      summary: Invite a user to the organisation by email
-      tags:
-      - admin
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required:
-              - email
-              - role
-              properties:
-                email:
-                  type: string
-                  format: email
-                role:
-                  type: string
-                  enum:
-                  - Admin
-                  - SecurityAnalyst
-                  - Viewer
-                  - AuditorReadOnly
-      responses:
-        '201':
-          description: Invitation created
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  message:
-                    type: string
-        '400':
-          description: Invalid request body
-        '401':
-          description: Unauthorized
-        '403':
-          description: Admin role or IP allowlist required
-        '422':
-          description: Validation error
-
   /admin/users/{email}/password-reset-token:
     post:
       summary: Issue a password reset for a user in the caller's own organisation
@@ -14667,6 +14623,29 @@ paths:
           description: Invalid request body
         '402':
           description: Feature not available — SAML requires Vakt Pro
+        '403':
+          description: >-
+            Login refused, no session. `code` is `sso_account_inactive` (account
+            deactivated, not a member, or an open invitation meets an existing account)
+            or `sso_email_not_verified` (the login would link an existing account by
+            e-mail or accept an open invitation, but Casdoor did not report
+            emailVerified = true), `sso_user_not_provisioned` (unknown user, no
+            invitation, CASDOOR_JIT_PROVISIONING off) or `sso_failed` (Casdoor answered
+            without a subject).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  code:
+                    type: string
+                    enum:
+                    - sso_account_inactive
+                    - sso_email_not_verified
+                    - sso_user_not_provisioned
+                    - sso_failed
         '422':
           description: Validation error
         '501':

@@ -75,6 +75,9 @@ type Service struct {
 	// resetLookupOverride replaces resetLookup when set. Test seam only, used
 	// to prove that a panicking lookup still releases its pool slot.
 	resetLookupOverride func(ctx context.Context, email string) (userID string, send bool, err error)
+	// invitationClaimer accepts an open invitation for an SSO login without an
+	// account (F6, sso.go). nil = SSO behaves as if there were no invitation.
+	invitationClaimer InvitationClaimer
 }
 
 // WithFailOpenOnRedisOutage flips the lockout-check behaviour to "fail

@@ -369,6 +369,62 @@ Was sich sonst ändert:
 - SAML-Altkonten (vor 2026-11-09 angelegt, Provider `saml` mit roher NameID) werden nur dann auf
   Direkt-SAML übernommen, wenn ihre E-Mail mit der E-Mail aus der Assertion übereinstimmt.
 
+### SSO: Casdoor-SAML-Proxy verknüpft nur mit bestätigter E-Mail (nächstes Release nach v0.46.24)
+
+Keine Migration. Betrifft nur, wer SAML über den Casdoor-Proxy nutzt
+(`POST /api/v1/auth/saml/callback`).
+
+- **Was sich ändert:** Der Proxy übernimmt ein bestehendes Vakt-Konto per E-Mail nur noch, wenn
+  Casdoor die E-Mail als bestätigt meldet (`emailVerified`). Sonst endet der Login mit 403
+  `sso_email_not_verified`. Das ist dieselbe Regel wie beim OIDC-Login.
+- **Wer nichts tun muss:** Wer sich schon einmal über den Proxy angemeldet hat, ist über sein
+  Casdoor-Subject gebunden und meldet sich weiter an.
+- **JIT folgt jetzt der Einstellung:** Der Proxy legte unbekannte Nutzer bisher immer per JIT an,
+  auch mit `CASDOOR_JIT_PROVISIONING=false` (dem Standard). Jetzt gilt die Einstellung wie beim
+  OIDC-Login: Ist sie aus, endet der Login eines unbekannten Nutzers ohne Einladung mit 403
+  `sso_user_not_provisioned`. Wer neue Nutzer weiter automatisch anlegen lassen will, setzt
+  `CASDOOR_JIT_PROVISIONING=true` oder lädt die Nutzer ein.
+- **Wer handeln muss:** Ein bestehendes Vakt-Konto (etwa mit Passwort angelegt), das sich zum
+  ersten Mal über den Proxy anmeldet, braucht in Casdoor eine bestätigte E-Mail. In Casdoor beim
+  Nutzer „E-Mail bestätigt“ setzen oder die Bestätigung durch den Nutzer abschließen lassen.
+- **Ohne Subject kein Login:** Liefert Casdoor kein `sub`, endet der Proxy-Login mit 403
+  `sso_failed`. Früher wurde die E-Mail zum Subject. Konten, die so gebunden wurden, finden
+  Sie mit `SELECT id, email FROM users WHERE oidc_provider = 'saml' AND lower(oidc_subject) = lower(email);`.
+  Liefert Casdoor inzwischen ein `sub`, lehnt Vakt diese Konten als anders gebunden ab
+  (Antwort `AUTH_SAML_FAILED`; das war schon vor diesem Update so). Die Bindung lösen Sie, wenn Sie das wollen, von Hand:
+  `UPDATE users SET oidc_provider = NULL, oidc_subject = NULL WHERE id = '<id>';`. Danach
+  verknüpft der nächste Proxy-Login das Konto per bestätigter E-Mail neu. Vakt ändert diese
+  Zeilen beim Update nicht.
+
+### SSO: Einladung per SSO, alter Einladungs-Endpunkt entfernt (nächstes Release nach v0.46.24)
+
+Keine Migration. Wer Nutzer über *Team → Einladen* einlädt, muss nichts tun.
+
+**Was sich ändert.** Eine eingeladene Person ohne Konto kann sich direkt per SSO anmelden. Vakt
+legt das Konto mit der Rolle aus der Einladung an, auch bei ausgeschalteter JIT-Anlage. Bei OIDC
+muss der IdP die E-Mail als bestätigt melden.
+
+**`POST /api/v1/admin/users/invite` gibt es nicht mehr.** Der Endpunkt legte ein Konto mit
+`is_active = FALSE` an, ohne Mail und ohne Weg, es zu aktivieren. Die Oberfläche nutzte ihn nicht
+mehr. Eigene Skripte rufen stattdessen `POST /api/v1/admin/invitations` mit `email` und `role` auf.
+
+**Konten aus dem alten Endpunkt bleiben gesperrt.** Ein deaktiviertes Konto zählt nie als
+Einladung, denn so sieht auch ein per SCIM deaktiviertes Konto aus. So findest du sie:
+
+```sql
+SELECT email, created_at FROM users
+WHERE is_active = FALSE AND password_hash IS NULL AND oidc_subject IS NULL;
+```
+
+Prüfe jede Zeile: Ein Konto, das SCIM oder ein Admin bewusst deaktiviert hat, bleibt so. Für eine
+Person, die nur eingeladen war:
+1. Die Zeile in `users` löschen, etwa
+   `DELETE FROM users WHERE email = '<E-Mail>' AND is_active = FALSE AND password_hash IS NULL;`.
+   Das ist nötig, weil die E-Mail eindeutig ist und die neue Einladung sonst nicht greift.
+   *Team → Entfernen* reicht nicht: Es nimmt nur die Mitgliedschaft weg, das Konto bleibt.
+2. Unter *Team → Einladen* neu einladen und die Rolle wählen.
+3. Die Person meldet sich per SSO an oder folgt dem Link aus der Einladungsmail.
+
 ### MFA wird zum echten zweiten Faktor (ab v0.42.35)
 
 Bis v0.42.34 war MFA **enrollment-only**: ein korrektes Passwort stellte sofort

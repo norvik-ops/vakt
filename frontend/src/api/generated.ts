@@ -12953,81 +12953,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/users/invite": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Invite a user to the organisation by email */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        /** Format: email */
-                        email: string;
-                        /** @enum {string} */
-                        role: "Admin" | "SecurityAnalyst" | "Viewer" | "AuditorReadOnly";
-                    };
-                };
-            };
-            responses: {
-                /** @description Invitation created */
-                201: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            message?: string;
-                        };
-                    };
-                };
-                /** @description Invalid request body */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Unauthorized */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Admin role or IP allowlist required */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Validation error */
-                422: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/users/{email}/password-reset-token": {
         parameters: {
             query?: never;
@@ -15030,6 +14955,19 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description Login refused, no session. `code` is `sso_account_inactive` (account deactivated, not a member, or an open invitation meets an existing account) or `sso_email_not_verified` (the login would link an existing account by e-mail or accept an open invitation, but Casdoor did not report emailVerified = true), `sso_user_not_provisioned` (unknown user, no invitation, CASDOOR_JIT_PROVISIONING off) or `sso_failed` (Casdoor answered without a subject). */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error?: string;
+                            /** @enum {string} */
+                            code?: "sso_account_inactive" | "sso_email_not_verified" | "sso_user_not_provisioned" | "sso_failed";
+                        };
+                    };
                 };
                 /** @description Validation error */
                 422: {

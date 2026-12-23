@@ -42,7 +42,7 @@ var mustStayClosed = []string{
 	"PUT /api/v1/admin/org/backup-dest",
 	"PUT /api/v1/admin/org/ip-allowlist",
 	"PUT /api/v1/admin/org/saml-config",
-	"POST /api/v1/admin/users/invite",
+	"POST /api/v1/admin/invitations",
 	"POST /api/v1/admin/notifications/channels",
 	"PUT /api/v1/integrations/cloud/aws/config",
 	"POST /api/v1/integrations/github",

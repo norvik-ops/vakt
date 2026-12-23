@@ -37,7 +37,9 @@ func Register(g *echo.Group, h *Handler, health *HealthHandler, db *pgxpool.Pool
 	// implementation (last-admin protection, session revocation on
 	// downgrade); this package used to carry a dead, less-safe duplicate.
 	admin.POST("/users", h.CreateUser) // S105-1: direct creation, no SMTP
-	admin.POST("/users/invite", h.InviteUser)
+	// POST /users/invite is gone (story sso-lauffaehig G-6e): it created users
+	// rows with is_active = FALSE — the same state SCIM leaves after a
+	// deactivation. Invitations go through usermgmt's /admin/invitations only.
 	admin.GET("/modules", h.ListModules)
 
 	// Notification channel management

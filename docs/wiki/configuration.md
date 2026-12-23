@@ -311,7 +311,7 @@ SSO ist eine Pro-Funktion. Es gibt zwei Wege:
 | `CASDOOR_URL` | — | — | URL des Casdoor-Servers. Bestimmt auch den Issuer, an den Vakt die SSO-Identität eines Kontos bindet: Ein Wechsel der URL verknüpft Konten beim nächsten Login nur über eine vom IdP bestätigte E-Mail neu. |
 | `CASDOOR_CLIENT_ID` | — | — | OAuth2 / OIDC Client-ID der Vakt-Anwendung in Casdoor. |
 | `CASDOOR_CLIENT_SECRET` | — | — | OAuth2 / OIDC Client-Secret. Nicht in Git committen. |
-| `CASDOOR_JIT_PROVISIONING` | — | `false` | `true` legt unbekannte Nutzer beim ersten SSO-Login an: Mitglied der Instanz-Organisation mit Rolle Viewer. `false` lässt nur Konten herein, die in Vakt schon existieren; alle anderen landen auf `/login?error=sso_user_not_provisioned`. |
+| `CASDOOR_JIT_PROVISIONING` | — | `false` | `true` legt unbekannte Nutzer beim ersten SSO-Login an: Mitglied der Instanz-Organisation mit Rolle Viewer. `false` lässt nur Konten herein, die in Vakt schon existieren oder eine gültige Einladung haben (Rolle der Einladung); alle anderen landen auf `/login?error=sso_user_not_provisioned`. |
 
 Die drei ersten Variablen gelten nur zusammen. Fehlt eine, ist OIDC aus und der Start schreibt eine Warnung ins Log, welche Variable fehlt (ohne Werte).
 
