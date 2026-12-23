@@ -60,7 +60,7 @@ func isReadMethod(method string) bool {
 //	expired, read method, tier covers it → yes
 //	otherwise                      → no
 //
-// Note what does NOT change: a Community license has Expired == false, so it
+// Note what does NOT change: a Community license has no ExpiresAt, so it
 // never reaches the carve-out and is gated exactly as before. Same for a valid
 // Pro key, which is granted by Has on the second rule. The expired branch is the
 // entire blast radius.
@@ -71,14 +71,14 @@ func Allows(lic *License, method, feature string) bool {
 	if lic.Has(feature) {
 		return true
 	}
-	return lic.Expired && isReadMethod(method) && lic.HasReadOnly(feature)
+	return lic.IsExpired() && isReadMethod(method) && lic.HasReadOnly(feature)
 }
 
 // deny renders the 402 for a request Allows rejected. An expired key gets a
 // different body from an unlicensed one: the customer has paid before and needs
 // to be told that renewing restores writes and that the data is still there.
 func deny(c echo.Context, lic *License, feature string) error {
-	if lic != nil && lic.Expired {
+	if lic != nil && lic.IsExpired() {
 		return c.JSON(http.StatusPaymentRequired, map[string]string{
 			"error":   "license_expired",
 			"message": "Your Vakt Pro license has expired. Renew at https://vakt.norvikops.de to re-enable write access. Your data is still readable.",
@@ -134,7 +134,7 @@ func licenseToCache(l *License, community bool) licenseCache {
 		ExpiresAt: l.ExpiresAt,
 		Demo:      l.Demo,
 		Community: community,
-		Expired:   l.Expired,
+		Expired:   l.IsExpired(),
 	}
 }
 

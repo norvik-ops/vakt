@@ -116,11 +116,38 @@ type License struct {
 	// Empty on keys signed before this existed, and on CLI-issued keys.
 	RenewalToken string
 
-	// Expired is true when the license key has passed its ExpiresAt timestamp.
+	// Expired records that the key had already passed ExpiresAt when it was
+	// parsed (or forces the expired state, e.g. in tests). It is NOT the answer
+	// to "is this licence expired now" — read IsExpired for that. A key parsed
+	// before its expiry keeps Expired == false for the life of the process, and
+	// gating on the field alone let a running instance keep Pro past ExpiresAt
+	// until the next restart.
+	//
 	// Unlike a community license, an expired Pro license retains read
 	// access to Pro-module data (GET routes succeed); write operations return 402.
 	// This prevents data lock-out after subscription lapse.
 	Expired bool
+}
+
+// now is the clock every expiry decision reads. A variable so tests can move
+// time past ExpiresAt without sleeping; production never reassigns it.
+var now = time.Now
+
+// IsExpired reports whether the licence is expired at the moment of the call:
+// either it was already expired when parsed, or the clock has since passed
+// ExpiresAt. Deriving it at query time is what makes expiry take effect in a
+// running instance — the licence on Instance and in the Redis cache is the
+// value parsed at activation, not a fresh one per request.
+//
+// Community and demo licences carry no ExpiresAt and never expire.
+func (l *License) IsExpired() bool {
+	if l == nil {
+		return false
+	}
+	if l.Expired {
+		return true
+	}
+	return l.ExpiresAt != nil && now().After(*l.ExpiresAt)
 }
 
 // payload is the JSON structure embedded in a license key.
@@ -196,7 +223,7 @@ func Load(licenseKey string, isDemo bool) *License {
 		ev.Msg("license: key rejected — running as community")
 		return communityLicense()
 	}
-	if lic.Expired && lic.ExpiresAt != nil {
+	if lic.IsExpired() && lic.ExpiresAt != nil {
 		log.Warn().Str("reason", "license has expired").Str("tier", lic.Tier).
 			Time("expires_at", *lic.ExpiresAt).
 			Msg("license: key has expired — paid features are read-only")
@@ -254,7 +281,7 @@ func (l *License) Has(feature string) bool {
 	if l.Demo {
 		return true
 	}
-	if l.Expired {
+	if l.IsExpired() {
 		return false
 	}
 	for _, f := range l.Features {
@@ -288,7 +315,7 @@ func (l *License) HasReadOnly(feature string) bool {
 	if l.Has(feature) {
 		return true
 	}
-	if !l.Expired {
+	if !l.IsExpired() {
 		return false
 	}
 	if l.Tier != "pro" {
@@ -323,7 +350,7 @@ func (l *License) IsPro() bool {
 	if l == nil {
 		return false
 	}
-	if l.Expired {
+	if l.IsExpired() {
 		return false
 	}
 	return l.Demo || l.Tier == "pro"
@@ -393,7 +420,7 @@ func parse(key string) (*License, error) {
 	if p.Exp != nil {
 		t := time.Unix(*p.Exp, 0).UTC()
 		expiresAt = &t
-		if time.Now().After(t) {
+		if now().After(t) {
 			expired = true
 		}
 	}

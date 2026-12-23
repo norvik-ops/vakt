@@ -132,6 +132,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   bei Direkt-SAML weiter `saml_provision_failed`), statt ein zweites, aktives Konto anzulegen.
 
 ### Behoben
+- **Eine abgelaufene Pro-Lizenz wirkt sofort, nicht erst nach dem Neustart.** Vakt prüfte das
+  Ablaufdatum nur beim Einlesen des Schlüssels. Eine laufende Instanz behielt deshalb volle
+  Pro-Funktionen über das Ablaufdatum hinaus. Jetzt gilt ab dem Ablaufzeitpunkt, was auch für einen
+  beim Start abgelaufenen Schlüssel gilt: Pro-Daten bleiben lesbar, Schreiben antwortet `402`,
+  SSO ist gesperrt, `/license` meldet kein Pro mehr. Ein erneuerter Schlüssel hebt die Sperre auf.
 - **Das Audit-Paket der ISO-27001-Seite enthält die hochgeladenen Belegdateien.** Der Knopf
   „Audit-Paket exportieren (ZIP, alle Frameworks)“ unter *ISO 27001 Annex A* lädt jetzt dasselbe Paket wie die
   Framework-Übersicht. Vorher fehlten darin die Belege selbst, es lagen nur Textzettel bei. Das

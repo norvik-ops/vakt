@@ -104,16 +104,16 @@ func (i *Instance) Middleware() echo.MiddlewareFunc {
 //
 // It is a no-op when the instance already carries an UNEXPIRED Pro/Enterprise
 // licence or a demo licence: a configured, still-valid key wins over the
-// database. An expired env key does not win — IsPro() is false once Expired is
-// set (license.go:268-277), so the activated row replaces it.
+// database. An expired env key does not win — IsPro() is false once IsExpired()
+// is true, so the activated row replaces it.
 //
 // Two limits worth knowing before relying on this:
 //   - The query has no WHERE org_id: it takes the most recently activated key on
 //     the installation. On a Vakt install that is the customer's own key (one
 //     customer per server, CLAUDE.md:28); autorefresh.go:219 resolves the org the
 //     same way.
-//   - The loaded key is not checked for expiry either. parse() only sets
-//     Expired, so an expired row can become the instance licence, and Require()
+//   - The loaded key is not checked for expiry either. An expired row can
+//     become the instance licence, and Require()
 //     still lets read-only requests through for an expired Pro licence
 //     (middleware.go:34-37). The log line below reports the tier, not the expiry.
 //

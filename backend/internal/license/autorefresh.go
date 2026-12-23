@@ -128,7 +128,7 @@ func (r *AutoRefresher) due() bool {
 		// A perpetual key never needs renewing. Nothing to ask for.
 		return false
 	}
-	return time.Until(*lic.ExpiresAt) < renewWindow(lic)
+	return lic.ExpiresAt.Sub(now()) < renewWindow(lic)
 }
 
 // Start runs the refresh loop until ctx is cancelled.
