@@ -4,9 +4,13 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -114,4 +118,37 @@ func flipChar(b byte) string {
 		return "B"
 	}
 	return "A"
+}
+
+// Story sso-lauffaehig C-5 / G-20: the one-time marker fails closed. Without a
+// Redis client there is no "first use", so the ACS refuses instead of letting
+// a replay through.
+func TestConsumeSAMLRequestID_WithoutRedisFailsClosed(t *testing.T) {
+	err := consumeSAMLRequestID(context.Background(), nil, "id-abc")
+	assert.ErrorIs(t, err, errSAMLReplayStoreUnavailable)
+	assert.NotErrorIs(t, err, errSAMLRequestIDUsed)
+}
+
+// C-5 against a real Redis: first use wins, every further use is refused, and
+// the marker lives as long as the cookie.
+func TestConsumeSAMLRequestID_OnceOnly(t *testing.T) {
+	rdb := flowRedis(t)
+	id := "id-once-" + flowTag()
+	require.NoError(t, consumeSAMLRequestID(context.Background(), rdb, id))
+	assert.ErrorIs(t, consumeSAMLRequestID(context.Background(), rdb, id), errSAMLRequestIDUsed)
+	assert.ErrorIs(t, consumeSAMLRequestID(context.Background(), rdb, id), errSAMLRequestIDUsed)
+	assert.NoError(t, consumeSAMLRequestID(context.Background(), rdb, id+"-anders"), "eine andere ID ist frei")
+
+	sum := sha256.Sum256([]byte(id))
+	key := samlRequestUsedKeyPrefix + hex.EncodeToString(sum[:])
+	ttl, err := rdb.TTL(context.Background(), key).Result()
+	require.NoError(t, err)
+	assert.Greater(t, ttl, 9*time.Minute)
+	assert.LessOrEqual(t, ttl, 10*time.Minute)
+	_ = rdb.Del(context.Background(), key, samlRequestUsedKeyPrefix+hexSHA(id+"-anders"))
+}
+
+func hexSHA(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }

@@ -89,7 +89,10 @@ func Register(g *echo.Group, h *Handler, credentialLimiter echo.MiddlewareFunc, 
 	g.GET("/oidc/callback", h.OIDCCallback, mws(sso.Return, oidcGate, noDemo)...)
 
 	// SAML 2.0 SP — Pro feature (moved from CE in S105-4; ADR-0022 superseded)
-	// Direct SP (crewjam/saml) when org_saml_configs row exists; falls back to Casdoor proxy.
+	// initiate and acs are the direct SP (crewjam/saml, org_saml_configs) and
+	// browser routes: 302 everywhere (story Teil C). metadata still falls back to
+	// the Casdoor proxy without a direct config; the proxy login keeps its own
+	// route POST /saml/callback.
 	samlGate := features.RequireOrRedirect(features.FeatureSAMLAuth, ssoUnavailable)
 	g.GET("/saml/metadata", h.SAMLDirectMetadata, features.Require(features.FeatureSAMLAuth))
 	g.GET("/saml/initiate", h.SAMLInitiate, mws(sso.Init, samlGate, noDemo)...)

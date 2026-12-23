@@ -1,7 +1,7 @@
 import { useState, useEffect, type FormEvent } from 'react'
 import { useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { Spinner } from '../components/Spinner'
-import { Building2 } from 'lucide-react'
+import { Building2, KeyRound } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { apiFetch, ApiError, setSessionId, setCsrfToken } from '../api/client'
 import { useAuthStore } from '../shared/stores/auth'
@@ -111,7 +111,7 @@ export default function Login() {
   const setAuth = useAuthStore((s) => s.setAuth)
   const isDemo = useDemoMode()
   const [email, setEmail] = useState('')
-  const [ssoEnabled, setSsoEnabled] = useState(false)
+  const [ssoMethods, setSsoMethods] = useState<SSOMethodsResponse>({ oidc: false, saml: false })
   const [demoStarting, setDemoStarting] = useState<DemoRole['role'] | null>(null)
   const [demoError, setDemoError] = useState<DemoErrorKey | null>(null)
 
@@ -127,12 +127,12 @@ export default function Login() {
     document.title = isDemo ? 'Vakt Demo' : 'Vakt'
   }, [isDemo])
 
-  // story sso-lauffaehig G-1/G-2: the button follows GET /auth/sso/methods,
+  // story sso-lauffaehig G-1/G-2/C-11: the buttons follow GET /auth/sso/methods,
   // which already accounts for licence, demo mode and configuration. Community
-  // gets oidc=false, so it never sees a button that would end in an error.
+  // gets both false, so it never sees a button that would end in an error.
   useEffect(() => {
     apiFetch<SSOMethodsResponse>('/auth/sso/methods')
-      .then((data) => { setSsoEnabled(data.oidc) })
+      .then((data) => { setSsoMethods({ oidc: data.oidc, saml: data.saml }) })
       .catch(() => { /* no answer: the button stays hidden */ })
   }, [])
 
@@ -352,7 +352,7 @@ export default function Login() {
             </form>
             )}
 
-            {!mfaToken && ssoEnabled && (
+            {!mfaToken && (ssoMethods.oidc || ssoMethods.saml) && (
               <>
                 <div className="relative my-4">
                   <div className="absolute inset-0 flex items-center">
@@ -362,16 +362,31 @@ export default function Login() {
                     <span className="bg-card px-2 text-secondary">{t('auth.orSeparator')}</span>
                   </div>
                 </div>
-                {/* S121-F1 (F2-UI): /auth/sso is not a route — the OIDC entry point
-                    is the backend redirect endpoint GET /api/v1/auth/oidc/initiate. */}
-                <a
-                  href="/api/v1/auth/oidc/initiate"
-                  className="flex items-center justify-center gap-2 w-full rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-primary hover:bg-muted transition-colors"
-                >
-                  {/* WCAG 1.1.1: icon is decorative, link text names the element */}
-                  <Building2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  {t('auth.ssoButton')}
-                </a>
+                <div className="space-y-2">
+                  {/* S121-F1 (F2-UI): /auth/sso is not a route — the OIDC entry point
+                      is the backend redirect endpoint GET /api/v1/auth/oidc/initiate. */}
+                  {ssoMethods.oidc && (
+                    <a
+                      href="/api/v1/auth/oidc/initiate"
+                      className="flex items-center justify-center gap-2 w-full rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-primary hover:bg-muted transition-colors"
+                    >
+                      {/* WCAG 1.1.1: icon is decorative, link text names the element */}
+                      <Building2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      {t('auth.ssoButton')}
+                    </a>
+                  )}
+                  {/* story sso-lauffaehig C-1/C-2: a plain link, so the browser
+                      follows the backend's 302 to the IdP. */}
+                  {ssoMethods.saml && (
+                    <a
+                      href="/api/v1/auth/saml/initiate"
+                      className="flex items-center justify-center gap-2 w-full rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-primary hover:bg-muted transition-colors"
+                    >
+                      <KeyRound className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      {t('auth.samlButton')}
+                    </a>
+                  )}
+                </div>
               </>
             )}
           </CardContent>

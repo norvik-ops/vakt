@@ -2160,6 +2160,7 @@
     "emailPlaceholder": "admin@exemple.com",
     "passwordLabel": "Mot de passe",
     "ssoButton": "Se connecter avec SSO",
+    "samlButton": "Se connecter avec SAML",
     "ssoCompleting": "Finalisation de la connexion …",
     "ssoError": {
       "sso_rate_limited": "Trop de tentatives de connexion. Veuillez patienter une minute puis réessayer.",

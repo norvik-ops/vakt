@@ -5,11 +5,12 @@
 
 > **Hinweis (2026-12-22): Grenzen des Anmelde-Wegs im Browser.** Diese Seite beschreibt, was der
 > Code heute tut:
-> - **SAML:** Die Anmeldeseite zeigt keinen SAML-Button. Ein vom IdP gestarteter Login (Kachel im
->   IdP-Portal) wird abgelehnt (`saml_assertion_invalid`), weil Vakt nur Antworten auf eine selbst
->   gestartete Anfrage annimmt. Der Einstieg `GET /api/v1/auth/saml/initiate` gibt JSON zurück,
->   keine Weiterleitung. Einen Anmelde-Weg per Klick gibt es damit derzeit nicht. Ohne Lizenz
->   leiten `saml/initiate` und `saml/acs` auf `/login?error=sso_unavailable` (früher 402).
+> - **SAML:** Hinweis (2026-12-23): Die Anmeldeseite zeigt „Mit SAML anmelden“, sobald Direkt-SAML
+>   aktiv und ladbar ist (Abschnitt 1.5). Der Weg ist ein reiner Browserweg mit Weiterleitungen,
+>   ohne JSON. **SAML braucht HTTPS** (Abschnitt 1.0). Ein vom IdP gestarteter Login (Kachel im
+>   IdP-Portal) wird weiter abgelehnt (`saml_assertion_invalid`), weil Vakt nur Antworten auf eine
+>   selbst gestartete Anfrage annimmt. Ohne Lizenz leiten `saml/initiate` und `saml/acs` auf
+>   `/login?error=sso_unavailable`.
 > - **OIDC/Casdoor:** Der Browserweg ist vollständig (Abschnitt 1b). Ein automatischer Test
 >   klickt ihn bei jeder Änderung am SSO-Code gegen einen echten Casdoor (v4.38.0) durch:
 >   Chromium, frische Instanz. Das Cookie-Verhalten nach der Rückkehr vom IdP ist zusätzlich
@@ -37,7 +38,31 @@
 ## 1. SAML 2.0 — Single Sign-On
 
 Vakt agiert als **Service Provider (SP)** und validiert Assertions direkt — kein Casdoor-Sidecar nötig.  
-Unterstützte IdPs: Azure Entra ID (Microsoft 365), Okta, OneLogin, Google Workspace.
+Unterstützte IdPs: Azure Entra ID (Microsoft 365), Okta, OneLogin, Google Workspace, Casdoor.
+
+### 1.0 Voraussetzungen
+
+- **HTTPS ist Pflicht.** Vakt bindet die Antwort des IdP an ein Cookie (`saml_req_id`). Der IdP
+  schickt den Browser per `POST` von seiner Domain zurück; dafür muss das Cookie `SameSite=None`
+  sein, und Browser nehmen ein solches Cookie nur mit `Secure` an. Vakt setzt `Secure` deshalb
+  immer. Über reines HTTP (außer `localhost`) verwirft der Browser das Cookie, und der Login endet
+  mit `saml_assertion_invalid`.
+- **Genau eine Audience.** Die Antwort des IdP muss als Audience die **SP Entity ID** aus Vakt
+  tragen, und nur diese. Vakt liest je Audience-Block nur einen Eintrag (der letzte gewinnt).
+  Ein IdP, der mehrere Audiences in einen Block schreibt, wird deshalb abgelehnt
+  (`saml_assertion_invalid`), sobald die Entity ID nicht der letzte Eintrag ist.
+- **Persistente NameID nötig.** Vakt bindet ein Konto an die NameID der Antwort. Eine NameID, die
+  sich bei jedem Login ändert (Format `transient`), führt ab dem zweiten Login zu
+  `saml_provision_failed`. Vakt fragt das Format `unspecified` an; der IdP muss eine stabile
+  Kennung senden. **Empfohlen: `persistent`** (eine feste, vom IdP vergebene Kennung). E-Mail oder
+  Benutzername als NameID nur, wenn Nutzer dieses Feld im IdP nicht selbst ändern können — sonst
+  kann ein Nutzer seine NameID auf die eines anderen setzen. Entra ID, Okta, Keycloak und Casdoor
+  senden in der Standardeinstellung eine stabile Kennung, bei AD FS die Claim-Regel prüfen.
+- **Bindung an Direkt-SAML.** Ein Konto, das an Direkt-SAML gebunden ist, übernimmt ein OIDC- oder
+  Casdoor-Proxy-Login nicht per E-Mail (Schutz vor Kontoübernahme). Ein Werkzeug, das diese
+  Bindung löst, gibt es derzeit nicht; wer von Direkt-SAML zu OIDC wechselt, braucht dafür Hilfe
+  vom Betreiber (Backlog).
+- **Lizenz** mit SAML (Pro), kein Demo-Modus.
 
 ### 1.1 AzureAD / Microsoft Entra ID
 
@@ -50,8 +75,8 @@ Unterstützte IdPs: Azure Entra ID (Microsoft 365), Okta, OneLogin, Google Works
    - **Basic SAML Configuration:**
      - Identifier (Entity ID): `https://DEINE-DOMAIN/saml`
      - Reply URL (ACS URL): `https://DEINE-DOMAIN/api/v1/auth/saml/acs`
-     - Sign on URL: leer lassen. `…/api/v1/auth/saml/initiate` eignet sich nicht, weil es JSON
-       zurückgibt statt weiterzuleiten (siehe 1.5).
+     - Sign on URL: `https://DEINE-DOMAIN/api/v1/auth/saml/initiate` (optional; leitet auf den
+       IdP weiter, siehe 1.5).
 
 3. **IdP Metadata herunterladen**
    - Abschnitt *SAML Certificates* → **Federation Metadata XML** herunterladen
@@ -68,13 +93,17 @@ Unterstützte IdPs: Azure Entra ID (Microsoft 365), Okta, OneLogin, Google Works
 
 6. **Test** — Nutzer über Azure-App zuweisen, dann Login testen
 
-> **Attribute Mapping:** Vakt liest die E-Mail aus `email` oder dem Claim
-> `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress` und den Namen aus
-> `displayName` oder dem Claim `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/givenname`.
+> **Attribute Mapping:** Vakt liest die E-Mail aus `email`, `mail`, dem Claim
+> `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress` oder der OID
+> `urn:oid:0.9.2342.19200300.100.1.3`, ohne Rücksicht auf Groß- und Kleinschreibung (Casdoor
+> sendet `Email`). Es zählt nur der Attribut-Name, nicht der `FriendlyName`. Tragen mehrere dieser
+> Attribute verschiedene Werte, lehnt Vakt den Login ab (`saml_assertion_invalid`), statt einen
+> auszuwählen. Den Namen liest Vakt aus `displayName` oder dem Claim
+> `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/givenname`.
 > Azure sendet `emailaddress` und `givenname` standardmäßig.
 
-> **Pflicht: E-Mail-Attribut.** Der IdP muss die E-Mail als Attribut `email` (oder als Claim
-> `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress`) senden. Fehlt es, lehnt
+> **Pflicht: E-Mail-Attribut.** Der IdP muss die E-Mail in einem der oben genannten Attribute
+> senden. Fehlt es, lehnt
 > Vakt den Login mit `saml_missing_email` ab. Die NameID wird seit 2026-11-09 nicht mehr als
 > E-Mail verwendet (GO-2026-6909: die SAML-Bibliothek prüft ihren Namespace nicht).
 >
@@ -138,19 +167,43 @@ Unterstützte IdPs: Azure Entra ID (Microsoft 365), Okta, OneLogin, Google Works
 
 ---
 
-### 1.5 SP-initiierter Login (deep link)
+### 1.5 Anmelden mit „Mit SAML anmelden“
 
-Der SP-initiierte Einstieg ist:
+Hinweis (2026-12-23): Seit diesem Release ist SAML ein Browserweg mit Knopf auf der Anmeldeseite.
+
+Die Anmeldeseite zeigt den Knopf, wenn Direkt-SAML gespeichert, **aktiv** und ladbar ist
+(SP-Schlüssel entschlüsselbar, IdP-Metadaten lesbar) und die Lizenz SAML enthält. Der Knopf
+verlinkt auf den Einstieg:
 ```
 GET /api/v1/auth/saml/initiate
 ```
-Er braucht kein Token; Vakt nimmt die Organisation der Instanz. Die Antwort ist JSON
-`{ "redirect_url": "https://idp.example.com/...?SAMLRequest=..." }` und setzt ein kurzlebiges
-Cookie, an das Vakt die Antwort des IdP bindet. Wer `redirect_url` im selben Browser öffnet,
-wird nach der Anmeldung beim IdP an die ACS-URL zurückgeleitet und angemeldet.
+Der Ablauf:
 
-Stand v0.46.22 ruft die Anmeldeseite diesen Einstieg nicht auf, und vom IdP gestartete Logins
-ohne vorherige Anfrage lehnt Vakt ab (siehe Hinweis oben).
+1. Der Einstieg leitet mit `302` zum IdP weiter und setzt ein kurzlebiges Cookie `saml_req_id`
+   (10 Minuten), an das Vakt die Antwort bindet.
+2. Nach der Anmeldung schickt der IdP den Browser per `POST` an die ACS-URL zurück.
+3. Vakt prüft das Cookie, verbraucht die Anfrage einmalig (Redis), prüft Signatur, Audience und
+   `InResponseTo`, setzt die Sitzungs-Cookies und leitet auf `/auth/sso-complete` weiter.
+
+Dieselbe Antwort ein zweites Mal wird abgelehnt (`saml_assertion_invalid`), auch mit dem
+Original-Cookie. Ist Redis nicht erreichbar, lehnt die ACS ab (`sso_unavailable`). Vom IdP
+gestartete Logins ohne vorherige Anfrage lehnt Vakt ab (ADR-0036). Jeder Fehler ist eine
+Weiterleitung auf `/login?error=<code>` (Tabelle 1.9). SAML-Sitzungen gelten wie OIDC als
+MFA-geprüft (`mfa = true`): die Zwei-Faktor-Prüfung liegt beim IdP.
+
+Brechende Änderung: Der Einstieg gab früher JSON `{redirect_url}` zurück, die ACS JSON mit
+Tokens. Die ACS fällt ohne Direkt-SAML-Konfiguration auch nicht mehr auf den Casdoor-Proxy
+zurück; der Casdoor-Proxy behält seine eigene Route `POST /api/v1/auth/saml/callback`.
+
+### 1.5a Casdoor als SAML-IdP
+
+1. In Casdoor eine eigene Anwendung für SAML anlegen (nicht die OIDC-Anwendung mitbenutzen) und
+   ihr ein Zertifikat zuweisen.
+2. Unter **Redirect URLs** **genau eine** URL eintragen: die **SP Entity ID** aus Vakt. Casdoor
+   schreibt jede Redirect-URL zusätzlich als Audience in die Antwort; mit mehr als einer lehnt
+   Vakt ab (1.0). Die ACS-URL muss auf demselben Host und Schema liegen.
+3. Metadaten: `https://CASDOOR/api/saml/metadata?application=admin/<anwendung>` — in Vakt
+   einfügen. Die Standard-Attribute (`Email`, `DisplayName`) passen ohne Anpassung.
 
 ---
 
@@ -198,10 +251,14 @@ SAML-ACS-Fehler werden als Browser-Redirects zurückgegeben:
 
 | Error-Param | Ursache |
 |-------------|---------|
-| `saml_assertion_invalid` | Assertion abgelaufen oder Signatur ungültig |
+| `saml_assertion_invalid` | Signatur ungültig, Assertion abgelaufen, fremde Audience, `InResponseTo` passt nicht, Antwort schon verbraucht, mehrere E-Mail-Attribute mit verschiedenen Werten, oder kein bzw. manipuliertes Cookie `saml_req_id` (vom IdP gestartet, anderer Browser, HTTP statt HTTPS) |
 | `saml_missing_email` | IdP hat kein E-Mail-Attribut übermittelt (die NameID zählt nicht als E-Mail) |
 | `saml_user_not_provisioned` | JIT deaktiviert, Nutzer nicht in Vakt vorhanden |
-| `saml_provision_failed` | Interner Fehler beim Anlegen, oder NameID/E-Mail gehört einem Konto einer anderen Organisation |
+| `saml_provision_failed` | Interner Fehler beim Anlegen, NameID/E-Mail gehört einem Konto einer anderen Organisation, oder das Konto mit dieser E-Mail ist schon an eine andere NameID dieses IdP gebunden |
+| `sso_cancelled` | Der IdP hat die Anmeldung abgelehnt oder der Nutzer hat abgebrochen (Status ungleich `Success`, an die Anfrage gebunden) |
+| `sso_account_inactive` | Das Vakt-Konto ist deaktiviert |
+| `sso_unavailable` | Keine Lizenz mit SAML, Demo-Modus, SAML nicht konfiguriert, nicht aktiv oder nicht ladbar, oder Redis nicht erreichbar |
+| `sso_rate_limited` | Mehr als 60 Aufrufe je Minute und IP |
 
 ---
 
@@ -413,7 +470,9 @@ SAML-Logins landen in der Anmelde-Historie (`login_history`), nicht im Audit-Log
 - `source: "saml_direct"`
 - `result: "ok"` oder `"provision_failed"`
 
-Abgelehnte Assertions (`saml_assertion_invalid`) werden nur im Server-Log vermerkt.
+Abgelehnte Assertions (`saml_assertion_invalid`) werden nur im Server-Log vermerkt. Wird ein Konto
+von einem anderen Anbieter auf Direkt-SAML umgebunden, schreibt Vakt `sso_identity_relinked` ins
+Audit-Log.
 SCIM-Operationen schreiben derzeit keinen eigenen Audit-Log-Eintrag.
 
 ---

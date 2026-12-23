@@ -2160,6 +2160,7 @@
     "emailPlaceholder": "admin@voorbeeld.nl",
     "passwordLabel": "Wachtwoord",
     "ssoButton": "Inloggen met SSO",
+    "samlButton": "Inloggen met SAML",
     "ssoCompleting": "Aanmelding wordt afgerond …",
     "ssoError": {
       "sso_rate_limited": "Te veel aanmeldpogingen. Wacht een minuut en probeer het opnieuw.",

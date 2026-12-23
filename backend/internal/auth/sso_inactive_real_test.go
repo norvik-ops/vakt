@@ -238,13 +238,12 @@ func TestSSOInactive_DirectSAML(t *testing.T) {
 			email := "direct-inactive-" + tag + "@example.com"
 			userID := seedSSOAccount(t, pool, orgID, email, directSAMLSubject(orgID, nameID), providerSAMLDirect, st.active, st.member)
 
-			code, loc, got := runSAMLLogin(t, pool, orgID, samlAssertion(nameID, email))
-			require.NotEqual(t, http.StatusInternalServerError, code)
+			ok, loc, got := runSAMLLogin(t, pool, orgID, samlAssertion(nameID, email))
 			if st.wantOK {
-				require.Equal(t, http.StatusOK, code, "Redirect %s", loc)
+				require.True(t, ok, "Redirect %s", loc)
 				require.Equal(t, userID, got)
 			} else {
-				require.Equal(t, http.StatusFound, code)
+				require.False(t, ok)
 				require.Equal(t, "/login?error="+st.directCode, loc)
 				require.Equal(t, 0, sessionCount(t, pool, userID), "abgelehnter Direkt-SAML-Login hat eine Sitzung angelegt")
 			}

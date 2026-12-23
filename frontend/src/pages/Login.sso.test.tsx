@@ -106,6 +106,53 @@ describe('Login — SSO button from /auth/sso/methods', () => {
     renderLogin()
     await waitFor(() => { expect(askedMethods(server)).toBe(true); })
     expect(screen.queryByRole('link', { name: 'Mit SSO anmelden' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Mit SAML anmelden' })).toBeNull()
+  })
+})
+
+/**
+ * Story sso-lauffaehig, step 4 (Teil C), C-1/C-11: the SAML button follows
+ * sso/methods.saml and links to the backend entry, which answers 302 to the IdP.
+ */
+describe('Login — SAML button from /auth/sso/methods', () => {
+  let server: ApiServerHandle
+
+  afterEach(() => {
+    server.restore()
+    vi.unstubAllGlobals()
+  })
+
+  it('shows only the SAML button when saml is true and oidc false', async () => {
+    server = mockApiServer({ 'GET /auth/sso/methods': { body: { oidc: false, saml: true } } })
+    renderLogin()
+    const link = await screen.findByRole('link', { name: 'Mit SAML anmelden' })
+    expect(link.getAttribute('href')).toBe('/api/v1/auth/saml/initiate')
+    expect(screen.queryByRole('link', { name: 'Mit SSO anmelden' })).toBeNull()
+    expect(screen.getByText('oder')).toBeTruthy()
+  })
+
+  it('shows both buttons when both ways are available', async () => {
+    server = mockApiServer({ 'GET /auth/sso/methods': { body: { oidc: true, saml: true } } })
+    renderLogin()
+    expect((await screen.findByRole('link', { name: 'Mit SAML anmelden' })).getAttribute('href'))
+      .toBe('/api/v1/auth/saml/initiate')
+    expect(screen.getByRole('link', { name: 'Mit SSO anmelden' }).getAttribute('href'))
+      .toBe('/api/v1/auth/oidc/initiate')
+  })
+
+  it('shows no SAML button when saml is false (C-11)', async () => {
+    server = mockApiServer({ 'GET /auth/sso/methods': { body: { oidc: true, saml: false } } })
+    renderLogin()
+    await screen.findByRole('link', { name: 'Mit SSO anmelden' })
+    expect(screen.queryByRole('link', { name: 'Mit SAML anmelden' })).toBeNull()
+  })
+
+  it('shows neither button nor separator when both are false', async () => {
+    server = mockApiServer({ 'GET /auth/sso/methods': { body: { oidc: false, saml: false } } })
+    renderLogin()
+    await waitFor(() => { expect(askedMethods(server)).toBe(true); })
+    expect(screen.queryByRole('link', { name: 'Mit SAML anmelden' })).toBeNull()
+    expect(screen.queryByText('oder')).toBeNull()
   })
 })
 
@@ -183,7 +230,7 @@ describe('Login — every error code is translated in de, en, fr and nl', () => 
 
   it.each(Object.keys(locales))('%s has a non-empty text for every key', (lang) => {
     const tree = locales[lang as keyof typeof locales]
-    for (const key of [...Object.values(LOGIN_ERROR_KEYS), 'auth.ssoCompleting']) {
+    for (const key of [...Object.values(LOGIN_ERROR_KEYS), 'auth.ssoCompleting', 'auth.ssoButton', 'auth.samlButton']) {
       const value = lookup(tree, key)
       expect(typeof value === 'string' && value.length > 0, `${lang}: ${key}`).toBe(true)
     }

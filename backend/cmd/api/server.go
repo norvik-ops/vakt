@@ -92,7 +92,7 @@ func healthHandler(c echo.Context, cfg *config.Config, db *pgxpool.Pool, rdb *re
 	// to also read org_oidc_configs, which the login never read — the button
 	// then ended in 501 (R1-KW-188).
 	lic, _ := c.Get("license").(*license.License)
-	ssoEnabled := auth.ResolveSSOMethods(cfg, lic).Any()
+	ssoEnabled := auth.ResolveSSOMethods(c.Request().Context(), cfg, lic, db).Any()
 	resp := healthResponse{
 		Status:     "ok",
 		Version:    cfg.Version,

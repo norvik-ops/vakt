@@ -6,10 +6,10 @@ package auth_test
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -52,21 +52,25 @@ func TestSAMLInitiate_reachesTheOrgSAMLConfig(t *testing.T) {
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/auth/saml/initiate", nil))
 
-	require.Equal(t, http.StatusOK, rec.Code,
+	// Story sso-lauffaehig C-2: the entry is a browser redirect, no JSON.
+	require.Equal(t, http.StatusFound, rec.Code,
 		"the direct SAML SP path is unreachable: %s", rec.Body.String())
-
-	var body map[string]string
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	assert.Contains(t, body["redirect_url"], "https://idp.example.test/sso",
-		"the AuthnRequest must be addressed to the IdP from the org's own SAML config")
+	assert.True(t, strings.HasPrefix(rec.Header().Get("Location"), "https://idp.example.test/sso?SAMLRequest="),
+		"the AuthnRequest must be addressed to the IdP from the org's own SAML config: %s", rec.Header().Get("Location"))
 
 	// The replay binding from ADR-0036 has to come with it: the request ID is
 	// signed into a single-use cookie and matched against InResponseTo in the ACS.
+	// C-4: Secure always, even on plain HTTP — SameSite=None without Secure is
+	// dropped by the browser.
 	var found bool
 	for _, ck := range rec.Result().Cookies() {
 		if ck.Name == "saml_req_id" {
 			found = true
 			assert.True(t, ck.HttpOnly)
+			assert.True(t, ck.Secure, "C-4: saml_req_id must carry Secure")
+			assert.Equal(t, http.SameSiteNoneMode, ck.SameSite)
+			assert.Equal(t, "/api/v1/auth/saml", ck.Path)
+			assert.Equal(t, 600, ck.MaxAge)
 		}
 	}
 	assert.True(t, found, "no saml_req_id cookie — the ACS would accept any signed assertion (ADR-0036)")

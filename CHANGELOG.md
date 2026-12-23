@@ -6,6 +6,48 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Breaking
+- **SAML: Einstieg und ACS sind Browser-Weiterleitungen, kein JSON mehr.**
+  `GET /api/v1/auth/saml/initiate` antwortet mit `302` zum IdP statt mit JSON `{redirect_url}`.
+  `POST /api/v1/auth/saml/acs` setzt die Sitzungs-Cookies und leitet auf `/auth/sso-complete`
+  weiter, statt Tokens als JSON zurückzugeben; sie nimmt nur noch das Formular des IdP an
+  (`SAMLResponse`), keinen JSON-Body. Ohne Direkt-SAML-Konfiguration fällt die ACS nicht mehr auf
+  den Casdoor-Proxy zurück (`sso_unavailable`); der Proxy behält seine Route
+  `POST /api/v1/auth/saml/callback`. Jeder Fehler ist eine Weiterleitung auf `/login?error=<code>`.
+- **SAML braucht HTTPS.** Das Cookie `saml_req_id` trägt immer `Secure`; über reines HTTP
+  (außer `localhost`) scheitert der Login mit `saml_assertion_invalid`.
+- **SAML braucht eine stabile NameID.** Vakt fragt das NameID-Format `unspecified` an statt bisher
+  `transient`. Der IdP muss eine Kennung senden, die sich zwischen Logins nicht ändert; sonst lehnt
+  Vakt ab dem zweiten Login ab (`saml_provision_failed`). Hinweise in `docs/UPGRADE.md`.
+
+### Hinzugefügt
+- **Anmelden mit SAML per Knopf.** Die Anmeldeseite zeigt „Mit SAML anmelden“, sobald Direkt-SAML
+  aktiv und ladbar ist und die Lizenz SAML enthält (`/auth/sso/methods.saml`). Ein Klick führt
+  zum IdP und zurück ins Dashboard.
+- **Abbruch beim IdP wird erkannt.** Lehnt der IdP eine an die Anfrage gebundene Anmeldung ab,
+  zeigt die Anmeldeseite „abgebrochen“ (`sso_cancelled`) statt „ungültig“.
+- **E-Mail-Attribut tolerant.** Vakt erkennt `email`, `mail`, den xmlsoap-Claim `emailaddress` und
+  die OID `urn:oid:0.9.2342.19200300.100.1.3` ohne Rücksicht auf Groß- und Kleinschreibung; Casdoor
+  funktioniert mit seinen Standard-Attributen.
+
+### Sicherheit
+- **Eine SAML-Antwort meldet genau einmal an.** Die ACS verbraucht die Anfrage-ID atomar in Redis,
+  bevor sie die Antwort prüft. Eine wiederholte oder gleichzeitig doppelt gesendete Antwort wird
+  abgelehnt, auch mit dem Original-Cookie. Ohne Redis lehnt die ACS ab (`sso_unavailable`).
+  Ergänzung zu ADR-0036.
+- **Kein Kontowechsel über eine zweite SAML-Identität.** Ist ein Konto schon an eine NameID des
+  Direkt-SAML-IdP gebunden, meldet eine andere NameID mit derselben E-Mail nicht an
+  (`saml_provision_failed`). Wechselt ein Konto von einem anderen Anbieter zu Direkt-SAML, steht
+  das als `sso_identity_relinked` im Audit-Log, wie bei OIDC. Dieselbe Regel gilt jetzt für jeden
+  Anbieter, auch für den Casdoor-SAML-Proxy: Er findet Konten per Subject nur noch beim selben
+  Anbieter, und weder er noch ein OIDC-Login übernimmt ein Konto, das an Direkt-SAML gebunden ist.
+  Ein Werkzeug, das diese Bindung löst, gibt es noch nicht (Backlog); ein Wechsel von Direkt-SAML
+  zu OIDC braucht bis dahin Hilfe vom Betreiber.
+- **E-Mail aus SAML eindeutig.** Nur der Attribut-Name zählt, nicht der `FriendlyName`; tragen
+  mehrere E-Mail-Attribute verschiedene Werte, wird der Login abgelehnt (`saml_assertion_invalid`).
+- **Lizenz auf dem Rückweg geprüft.** Läuft die Lizenz zwischen Einstieg und Rückweg ab, wird die
+  SAML-Antwort nicht verarbeitet (`sso_unavailable`).
+
 ### Behoben
 - **Das Audit-Paket der ISO-27001-Seite enthält die hochgeladenen Belegdateien.** Der Knopf
   „Audit-Paket exportieren (ZIP, alle Frameworks)“ unter *ISO 27001 Annex A* lädt jetzt dasselbe Paket wie die

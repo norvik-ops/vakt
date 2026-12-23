@@ -5,7 +5,6 @@ package auth
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -105,9 +104,12 @@ func samlAssertion(nameID, email string) *saml.Assertion {
 	return a
 }
 
-// runSAMLLogin schließt einen Direct-SAML-Login für orgID ab und gibt Status
-// und (bei 200) die angemeldete Nutzer-ID zurück. Ein Panic wird zum Testfehler.
-func runSAMLLogin(t *testing.T, pool *pgxpool.Pool, orgID string, a *saml.Assertion) (code int, location, userID string) {
+// runSAMLLogin schließt einen Direct-SAML-Login für orgID ab. ok meldet, ob er
+// angemeldet hat; dann steht die Nutzer-ID im access_token-Cookie. Seit Teil C
+// (story sso-lauffaehig C-3) antwortet die ACS immer mit 302: bei Erfolg mit
+// Cookies auf /auth/sso-complete, sonst auf /login?error=… ohne Cookie. Jede
+// andere Antwort (JSON, 500) und ein Panic werden zum Testfehler.
+func runSAMLLogin(t *testing.T, pool *pgxpool.Pool, orgID string, a *saml.Assertion) (ok bool, location, userID string) {
 	t.Helper()
 	svc := NewService(pool, nil, mustInternalKey(t))
 	h := NewHandler(svc, &config.Config{})
@@ -125,18 +127,17 @@ func runSAMLLogin(t *testing.T, pool *pgxpool.Pool, orgID string, a *saml.Assert
 		require.NoError(t, h.completeSAMLLogin(c, orgID, true, a))
 	}()
 
-	if rec.Code == http.StatusOK {
-		var resp AuthResponse
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-		// resp.User ist auf diesem Weg leer; wer angemeldet ist, steht in der
-		// Session-Zeile, die der Token-Ausgabe gehört.
-		require.NotEmpty(t, resp.SessionID, "Login 200 ohne Session — Nutzer nicht bestimmbar")
-		// orgid-lint: global — Testabfrage, per Primärschlüssel auf die eben ausgegebene Session eingegrenzt.
-		require.NoError(t, pool.QueryRow(context.Background(),
-			`SELECT user_id::text FROM refresh_sessions WHERE id = $1::uuid`, resp.SessionID,
-		).Scan(&userID))
+	require.Equal(t, http.StatusFound, rec.Code, "ACS-Antwort ist keine Weiterleitung: %s", rec.Body.String())
+	location = rec.Header().Get("Location")
+	access := cookieNamed(rec, "access_token")
+	if location != SSOCompletePath {
+		require.Nil(t, access, "abgelehnter Login (%s) setzt ein access_token-Cookie", location)
+		return false, location, ""
 	}
-	return rec.Code, rec.Header().Get("Location"), userID
+	require.NotNil(t, access, "Weiterleitung auf %s ohne access_token-Cookie", SSOCompletePath)
+	claims, err := ParseAccessToken(mustInternalKey(t), access.Value)
+	require.NoError(t, err)
+	return true, location, claims.UserID
 }
 
 func mustInternalKey(t *testing.T) SymmetricKey {
@@ -158,13 +159,13 @@ func TestDirectSAML_NameIDOfForeignAccountDoesNotLogIn(t *testing.T) {
 
 			attackerEmail := "attacker-" + tag + "@b.example"
 			dropUserByEmail(t, pool, attackerEmail)
-			code, _, got := runSAMLLogin(t, pool, orgB, samlAssertion(victimSub, attackerEmail))
+			ok, _, got := runSAMLLogin(t, pool, orgB, samlAssertion(victimSub, attackerEmail))
 
 			require.NotEqual(t, victim, got,
-				"IdP von Org B hat per NameID das Konto aus Org A übernommen (status %d)", code)
+				"IdP von Org B hat per NameID das Konto aus Org A übernommen (angemeldet: %v)", ok)
 			// Ein eigenes, getrenntes Konto in Org B ist richtig (H1: kein Aussperren);
 			// das Konto aus Org A bleibt unberührt.
-			require.Equal(t, http.StatusOK, code)
+			require.True(t, ok)
 			var subj, prov string
 			require.NoError(t, pool.QueryRow(context.Background(),
 				`SELECT oidc_subject, oidc_provider FROM users WHERE id = $1::uuid`, victim,
@@ -183,10 +184,10 @@ func TestDirectSAML_EmailOfForeignOrgAccountDoesNotLogIn(t *testing.T) {
 	victimEmail := "victim-mail-" + tag + "@a.example"
 	victim := seedSSOUser(t, pool, orgA, victimEmail, "victim-mail-sub-"+tag, "keycloak")
 
-	code, _, got := runSAMLLogin(t, pool, orgB, samlAssertion("fresh-nameid-"+tag, victimEmail))
+	ok, _, got := runSAMLLogin(t, pool, orgB, samlAssertion("fresh-nameid-"+tag, victimEmail))
 	require.NotEqual(t, victim, got,
-		"IdP von Org B hat per E-Mail-Attribut das Konto aus Org A übernommen (status %d)", code)
-	require.Equal(t, http.StatusFound, code, "Login mit der E-Mail eines fremden Org-Kontos muss abgelehnt werden")
+		"IdP von Org B hat per E-Mail-Attribut das Konto aus Org A übernommen (angemeldet: %v)", ok)
+	require.False(t, ok, "Login mit der E-Mail eines fremden Org-Kontos muss abgelehnt werden")
 }
 
 // Gegenprobe: Ohne sie bliebe eine Implementierung grün, die jeden SAML-Login
@@ -198,8 +199,8 @@ func TestDirectSAML_OwnOrgAccountStillLogsIn(t *testing.T) {
 	sub := "own-sub-" + tag
 	own := seedSSOUser(t, pool, orgB, "own-"+tag+"@b.example", sub, "saml")
 
-	code, loc, got := runSAMLLogin(t, pool, orgB, samlAssertion(sub, "own-"+tag+"@b.example"))
-	require.Equal(t, http.StatusOK, code, "Redirect: %s", loc)
+	ok, loc, got := runSAMLLogin(t, pool, orgB, samlAssertion(sub, "own-"+tag+"@b.example"))
+	require.True(t, ok, "Redirect: %s", loc)
 	require.Equal(t, own, got)
 }
 
@@ -210,8 +211,8 @@ func TestDirectSAML_MissingSubjectDoesNotPanic(t *testing.T) {
 	email := "nosubject-" + tag + "@b.example"
 	dropUserByEmail(t, pool, email)
 
-	code, loc, _ := runSAMLLogin(t, pool, orgB, samlAssertion("", email))
-	require.Equal(t, http.StatusFound, code)
+	ok, loc, _ := runSAMLLogin(t, pool, orgB, samlAssertion("", email))
+	require.False(t, ok)
 	require.Equal(t, "/login?error=saml_assertion_invalid", loc)
 }
 
@@ -229,11 +230,11 @@ func TestDirectSAML_ForeignOrgCannotLockOutSubject(t *testing.T) {
 	dropUserByEmail(t, pool, bEmail)
 	dropUserByEmail(t, pool, aEmail)
 
-	code, loc, squatter := runSAMLLogin(t, pool, orgB, samlAssertion(nameID, bEmail))
-	require.Equal(t, http.StatusOK, code, "Org B legt ihr eigenes Konto an (Redirect %s)", loc)
+	ok, loc, squatter := runSAMLLogin(t, pool, orgB, samlAssertion(nameID, bEmail))
+	require.True(t, ok, "Org B legt ihr eigenes Konto an (Redirect %s)", loc)
 
-	code, loc, legit := runSAMLLogin(t, pool, orgA, samlAssertion(nameID, aEmail))
-	require.Equal(t, http.StatusOK, code, "Nutzer von Org A ist ausgesperrt (Redirect %s)", loc)
+	ok, loc, legit := runSAMLLogin(t, pool, orgA, samlAssertion(nameID, aEmail))
+	require.True(t, ok, "Nutzer von Org A ist ausgesperrt (Redirect %s)", loc)
 	require.NotEqual(t, squatter, legit, "Org A darf nicht im Konto von Org B landen")
 
 	// Und beide bleiben getrennt anmeldbar.
@@ -253,12 +254,12 @@ func TestDirectSAML_EmailTakenInForeignOrgFailsGenerically(t *testing.T) {
 	email := "contested-" + tag + "@example.com"
 	dropUserByEmail(t, pool, email)
 
-	code, _, bUser := runSAMLLogin(t, pool, orgB, samlAssertion("b-nameid-"+tag, email))
-	require.Equal(t, http.StatusOK, code)
+	ok, _, bUser := runSAMLLogin(t, pool, orgB, samlAssertion("b-nameid-"+tag, email))
+	require.True(t, ok)
 
-	code, loc, got := runSAMLLogin(t, pool, orgA, samlAssertion("a-nameid-"+tag, email))
+	ok, loc, got := runSAMLLogin(t, pool, orgA, samlAssertion("a-nameid-"+tag, email))
 	require.NotEqual(t, bUser, got)
-	require.Equal(t, http.StatusFound, code)
+	require.False(t, ok)
 	require.Equal(t, "/login?error=saml_provision_failed", loc)
 }
 
@@ -274,11 +275,11 @@ func TestCasdoorLogin_DoesNotLandInDirectSAMLAccount(t *testing.T) {
 	dropUserByEmail(t, pool, attackerEmail)
 	dropUserByEmail(t, pool, victimEmail)
 
-	code, loc, planted := runSAMLLogin(t, pool, orgB, samlAssertion(casdoorSub, attackerEmail))
-	require.Equal(t, http.StatusOK, code, "Redirect %s", loc)
+	ok, loc, planted := runSAMLLogin(t, pool, orgB, samlAssertion(casdoorSub, attackerEmail))
+	require.True(t, ok, "Redirect %s", loc)
 
 	svc := NewService(pool, nil, mustInternalKey(t))
-	got, _, _, err := svc.provisionOIDCUser(context.Background(), casdoorSub, "keycloak", victimEmail, "Victim", "", "", true, true)
+	got, _, _, err := svc.provisionOIDCUser(context.Background(), casdoorSub, "", "keycloak", victimEmail, "Victim", "", "", true, true)
 	require.NoError(t, err)
 	require.NotEqual(t, planted, got, "Casdoor-Login ist im per Direct-SAML angelegten Konto gelandet")
 }
@@ -326,15 +327,15 @@ func TestLegacyDirectSAMLRow_MigratedAndNotHitByCasdoor(t *testing.T) {
 			svc := NewService(pool, nil, mustInternalKey(t))
 			strangerEmail := "stranger-" + tag + "@example.com"
 			dropUserByEmail(t, pool, strangerEmail)
-			got, _, _, err := svc.provisionOIDCUser(ctx, nameID, "keycloak", strangerEmail, "S", "", "", true, true)
+			got, _, _, err := svc.provisionOIDCUser(ctx, nameID, "", "keycloak", strangerEmail, "S", "", "", true, true)
 			require.NoError(t, err)
 			require.NotEqual(t, legacy, got, "Casdoor-Login hat die Direct-SAML-Altzeile getroffen")
 
-			code, loc, again := runSAMLLogin(t, pool, orgB, samlAssertion(nameID, legacyEmail))
-			require.Equal(t, http.StatusOK, code, "Redirect %s", loc)
+			ok, loc, again := runSAMLLogin(t, pool, orgB, samlAssertion(nameID, legacyEmail))
+			require.True(t, ok, "Redirect %s", loc)
 			require.Equal(t, legacy, again, "der Direct-SAML-Nutzer der Altzeile muss sein Konto behalten")
 
-			ctrl, _, _, err := svc.provisionOIDCUser(ctx, casdoorSub, "saml", controlEmail, "C", "", "", true, true)
+			ctrl, _, _, err := svc.provisionOIDCUser(ctx, casdoorSub, "", "saml", controlEmail, "C", "", "", true, true)
 			require.NoError(t, err)
 			require.Equal(t, control, ctrl, "Casdoor-SAML-Konto ohne Direct-SAML-Bezug wurde fälschlich umgeschrieben")
 
@@ -375,8 +376,8 @@ func TestDirectSAML_LegacyUpgradeDoesNotDuplicateSubject(t *testing.T) {
 	holder := seedSSOUser(t, pool, orgB, holderEmail, subject, providerSAMLDirect)
 	legacy := seedSSOUser(t, pool, orgB, "legacy-dup-"+tag+"@b.example", nameID, "saml")
 
-	code, loc, got := runSAMLLogin(t, pool, orgB, samlAssertion(nameID, holderEmail))
-	require.Equal(t, http.StatusOK, code, "Redirect %s", loc)
+	ok, loc, got := runSAMLLogin(t, pool, orgB, samlAssertion(nameID, holderEmail))
+	require.True(t, ok, "Redirect %s", loc)
 	require.Equal(t, holder, got, "Login muss im Konto landen, das das Subject schon trägt")
 
 	var n int
@@ -413,8 +414,8 @@ func TestDirectSAML_LegacyUpgradeSkipsSubjectHeldByNonMember(t *testing.T) {
 	legacyEmail := "legacy-nm-" + tag + "@b.example"
 	legacy := seedSSOUser(t, pool, orgB, legacyEmail, nameID, "saml")
 
-	code, loc, got := runSAMLLogin(t, pool, orgB, samlAssertion(nameID, legacyEmail))
-	require.Equal(t, http.StatusOK, code, "Redirect %s", loc)
+	ok, loc, got := runSAMLLogin(t, pool, orgB, samlAssertion(nameID, legacyEmail))
+	require.True(t, ok, "Redirect %s", loc)
 	require.NotEqual(t, holder, got, "Login darf nicht im Konto eines Nicht-Mitglieds landen")
 	require.Equal(t, legacy, got, "das Altkonto der Org meldet sich weiter an")
 
@@ -573,8 +574,8 @@ func TestDirectSAML_JITCollisionWithHolderFailsGenerically(t *testing.T) {
 	freshEmail := "jit-fresh-" + tag + "@b.example"
 	dropUserByEmail(t, pool, freshEmail)
 
-	code, loc, got := runSAMLLogin(t, pool, orgB, samlAssertion(nameID, freshEmail))
+	ok, loc, got := runSAMLLogin(t, pool, orgB, samlAssertion(nameID, freshEmail))
 	require.NotEqual(t, holder, got)
-	require.Equal(t, http.StatusFound, code)
+	require.False(t, ok)
 	require.Equal(t, "/login?error=saml_provision_failed", loc)
 }

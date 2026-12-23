@@ -986,8 +986,8 @@ func refreshRedisKey(rawToken string) string {
 
 // SSOMethods reports which SSO ways the login page offers (GET
 // /auth/sso/methods, story 5.1). See ResolveSSOMethods for the rules.
-func (s *Service) SSOMethods(_ context.Context, cfg *config.Config, lic *license.License) SSOMethods {
-	return ResolveSSOMethods(cfg, lic)
+func (s *Service) SSOMethods(ctx context.Context, cfg *config.Config, lic *license.License) SSOMethods {
+	return ResolveSSOMethods(ctx, cfg, lic, s.db)
 }
 
 // slugify converts a string to a URL-safe slug (lowercase, hyphens).

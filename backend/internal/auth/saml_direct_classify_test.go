@@ -9,9 +9,10 @@ import (
 )
 
 // R1-W8C-N1(c): a genuine load error (config row present but unreadable) must
-// NOT silently fall through to the Casdoor proxy — that would downgrade a
-// customer who configured direct SAML. "Not configured" (nil cfg, nil err) must
-// still fall through.
+// fail closed and be told apart from "not configured" — the former is logged as
+// an error. Since story sso-lauffaehig Teil C neither falls through to the
+// Casdoor proxy any more: both end in sso_unavailable (C-11), the proxy keeps
+// its own route POST /auth/saml/callback.
 func TestClassifySAMLDirect(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -26,16 +27,16 @@ func TestClassifySAMLDirect(t *testing.T) {
 			want:    samlDirectLoadError,
 		},
 		{
-			name:    "not configured (nil cfg, nil err) falls through to Casdoor",
+			name:    "not configured (nil cfg, nil err): SAML not offered",
 			cfg:     nil,
 			loadErr: nil,
-			want:    samlDirectFallthrough,
+			want:    samlDirectNotConfigured,
 		},
 		{
-			name:    "config present but disabled falls through to Casdoor",
+			name:    "config present but disabled: SAML not offered",
 			cfg:     &OrgSAMLConfig{Enabled: false},
 			loadErr: nil,
-			want:    samlDirectFallthrough,
+			want:    samlDirectNotConfigured,
 		},
 		{
 			name:    "enabled config is used locally",

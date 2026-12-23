@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
 
 	"github.com/matharnica/vakt/internal/config"
@@ -146,13 +147,17 @@ func (m SSOMethods) Any() bool { return m.OIDC || m.SAML }
 //   - Demo mode: none (G-16) — a demo instance has many organisations.
 //   - OIDC: licence grants FeatureSSO as a write (an expired key does not, G-21)
 //     AND an OIDC source is complete (A-10).
-//   - SAML: false until the SAML browser way is built (story step 4, Teil C),
-//     so no intermediate state shows a button that cannot work.
+//   - SAML: licence grants FeatureSAMLAuth as a write AND the direct SAML SP of
+//     the instance organisation is configured, enabled and loads (C-11) —
+//     private key decrypts, certificate and IdP metadata parse.
 //
-// The function needs no database while the environment is the only OIDC
-// source; /health calls it before the pool exists.
-func ResolveSSOMethods(cfg *config.Config, lic *license.License) SSOMethods {
-	return SSOMethods{OIDC: ssoLicensed(cfg, lic) && envOIDCConfig(cfg) != nil}
+// db may be nil (/health before the pool exists): SAML is then false. The
+// database is only asked when the licence allows SAML.
+func ResolveSSOMethods(ctx context.Context, cfg *config.Config, lic *license.License, db *pgxpool.Pool) SSOMethods {
+	return SSOMethods{
+		OIDC: ssoLicensed(cfg, lic) && envOIDCConfig(cfg) != nil,
+		SAML: samlLicensed(cfg, lic) && directSAMLUsable(ctx, db, cfg),
+	}
 }
 
 // ssoLicensed reports whether an SSO login may run: licence grants FeatureSSO

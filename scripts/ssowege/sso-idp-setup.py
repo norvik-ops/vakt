@@ -7,11 +7,16 @@ Aufruf nur ueber scripts/ssowege/ssowege.sh. Legt ueber die Casdoor-API an:
   * Anwendung `vakt-oidc` mit genau EINER Redirect-URI (Vakt-Rueckweg
     <VAKT_FRONTEND_URL>/api/v1/auth/oidc/callback) und der Client-ID / dem
     Client-Secret aus secrets.env,
-  * zwei Testnutzer, beide mit bestaetigter E-Mail:
+  * Anwendung `vakt-saml` (Schritt 4, Teil C) mit genau EINER Redirect-URI = SP Entity ID
+    von Vakt (<Basis>/api/v1/auth/saml/metadata). Casdoor schreibt jede Redirect-URI als
+    Audience in die Antwort, Vakt liest je Audience-Block nur eine (enterprise-sso.md 1.0).
+    Die ACS-URL liegt auf demselben Host und gilt damit als erlaubt. Zertifikat
+    `cert-built-in` aus der Vorlage; Standard-Attribute (Email, DisplayName) unveraendert.
+  * drei Testnutzer, alle mit bestaetigter E-Mail:
       sso-admin  E-Mail = E-Mail des Vakt-Admins  -> verknuepft ein bestehendes Konto
       sso-neu    unbekannte E-Mail                -> JIT aus: abgelehnt; JIT an: Viewer
-
-Die SAML-Anwendung kommt mit Schritt 4 (Teil C) dazu.
+      sso-saml   unbekannte E-Mail, nur fuer den SAML-Weg (eigene Adresse, damit der
+                 OIDC-JIT-Test ihn nicht vorher anlegt); Passwort wie sso-neu
 
 Eingaben (Umgebung): SSO_SECRETS (Pfad zu secrets.env), SSO_CASDOOR_LOCAL (Basis-URL
 vom Host aus), SSO_REDIRECT_URI. Ausgegeben werden nur Schritte und Status — nie ein
@@ -28,8 +33,13 @@ import urllib.request
 
 ORG = "vakt-sso"
 APP = "vakt-oidc"
+SAML_APP = "vakt-saml"
+OIDC_CALLBACK_PATH = "/api/v1/auth/oidc/callback"
+SAML_ENTITY_PATH = "/api/v1/auth/saml/metadata"
 NEW_USER_EMAIL = "neu@ssowege.test"
 NEW_USER_NAME = "Nora Neu (SSO)"
+SAML_USER_EMAIL = "saml-neu@ssowege.test"
+SAML_USER_NAME = "Siri SAML (SSO)"
 ADMIN_USER_NAME = "Sabine Admin (SSO)"
 
 
@@ -98,9 +108,26 @@ def main() -> int:
     app.pop("createdTime", None)
     c.ok(f"Anwendung {APP} anlegen (Redirect-URI {redirect_uri})", "POST", "/api/add-application", app)
 
+    if not redirect_uri.endswith(OIDC_CALLBACK_PATH):
+        sys.exit(f"[sso-idp-setup] SSO_REDIRECT_URI endet nicht auf {OIDC_CALLBACK_PATH}")
+    entity_id = redirect_uri[: -len(OIDC_CALLBACK_PATH)] + SAML_ENTITY_PATH
+    saml = c.ok("Vorlage Anwendung fuer SAML lesen", "GET", "/api/get-application?id=admin/app-built-in")["data"]
+    saml.update({
+        "owner": "admin", "name": SAML_APP, "displayName": "Vakt SAML (SSO-Wege)", "organization": ORG,
+        # Genau eine URI, und zwar die SP Entity ID: sie wird zur einzigen Audience.
+        "redirectUris": [entity_id],
+        "enableSignUp": False, "samlReplyUrl": "", "disableSamlAttributes": False,
+    })
+    for key in ("createdTime", "clientId", "clientSecret"):
+        saml.pop(key, None)
+    if not saml.get("cert"):
+        sys.exit("[sso-idp-setup] Vorlage app-built-in hat kein Zertifikat")
+    c.ok(f"Anwendung {SAML_APP} anlegen (Redirect-URI {entity_id})", "POST", "/api/add-application", saml)
+
     for name, email, display, pw_key in (
         ("sso-admin", s["SSO_ADMIN_EMAIL"], ADMIN_USER_NAME, "SSO_USER_ADMIN_PW"),
         ("sso-neu", NEW_USER_EMAIL, NEW_USER_NAME, "SSO_USER_NEU_PW"),
+        ("sso-saml", SAML_USER_EMAIL, SAML_USER_NAME, "SSO_USER_NEU_PW"),
     ):
         c.ok(f"Nutzer {name} anlegen", "POST", "/api/add-user", {
             "owner": ORG, "name": name, "displayName": display, "email": email,

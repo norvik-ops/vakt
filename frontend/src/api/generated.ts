@@ -1065,9 +1065,10 @@ export interface paths {
         /**
          * Which SSO ways the login page offers
          * @description Public and not licence-gated: Community, an expired licence, demo mode or an
-         *     incomplete OIDC configuration answer 200 with both values false. Carries no
+         *     incomplete configuration answer 200 with the value false. Carries no
          *     secret, URL, client ID or organisation ID. `/health.sso_enabled` is
-         *     `oidc || saml`. `saml` stays false until the SAML browser way is built.
+         *     `oidc || saml`. `saml` is true only when the direct SAML configuration is
+         *     enabled and loadable (key decryptable, IdP metadata parseable).
          *     Rate limit: 120 requests per minute and IP.
          */
         get: {
@@ -14912,7 +14913,27 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** SAML assertion consumer service — consumes the IdP's SAMLResponse and issues a session */
+        /**
+         * SAML assertion consumer service — the IdP posts the browser back here (SAML Pro feature)
+         * @description Browser route, HTTP-POST binding. Needs the cookie `saml_req_id` from
+         *     `/auth/saml/initiate` in the same browser: its HMAC is checked and the
+         *     request ID is consumed once (Redis) before the SAMLResponse is parsed, so a
+         *     replay, a parallel second submission and an IdP-initiated response are
+         *     refused. The signed response must answer exactly that request
+         *     (InResponseTo), name this instance as audience and come from the configured
+         *     IdP. On success the server sets the cookies `access_token` and `csrf_token`
+         *     (same policy as the password login) and answers 302 to `/auth/sso-complete`.
+         *     No token appears in a URL or body. Every failure is a 302 to
+         *     `/login?error=<code>`: `sso_rate_limited`, `sso_unavailable` (no licence with
+         *     SAML or expired, demo mode, SAML not configured or not loadable, Redis
+         *     unreachable), `sso_cancelled` (the IdP refused or the user cancelled, bound
+         *     to this request), `saml_assertion_invalid`, `saml_missing_email`,
+         *     `saml_user_not_provisioned`, `sso_account_inactive`, `saml_provision_failed`.
+         *     Breaking change: the endpoint used to answer 200 JSON with tokens, accepted a
+         *     JSON body and fell back to the Casdoor proxy when no direct SAML
+         *     configuration existed. The Casdoor proxy keeps its own route
+         *     `POST /auth/saml/callback`.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -14923,72 +14944,17 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/x-www-form-urlencoded": {
-                        /** @description Base64-encoded SAML response, POSTed by the IdP (direct SP path). */
+                        /** @description Base64-encoded SAML response, POSTed by the IdP. */
                         SAMLResponse?: string;
                         RelayState?: string;
-                    };
-                    "application/json": {
-                        saml_response: string;
-                        relay_state?: string;
                     };
                 };
             };
             responses: {
-                /** @description Session issued */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            access_token?: string;
-                            refresh_token?: string;
-                            expires_in?: number;
-                            user?: {
-                                /** Format: uuid */
-                                id?: string;
-                                /** Format: email */
-                                email?: string;
-                                display_name?: string;
-                                roles?: string[];
-                            };
-                            /** Format: uuid */
-                            session_id?: string;
-                            csrf_token?: string;
-                        };
-                    };
-                };
-                /** @description Assertion invalid, e-mail missing, or user not provisioned — redirect to /login?error=... (direct SP path only). Also /login?error=sso_unavailable without a licence with SAML (or expired, or demo mode) and /login?error=sso_rate_limited from the 61st call per minute and IP. */
+                /** @description Redirect to /auth/sso-complete (session cookies set) or to /login?error=<code> */
                 302: {
                     headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Invalid form data or invalid request body */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Validation error (Casdoor fallback path) */
-                422: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description SAML SP configuration error */
-                500: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description SAML not configured (Casdoor fallback, CASDOOR_URL unset) */
-                501: {
-                    headers: {
+                        Location?: string;
                         [name: string]: unknown;
                     };
                     content?: never;
@@ -15094,7 +15060,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Start SP-initiated SAML login — returns the IdP redirect URL and sets the signed AuthnRequest-ID cookie */
+        /**
+         * Start the SP-initiated SAML login (SAML Pro feature) — browser redirect
+         * @description The login button „Mit SAML anmelden“ links here directly. Answers 302 to the
+         *     IdP's single sign-on URL (HTTP-Redirect binding, query `SAMLRequest`) and sets
+         *     the cookie `saml_req_id` (HMAC-signed AuthnRequest ID; HttpOnly, Secure,
+         *     SameSite=None, Path /api/v1/auth/saml, Max-Age 600). The cookie is always
+         *     Secure, so SAML needs HTTPS. Every failure is a 302 to `/login?error=<code>`,
+         *     never JSON: `sso_rate_limited` (61st call per minute and IP),
+         *     `sso_unavailable` (no licence with SAML or expired, demo mode, SAML not
+         *     configured, not enabled or not loadable). Breaking change: the endpoint used
+         *     to answer 200 JSON `{redirect_url}`.
+         */
         get: {
             parameters: {
                 query?: never;
@@ -15104,42 +15081,10 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description IdP redirect URL */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /** Format: uri */
-                            redirect_url?: string;
-                        };
-                    };
-                };
-                /** @description Redirect to /login?error=sso_unavailable without a licence with SAML (or expired, or demo mode), or to /login?error=sso_rate_limited from the 61st call per minute and IP */
+                /** @description Redirect to the IdP, or to /login?error=<code> on failure */
                 302: {
                     headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Org context required (no org_id on the request) */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description SAML not configured for this organisation */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description SAML SP configuration or AuthnRequest generation error */
-                500: {
-                    headers: {
+                        Location?: string;
                         [name: string]: unknown;
                     };
                     content?: never;
@@ -30244,7 +30189,7 @@ export interface components {
         SSOMethodsResponse: {
             /** @description Login per OIDC (Casdoor) ist möglich — Lizenz mit SSO, kein Demo-Modus, Konfiguration vollständig. */
             oidc: boolean;
-            /** @description Login per SAML ist möglich. Bis zum SAML-Browserweg immer false. */
+            /** @description Login per SAML ist möglich — Lizenz mit SAML, kein Demo-Modus, Direkt-SAML-Konfiguration aktiv und ladbar. */
             saml: boolean;
         };
         DemoStartResponse: {

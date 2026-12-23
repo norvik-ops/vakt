@@ -332,6 +332,43 @@ Was sich sonst ändert:
   TOTP in Vakt einrichten, sonst bekommen sie `MFA_REQUIRED`. Mit eingerichtetem TOTP gilt der
   SSO-Login als zweiter Faktor, Vakt fragt kein TOTP zusätzlich ab.
 
+### SSO: SAML als Browserweg (nächstes Release nach v0.46.24)
+
+Keine Migration. Betrifft nur Instanzen mit Direkt-SAML (in der Oberfläche eingerichtet) oder
+eigenen Skripten gegen die SAML-Endpunkte. Wer kein SAML nutzt, muss nichts tun.
+
+**Was sich ändert.** Die Anmeldeseite zeigt „Mit SAML anmelden“, sobald Direkt-SAML aktiv ist.
+Der Knopf leitet zum IdP, der IdP schickt den Browser an die ACS zurück, und Vakt setzt die
+Sitzung wie beim Passwort-Login.
+
+Was du tun musst:
+1. **HTTPS für SAML.** Das Cookie `saml_req_id` trägt immer `Secure`. Über reines HTTP (außer
+   `localhost`) verwirft der Browser es, und jeder SAML-Login endet mit `saml_assertion_invalid`.
+2. **Persistente NameID beim IdP.** Vakt bindet ein Konto an die NameID. Ändert sie sich bei jedem
+   Login (Format `transient`), lehnt Vakt ab dem zweiten Login ab (`saml_provision_failed`). Vakt
+   fragt jetzt das Format `unspecified` an statt bisher `transient`; der IdP muss dafür eine
+   stabile Kennung senden. **Empfohlen ist `persistent`.** E-Mail oder Benutzername als NameID nur,
+   wenn Nutzer dieses Feld im IdP nicht selbst ändern können. Entra ID, Okta, Keycloak und Casdoor
+   senden in der Standardeinstellung eine stabile Kennung; bei AD FS die Claim-Regel prüfen.
+3. **Genau eine Audience.** Der IdP darf nur die SP Entity ID als Audience senden. In Casdoor
+   heißt das: genau eine Redirect-URL in der SAML-Anwendung, die SP Entity ID.
+4. **Eigene Skripte prüfen.** `GET /api/v1/auth/saml/initiate` antwortet mit `302` zum IdP statt
+   mit JSON `{redirect_url}`. `POST /api/v1/auth/saml/acs` gibt keine Tokens mehr als JSON zurück,
+   sondern setzt Cookies und leitet weiter; sie nimmt nur noch das Formular des IdP
+   (`SAMLResponse`) an, keinen JSON-Body. Jeder Fehler ist eine Weiterleitung auf
+   `/login?error=<code>`.
+5. **Kein Rückfall mehr auf den Casdoor-Proxy.** Ohne aktive Direkt-SAML-Konfiguration antwortet
+   die ACS mit `sso_unavailable`, statt die Antwort an Casdoor weiterzureichen. Wer SAML über den
+   Casdoor-Proxy nutzt, ruft weiter `POST /api/v1/auth/saml/callback` auf.
+
+Was sich sonst ändert:
+- Eine Antwort des IdP meldet genau einmal an; eine Wiederholung lehnt Vakt ab. Die ACS braucht
+  dafür Redis — ist Redis weg, lehnt sie ab (`sso_unavailable`).
+- Ein Konto, das an Direkt-SAML gebunden ist, übernimmt weder ein OIDC- noch ein Casdoor-Proxy-Login
+  per E-Mail. Ein Werkzeug, das diese Bindung löst, gibt es noch nicht.
+- SAML-Altkonten (vor 2026-11-09 angelegt, Provider `saml` mit roher NameID) werden nur dann auf
+  Direkt-SAML übernommen, wenn ihre E-Mail mit der E-Mail aus der Assertion übereinstimmt.
+
 ### MFA wird zum echten zweiten Faktor (ab v0.42.35)
 
 Bis v0.42.34 war MFA **enrollment-only**: ein korrektes Passwort stellte sofort

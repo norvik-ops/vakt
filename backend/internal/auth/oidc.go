@@ -84,6 +84,43 @@ var ErrNoOrganization = errors.New("SSO: instance has no organisation yet — ru
 // A missing membership surfaced as HTTP 500. Both now end here.
 var ErrSSOAccountInactive = errors.New("SSO: account is deactivated or not a member of the organisation")
 
+// identityConflict reports whether linking an account found by e-mail to
+// (provider, subject) would move an identity that is already bound:
+//   - same provider, other subject (story 3.3 Hinweis, PR #361);
+//   - a direct-SAML account met by any other path (Casdoor proxy, OIDC): those
+//     never re-hang an account bound to a customer IdP (R1-SEC-01);
+//   - a direct-SAML login meeting a legacy "saml" binding (raw NameID from
+//     before 2026-11-09) with another NameID.
+//
+// No stored identity, or one of another issuer, is a relink (I-3), not a conflict.
+func identityConflict(provider, subject, legacySubject, oldProvider, oldSubject string) bool {
+	switch {
+	case oldProvider == "" && oldSubject == "":
+		return false
+	case oldProvider == provider:
+		return oldSubject != "" && oldSubject != subject
+	case oldProvider == providerSAMLDirect:
+		return true
+	case provider == providerSAMLDirect && oldProvider == "saml":
+		return oldSubject != "" && oldSubject != legacySubject
+	}
+	return false
+}
+
+// relinkAuditOrg is the organisation a relink audit entry is filed under: the
+// direct-SAML org, else the instance organisation (Casdoor paths pass "").
+func (s *Service) relinkAuditOrg(ctx context.Context, targetOrgID string) string {
+	if targetOrgID != "" {
+		return targetOrgID
+	}
+	orgID, err := s.resolveInstanceOrg(ctx)
+	if err != nil {
+		log.Warn().Err(err).Msg("SSO: relink audit without organisation")
+		return ""
+	}
+	return orgID
+}
+
 // ssoFailureResult maps an SSO provisioning error to the login_history result.
 func ssoFailureResult(err error, fallback string) string {
 	if errors.Is(err, ErrSSOAccountInactive) {
@@ -532,7 +569,9 @@ func (s *Service) provisionCasdoorOIDCUser(ctx context.Context, orgID, issuer st
 		// identity at THIS IdP. A second IdP account that claims the same
 		// (verified) e-mail must not take it over. Only a change of issuer (IdP
 		// switch, I-3) or an account without a stored identity is relinked.
-		if oldIssuer == issuer && oldSubject != "" && oldSubject != p.Sub {
+		// An account bound to a direct-SAML IdP is never re-hung by an OIDC
+		// login either (identityConflict, same rule for every provider).
+		if identityConflict(issuer, p.Sub, "", oldIssuer, oldSubject) {
 			log.Warn().Str("user_id", userID).Str("issuer", issuer).
 				Msg("OIDC: refusing to relink an account already bound to another subject of the same issuer")
 			return "", nil, ErrSSOIdentityConflict
@@ -663,7 +702,7 @@ func (s *Service) SAMLLogin(ctx context.Context, cfg *config.Config, samlRespons
 
 	// SAML assertions carry an XML-DSig that Casdoor verifies before answering us,
 	// so the email is considered IdP-verified.
-	userID, orgID, roles, err := s.provisionOIDCUser(ctx, samlResp.Sub, "saml", samlResp.Email, samlResp.Name, "", "", true, true)
+	userID, orgID, roles, err := s.provisionOIDCUser(ctx, samlResp.Sub, "", "saml", samlResp.Email, samlResp.Name, "", "", true, true)
 	if err != nil {
 		// S22-3: failed SAML auch persistieren.
 		s.recordLogin(ctx, "", "", samlResp.Email, deviceHint, "saml", ssoFailureResult(err, "oidc_failed"))
@@ -699,6 +738,10 @@ func (s *Service) provisionSAMLUser(ctx context.Context, orgID, nameID, email, d
 	// deliberately not bound to org membership: the subject already names the
 	// org, and a holder that left the org still holds it. Migration 271 enforces
 	// the same rule with a partial UNIQUE index.
+	// The legacy row is also bound to the e-mail of the assertion (review PR
+	// #366): a Casdoor-proxy account carries provider "saml" too, and its
+	// subject can be any value (also an e-mail), so a NameID equal to that
+	// subject alone must not take the account over (GO-2026-6909).
 	// orgid-lint: global — the legacy row is bound to orgID via org_members; the
 	// holder check is global on purpose (the subject embeds orgID).
 	// Zero rows is the normal case (no legacy row), so the CommandTag is not checked.
@@ -708,6 +751,7 @@ func (s *Service) provisionSAMLUser(ctx context.Context, orgID, nameID, email, d
 		WHERE id = (
 			SELECT u.id FROM users u
 			WHERE u.oidc_subject = $3 AND u.oidc_provider = 'saml'
+			  AND lower(u.email) = lower($5)
 			  AND EXISTS (SELECT 1 FROM org_members om
 			              WHERE om.user_id = u.id AND om.org_id::text = $4)
 			  AND NOT EXISTS (
@@ -715,7 +759,7 @@ func (s *Service) provisionSAMLUser(ctx context.Context, orgID, nameID, email, d
 			        WHERE h.oidc_subject = $1 AND h.oidc_provider = $2)
 			ORDER BY u.created_at ASC
 			LIMIT 1)`,
-		subject, providerSAMLDirect, nameID, orgID,
+		subject, providerSAMLDirect, nameID, orgID, email,
 	); err != nil {
 		// A concurrent login can win the race between NOT EXISTS and the write;
 		// the unique index (migration 271) then refuses the second holder. That
@@ -726,7 +770,7 @@ func (s *Service) provisionSAMLUser(ctx context.Context, orgID, nameID, email, d
 		log.Warn().Str("org_id", orgID).Msg("saml_acs: legacy subject not upgraded, another account already holds it")
 	}
 
-	userID, resolvedOrgID, roles, err := s.provisionOIDCUser(ctx, subject, providerSAMLDirect, email, displayName, "", orgID, true, jitEnabled)
+	userID, resolvedOrgID, roles, err := s.provisionOIDCUser(ctx, subject, nameID, providerSAMLDirect, email, displayName, "", orgID, true, jitEnabled)
 	if err != nil {
 		s.recordLogin(ctx, orgID, "", email, deviceHint, "saml_direct", ssoFailureResult(err, "provision_failed"))
 		return nil, err
@@ -753,7 +797,16 @@ func (s *Service) provisionSAMLUser(ctx context.Context, orgID, nameID, email, d
 // SAML SP path knows it from the org's SAML config; the Casdoor-proxied paths
 // pass "" and the instance's organisation is resolved instead. It is never a
 // NEW organisation — see resolveInstanceOrg.
-func (s *Service) provisionOIDCUser(ctx context.Context, oidcSubject, provider, email, displayName, avatarURL, targetOrgID string, emailVerified, createIfNotFound bool) (string, string, []string, error) {
+//
+// legacySubject is the raw NameID on the direct-SAML path (the subject form
+// accounts carried with provider "saml" before 2026-11-09), "" elsewhere. It
+// lets the identity-conflict check compare a legacy binding.
+//
+// Identity binding, the same rule for every provider (story sso-lauffaehig
+// 3.3/I-1, ADR-0103): the subject lookup matches only the same provider. An
+// account found by e-mail is relinked only if it has no stored identity or one
+// of ANOTHER issuer (audit sso_identity_relinked, I-3); see identityConflict.
+func (s *Service) provisionOIDCUser(ctx context.Context, oidcSubject, legacySubject, provider, email, displayName, avatarURL, targetOrgID string, emailVerified, createIfNotFound bool) (string, string, []string, error) {
 	// Fail closed on a profile without an email — for every SSO path, since all
 	// of them (OIDC, SAML via Casdoor, direct SAML) provision through here.
 	// The old behaviour was to create the account with an empty email, which the
@@ -768,38 +821,37 @@ func (s *Service) provisionOIDCUser(ctx context.Context, oidcSubject, provider, 
 	// organisation whose IdP signed the assertion. Its subject arrives
 	// org-qualified (directSAMLSubject) and must additionally match the provider
 	// and an org membership; the e-mail match below is bound the same way.
-	// The Casdoor-proxied paths pass targetOrgID "" and keep their unbound
-	// lookup, which is what lets a user sign in through a second provider.
-	// Their SUBJECT lookup never matches a direct-SAML account (that subject
-	// belongs to a customer IdP, not to Casdoor). Their unbound e-mail match
-	// below does: with a verified e-mail it links that account and rewrites
-	// its subject to the Casdoor one.
+	// The Casdoor-proxied paths pass targetOrgID "" and are not bound to an
+	// organisation. Since story sso-lauffaehig Teil C their subject lookup is
+	// bound to the provider like every other path (I-1): the same subject from
+	// another provider matches no account. A second provider reaches an
+	// account only through the verified e-mail below.
 	// orgid-lint: global — targetOrgID == "" only on the Casdoor paths (see above).
 	var userID string
 	var isActive bool
 	err := s.db.QueryRow(ctx, `
 		SELECT u.id::text, u.is_active FROM users u
 		WHERE u.oidc_subject = $1
-		  AND CASE WHEN $2::text = ''
-		      THEN u.oidc_provider IS DISTINCT FROM $4
-		      ELSE u.oidc_provider = $3 AND EXISTS (
+		  AND u.oidc_provider = $3
+		  AND ($2::text = '' OR EXISTS (
 		        SELECT 1 FROM org_members om
-		        WHERE om.user_id = u.id AND om.org_id::text = $2)
-		      END`,
-		oidcSubject, targetOrgID, provider, providerSAMLDirect,
+		        WHERE om.user_id = u.id AND om.org_id::text = $2))`,
+		oidcSubject, targetOrgID, provider,
 	).Scan(&userID, &isActive)
 
 	if err != nil {
 		// No existing user by subject — try to find by email (may already have a local account).
 		// orgid-lint: global — bound to targetOrgID for direct SAML, unbound only on the Casdoor paths.
+		var oldProvider, oldSubject string
 		emailErr := s.db.QueryRow(ctx, `
-			SELECT u.id::text, u.is_active FROM users u
+			SELECT u.id::text, u.is_active, COALESCE(u.oidc_provider, ''), COALESCE(u.oidc_subject, '')
+			FROM users u
 			WHERE u.email = $1
 			  AND ($2::text = '' OR EXISTS (
 			        SELECT 1 FROM org_members om
 			        WHERE om.user_id = u.id AND om.org_id::text = $2))`,
 			email, targetOrgID,
-		).Scan(&userID, &isActive)
+		).Scan(&userID, &isActive, &oldProvider, &oldSubject)
 		if emailErr == nil {
 			// E1: a deactivated account is refused before anything is linked —
 			// is_active wins over every other check (story sso-lauffaehig 5.8).
@@ -812,11 +864,28 @@ func (s *Service) provisionOIDCUser(ctx context.Context, oidcSubject, provider, 
 				log.Warn().Str("provider", provider).Msg("OIDC: refusing to link unverified email to existing account")
 				return "", "", nil, ErrEmailNotVerified
 			}
+			// Same rule as the OIDC path (provisionCasdoorOIDCUser): a second IdP
+			// account that claims the same e-mail must not take over an account
+			// that is already bound — refuse, write nothing, issue no session.
+			if identityConflict(provider, oidcSubject, legacySubject, oldProvider, oldSubject) {
+				log.Warn().Str("user_id", userID).Str("provider", provider).Str("old_provider", oldProvider).
+					Msg("SSO: refusing to relink an account already bound to another identity")
+				return "", "", nil, ErrSSOIdentityConflict
+			}
 			// Link existing user to this OIDC subject.
-			if _, updateErr := s.db.Exec(ctx,
+			if tag, updateErr := s.db.Exec(ctx,
 				`UPDATE users SET oidc_subject = $1, oidc_provider = $2, avatar_url = COALESCE(NULLIF($3,''), avatar_url), last_login_at = NOW() WHERE id = $4::uuid`,
 				oidcSubject, provider, avatarURL, userID,
-			); updateErr != nil {
+			); updateErr == nil {
+				// I-3: an existing identity of another issuer was replaced. Only
+				// when the row was really written.
+				if tag.RowsAffected() == 1 && (oldProvider != "" || oldSubject != "") && ssoAuditFn != nil {
+					ssoAuditFn(ctx, SSOAuditEntry{
+						OrgID: s.relinkAuditOrg(ctx, targetOrgID), UserID: userID, Action: "sso_identity_relinked",
+						OldIssuer: oldProvider, NewIssuer: provider,
+					})
+				}
+			} else {
 				if apperr.IsConflict(updateErr) {
 					// Another account holds this direct-SAML subject (unique index,
 					// migration 271). The login stays in the e-mail-matched account;
