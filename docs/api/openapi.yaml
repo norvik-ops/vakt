@@ -14541,8 +14541,8 @@ paths:
         `saml_user_not_provisioned`, `sso_account_inactive`, `saml_provision_failed`.
         Breaking change: the endpoint used to answer 200 JSON with tokens, accepted a
         JSON body and fell back to the Casdoor proxy when no direct SAML
-        configuration existed. The Casdoor proxy keeps its own route
-        `POST /auth/saml/callback`.
+        configuration existed. The Casdoor proxy route `POST /auth/saml/callback`
+        is removed (2026-12-23).
       tags:
       - auth
       security: []
@@ -14565,91 +14565,6 @@ paths:
             Location:
               schema:
                 type: string
-
-  /auth/saml/callback:
-    post:
-      summary: SAML login via the Casdoor proxy — exchange a SAML response for a session
-      tags:
-      - auth
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required:
-              - saml_response
-              properties:
-                saml_response:
-                  type: string
-                relay_state:
-                  type: string
-      responses:
-        '200':
-          description: Session issued (access_token cookie and csrf_token cookie are also set)
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  access_token:
-                    type: string
-                  refresh_token:
-                    type: string
-                  expires_in:
-                    type: integer
-                  user:
-                    type: object
-                    properties:
-                      id:
-                        type: string
-                        format: uuid
-                      email:
-                        type: string
-                        format: email
-                      display_name:
-                        type: string
-                      roles:
-                        type: array
-                        items:
-                          type: string
-                  session_id:
-                    type: string
-                    format: uuid
-                  csrf_token:
-                    type: string
-        '400':
-          description: Invalid request body
-        '402':
-          description: Feature not available — SAML requires Vakt Pro
-        '403':
-          description: >-
-            Login refused, no session. `code` is `sso_account_inactive` (account
-            deactivated, not a member, or an open invitation meets an existing account)
-            or `sso_email_not_verified` (the login would link an existing account by
-            e-mail or accept an open invitation, but Casdoor did not report
-            emailVerified = true), `sso_user_not_provisioned` (unknown user, no
-            invitation, CASDOOR_JIT_PROVISIONING off) or `sso_failed` (Casdoor answered
-            without a subject).
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  error:
-                    type: string
-                  code:
-                    type: string
-                    enum:
-                    - sso_account_inactive
-                    - sso_email_not_verified
-                    - sso_user_not_provisioned
-                    - sso_failed
-        '422':
-          description: Validation error
-        '501':
-          description: SAML not configured (CASDOOR_URL unset)
 
   /auth/saml/initiate:
     get:
@@ -14678,25 +14593,37 @@ paths:
   /auth/saml/metadata:
     get:
       summary: Serve the SAML SP metadata XML (SAML Pro feature)
+      description: |
+        The SP metadata of the instance organisation's direct SAML config. Breaking
+        change (2026-12-23): without an enabled direct config the endpoint no
+        longer proxies Casdoor's metadata; it answers 404.
       tags:
       - auth
       security: []
       responses:
         '200':
-          description: SP metadata XML — from the org's direct SAML config when an org context exists, otherwise
-            proxied from Casdoor
+          description: SP metadata XML from the org's direct SAML config
           content:
             application/xml:
               schema:
                 type: string
         '402':
           description: Feature not available — SAML requires Vakt Pro
+        '404':
+          description: SAML not configured — no organisation yet, or no enabled direct SAML config (`code` AUTH_SAML_NOT_CONFIGURED)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  code:
+                    type: string
         '500':
-          description: SAML SP configuration or metadata generation error
-        '501':
-          description: SAML not configured (CASDOOR_URL unset)
-        '502':
-          description: Casdoor unreachable or returned a non-200 for metadata
+          description: SAML SP configuration unusable or metadata generation error (`code` AUTH_SAML_CONFIG_ERROR or AUTH_SAML_METADATA_ERROR)
+        '503':
+          description: SAML configuration could not be read right now, e.g. database unreachable (`code` AUTH_SAML_UNAVAILABLE)
 
   /comments:
     get:

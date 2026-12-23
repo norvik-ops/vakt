@@ -301,7 +301,6 @@ func TestSkipLogin_onlyLoginBypassesTheWrappedLimiter(t *testing.T) {
 	g.GET("/saml/initiate", ok)
 	g.POST("/saml/acs", ok)
 	g.GET("/saml/metadata", ok)
-	g.POST("/saml/callback", ok)
 
 	serve := func(method, path string) {
 		req := httptest.NewRequest(method, path, strings.NewReader(`{}`))
@@ -332,7 +331,6 @@ func TestSkipLogin_onlyLoginBypassesTheWrappedLimiter(t *testing.T) {
 		{http.MethodGet, "/api/v1/auth/login"},
 		{http.MethodPost, "/api/v1/auth/oidc/callback"},
 		{http.MethodGet, "/api/v1/auth/saml/metadata"},
-		{http.MethodPost, "/api/v1/auth/saml/callback"},
 	}
 	for _, r := range keep {
 		serve(r.method, r.path)

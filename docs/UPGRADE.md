@@ -358,43 +358,44 @@ Was du tun musst:
    (`SAMLResponse`) an, keinen JSON-Body. Jeder Fehler ist eine Weiterleitung auf
    `/login?error=<code>`.
 5. **Kein Rückfall mehr auf den Casdoor-Proxy.** Ohne aktive Direkt-SAML-Konfiguration antwortet
-   die ACS mit `sso_unavailable`, statt die Antwort an Casdoor weiterzureichen. Wer SAML über den
-   Casdoor-Proxy nutzt, ruft weiter `POST /api/v1/auth/saml/callback` auf.
+   die ACS mit `sso_unavailable`, statt die Antwort an Casdoor weiterzureichen. Den Proxy-Weg
+   `POST /api/v1/auth/saml/callback` gibt es nicht mehr (Abschnitt „Casdoor-SAML-Proxy entfernt“).
 
 Was sich sonst ändert:
 - Eine Antwort des IdP meldet genau einmal an; eine Wiederholung lehnt Vakt ab. Die ACS braucht
   dafür Redis — ist Redis weg, lehnt sie ab (`sso_unavailable`).
-- Ein Konto, das an Direkt-SAML gebunden ist, übernimmt weder ein OIDC- noch ein Casdoor-Proxy-Login
-  per E-Mail. Ein Werkzeug, das diese Bindung löst, gibt es noch nicht.
+- Ein Konto, das an Direkt-SAML gebunden ist, übernimmt kein OIDC-Login per E-Mail. Ein Werkzeug, das diese Bindung löst, gibt es noch nicht.
 - SAML-Altkonten (vor 2026-11-09 angelegt, Provider `saml` mit roher NameID) werden nur dann auf
   Direkt-SAML übernommen, wenn ihre E-Mail mit der E-Mail aus der Assertion übereinstimmt.
 
-### SSO: Casdoor-SAML-Proxy verknüpft nur mit bestätigter E-Mail (nächstes Release nach v0.46.24)
+### SSO: Casdoor-SAML-Proxy entfernt (nächstes Release nach v0.46.24)
 
-Keine Migration. Betrifft nur, wer SAML über den Casdoor-Proxy nutzt
-(`POST /api/v1/auth/saml/callback`).
+Keine Migration. Betrifft nur, wer eigene Skripte gegen `POST /api/v1/auth/saml/callback`
+gerichtet hat oder Konten aus diesem Weg hat. Die Oberfläche hatte dafür keinen Knopf.
 
-- **Was sich ändert:** Der Proxy übernimmt ein bestehendes Vakt-Konto per E-Mail nur noch, wenn
-  Casdoor die E-Mail als bestätigt meldet (`emailVerified`). Sonst endet der Login mit 403
-  `sso_email_not_verified`. Das ist dieselbe Regel wie beim OIDC-Login.
-- **Wer nichts tun muss:** Wer sich schon einmal über den Proxy angemeldet hat, ist über sein
-  Casdoor-Subject gebunden und meldet sich weiter an.
-- **JIT folgt jetzt der Einstellung:** Der Proxy legte unbekannte Nutzer bisher immer per JIT an,
-  auch mit `CASDOOR_JIT_PROVISIONING=false` (dem Standard). Jetzt gilt die Einstellung wie beim
-  OIDC-Login: Ist sie aus, endet der Login eines unbekannten Nutzers ohne Einladung mit 403
-  `sso_user_not_provisioned`. Wer neue Nutzer weiter automatisch anlegen lassen will, setzt
-  `CASDOOR_JIT_PROVISIONING=true` oder lädt die Nutzer ein.
-- **Wer handeln muss:** Ein bestehendes Vakt-Konto (etwa mit Passwort angelegt), das sich zum
-  ersten Mal über den Proxy anmeldet, braucht in Casdoor eine bestätigte E-Mail. In Casdoor beim
-  Nutzer „E-Mail bestätigt“ setzen oder die Bestätigung durch den Nutzer abschließen lassen.
-- **Ohne Subject kein Login:** Liefert Casdoor kein `sub`, endet der Proxy-Login mit 403
-  `sso_failed`. Früher wurde die E-Mail zum Subject. Konten, die so gebunden wurden, finden
-  Sie mit `SELECT id, email FROM users WHERE oidc_provider = 'saml' AND lower(oidc_subject) = lower(email);`.
-  Liefert Casdoor inzwischen ein `sub`, lehnt Vakt diese Konten als anders gebunden ab
-  (Antwort `AUTH_SAML_FAILED`; das war schon vor diesem Update so). Die Bindung lösen Sie, wenn Sie das wollen, von Hand:
-  `UPDATE users SET oidc_provider = NULL, oidc_subject = NULL WHERE id = '<id>';`. Danach
-  verknüpft der nächste Proxy-Login das Konto per bestätigter E-Mail neu. Vakt ändert diese
-  Zeilen beim Update nicht.
+- **Was sich ändert:** `POST /api/v1/auth/saml/callback` gibt es nicht mehr (Antwort 404 oder
+  405). Der Weg reichte die SAML-Antwort an Casdoor `POST /api/saml/login` weiter. Diesen
+  Endpunkt hat Casdoor v4.38.0 nicht; der Proxy konnte damit nie anmelden. Ob ältere
+  Casdoor-Versionen ihn hatten, ist nicht gemessen.
+- **Was du tun musst:** SAML über Direkt-SAML einrichten (*Einstellungen → Zugriff & SSO →
+  SAML*, `docs/wiki/enterprise-sso.md`). Casdoor kann dabei weiter der IdP sein (Abschnitt 1.5a
+  dort).
+- **`GET /api/v1/auth/saml/metadata`** liefert nur noch die SP-Metadaten der Direkt-SAML-
+  Konfiguration. Ohne aktive Konfiguration antwortet er 404 `AUTH_SAML_NOT_CONFIGURED` statt mit
+  den Metadaten von Casdoor; ist die Konfiguration gerade nicht lesbar, 503
+  `AUTH_SAML_UNAVAILABLE`.
+- **Altkonten aus dem Proxy** tragen `oidc_provider = 'saml'`. Vakt ändert diese Zeilen beim
+  Update nicht. Finden:
+  `SELECT id, email, oidc_subject FROM users WHERE oidc_provider = 'saml';`
+  Beim ersten Direkt-SAML-Login gilt:
+  - Stimmen gespeichertes Subject und NameID des IdP **und** die E-Mail überein und ist das Konto
+    Mitglied der Organisation, übernimmt Vakt das Konto für Direkt-SAML.
+  - Weicht das Subject ab (etwa ein Casdoor-Subject oder die E-Mail als Subject), lehnt Vakt den
+    Login ab (`saml_provision_failed`); kein Konto wird übernommen. Wer das Konto weiter nutzen
+    will, löst die Bindung von Hand:
+    `UPDATE users SET oidc_provider = NULL, oidc_subject = NULL WHERE id = '<id>';`
+    Danach verknüpft der nächste Direkt-SAML-Login das Konto über die E-Mail der signierten
+    Assertion.
 
 ### SSO: Einladung per SSO, alter Einladungs-Endpunkt entfernt (nächstes Release nach v0.46.24)
 

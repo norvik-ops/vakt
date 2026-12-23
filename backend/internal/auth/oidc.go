@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -25,12 +24,6 @@ import (
 	"github.com/matharnica/vakt/internal/shared/apperr"
 	shareddb "github.com/matharnica/vakt/internal/shared/db"
 )
-
-// SAMLCallbackInput carries the SAML response from the IdP.
-type SAMLCallbackInput struct {
-	SAMLResponse string `json:"saml_response" validate:"required"`
-	RelayState   string `json:"relay_state"`
-}
 
 // ErrCasdoorNotConfigured is returned when CASDOOR_URL is not set.
 var ErrCasdoorNotConfigured = errors.New("OIDC: configure CASDOOR_URL env var")
@@ -88,7 +81,7 @@ var ErrSSOAccountInactive = errors.New("SSO: account is deactivated or not a mem
 // identityConflict reports whether linking an account found by e-mail to
 // (provider, subject) would move an identity that is already bound:
 //   - same provider, other subject (story 3.3 Hinweis, PR #361);
-//   - a direct-SAML account met by any other path (Casdoor proxy, OIDC): those
+//   - a direct-SAML account met by any other path (OIDC): those
 //     never re-hang an account bound to a customer IdP (R1-SEC-01);
 //   - a direct-SAML login meeting a legacy "saml" binding (raw NameID from
 //     before 2026-11-09) with another NameID.
@@ -150,14 +143,6 @@ type casdoorUserProfile struct {
 	EmailVerified bool   `json:"emailVerified"`
 	Avatar        string `json:"avatar"`
 	Provider      string `json:"provider"`
-}
-
-// casdoorSAMLResponse is the JSON response from Casdoor's SAML login endpoint.
-type casdoorSAMLResponse struct {
-	Sub   string `json:"sub"`
-	Name  string `json:"name"`
-	Email string `json:"email"`
-	Error string `json:"error"`
 }
 
 // casdoorEnvelope is the response Casdoor's own API controllers return:
@@ -665,101 +650,6 @@ func (s *Service) ssoMembershipRole(ctx context.Context, userID, orgID string) (
 	return role, nil
 }
 
-// SAMLLogin processes a SAML assertion consumer response proxied via Casdoor.
-// deviceHint is the caller's User-Agent header (truncated to 120 chars).
-func (s *Service) SAMLLogin(ctx context.Context, cfg *config.Config, samlResponse, relayState, deviceHint string) (*AuthResponse, error) {
-	if cfg.CasdoorURL == "" {
-		return nil, ErrCasdoorNotConfigured
-	}
-
-	samlURL := strings.TrimRight(cfg.CasdoorURL, "/") + "/api/saml/login"
-	samlBody := map[string]string{
-		"saml_response": samlResponse,
-		"relay_state":   relayState,
-	}
-	samlBodyJSON, err := json.Marshal(samlBody)
-	if err != nil {
-		return nil, fmt.Errorf("SAML: marshal request: %w", err)
-	}
-
-	httpClient := &http.Client{Timeout: 10 * time.Second}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, samlURL, bytes.NewReader(samlBodyJSON))
-	if err != nil {
-		return nil, fmt.Errorf("SAML: create request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("SAML: request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("SAML: read response: %w", err)
-	}
-
-	var samlResp casdoorSAMLResponse
-	if err := json.Unmarshal(respBody, &samlResp); err != nil {
-		return nil, fmt.Errorf("SAML: parse response: %w", err)
-	}
-	if samlResp.Error != "" {
-		return nil, fmt.Errorf("SAML: Casdoor error: %s", samlResp.Error)
-	}
-	// Read the profile through the same envelope-tolerant parse as the OIDC path.
-	// This endpoint is a Casdoor controller too, so the flat struct above has the
-	// shape R1-07-B07-1 broke on. Unlike the OIDC path this is NOT measured — no
-	// SAML flow was driven against a real Casdoor (SA-07 V07r-1) — the parse is
-	// simply tolerant of both shapes, and a flat body still lands in samlResp.
-	profile, err := parseCasdoorProfile(respBody)
-	if err != nil {
-		return nil, fmt.Errorf("SAML: parse response: %w", err)
-	}
-	if profile.Sub != "" {
-		samlResp.Sub = profile.Sub
-	}
-	if profile.Email != "" {
-		samlResp.Email = profile.Email
-	}
-	if profile.Name != "" {
-		samlResp.Name = profile.Name
-	}
-	if samlResp.Sub == "" && samlResp.Email == "" {
-		return nil, fmt.Errorf("SAML: received empty user profile from Casdoor")
-	}
-	// I-2, as on the OIDC path: no subject, no login. The e-mail used to become
-	// the subject here, so the subject lookup matched an account bound to
-	// oidc_subject = e-mail without any e-mail confirmation (security review F6).
-	if samlResp.Sub == "" {
-		s.recordLogin(ctx, "", "", samlResp.Email, deviceHint, "saml", "oidc_failed")
-		return nil, ErrOIDCNoSubject
-	}
-
-	// This path never sees the SAML assertion itself, only Casdoor's answer, so
-	// the e-mail counts as confirmed only when Casdoor states emailVerified =
-	// true; a missing field is unconfirmed, as on the OIDC path (ADR-0033). It
-	// gates both linking an existing account by e-mail and accepting an
-	// invitation (security review F6). Before, linking was hard-wired to true,
-	// so a Casdoor account claiming someone else's e-mail could take over that
-	// Vakt account. An account already bound by subject is unaffected.
-	// JIT follows CASDOOR_JIT_PROVISIONING like the OIDC path (default off);
-	// it used to be hard-wired on here (security review F6).
-	userID, orgID, roles, err := s.provisionOIDCUser(ctx, samlResp.Sub, "", "saml", samlResp.Email, samlResp.Name, "", "", profile.EmailVerified, cfg.CasdoorJITProvisioning)
-	if err != nil {
-		// S22-3: failed SAML auch persistieren.
-		s.recordLogin(ctx, "", "", samlResp.Email, deviceHint, "saml", ssoFailureResult(err, "oidc_failed"))
-		return nil, fmt.Errorf("SAML: provision user: %w", err)
-	}
-
-	authResp, tokErr := s.issueTokenPair(ctx, userID, orgID, roles, deviceHint, true /* SSO: IdP-authenticated */)
-	if tokErr == nil {
-		// S22-3: erfolgreicher SAML-Login.
-		s.recordLogin(ctx, orgID, userID, samlResp.Email, deviceHint, "saml", "ok")
-	}
-	return authResp, tokErr
-}
-
 // provisionSAMLUser provisions a user from a direct SAML assertion (S21-1).
 // When jitEnabled=false, a missing user causes ErrSAMLUserNotProvisioned.
 func (s *Service) provisionSAMLUser(ctx context.Context, orgID, nameID, email, displayName, deviceHint string, jitEnabled bool) (*AuthResponse, error) {
@@ -782,7 +672,8 @@ func (s *Service) provisionSAMLUser(ctx context.Context, orgID, nameID, email, d
 	// org, and a holder that left the org still holds it. Migration 271 enforces
 	// the same rule with a partial UNIQUE index.
 	// The legacy row is also bound to the e-mail of the assertion (review PR
-	// #366): a Casdoor-proxy account carries provider "saml" too, and its
+	// #366): an account of the Casdoor SAML proxy (removed 2026-12-23, its rows
+	// remain) carries provider "saml" too, and its
 	// subject can be any value (also an e-mail), so a NameID equal to that
 	// subject alone must not take the account over (GO-2026-6909).
 	// orgid-lint: global — the legacy row is bound to orgID via org_members; the
@@ -864,7 +755,7 @@ func (s *Service) provisionOIDCUser(ctx context.Context, oidcSubject, legacySubj
 
 func (s *Service) provisionOIDCUserOnce(ctx context.Context, oidcSubject, legacySubject, provider, email, displayName, avatarURL, targetOrgID string, emailVerified, createIfNotFound bool) (string, string, []string, error) {
 	// Fail closed on a profile without an email — for every SSO path, since all
-	// of them (OIDC, SAML via Casdoor, direct SAML) provision through here.
+	// of them (OIDC, direct SAML) provision through here.
 	// The old behaviour was to create the account with an empty email, which the
 	// UNIQUE index then turned into a permanent lock-out for every further
 	// email-less login (R1-07-B07-1).
@@ -1126,7 +1017,7 @@ func (s *Service) createOIDCUser(ctx context.Context, orgID, oidcSubject, provid
 // Deliberately NOT an ErrSSOAccountInactive: on the direct-SAML path an
 // account outside the organisation must keep ending as the generic
 // saml_provision_failed (C-7, it must not reveal another organisation). The
-// Casdoor paths map it to sso_account_inactive (SSOErrorCode, SAMLCallback).
+// Casdoor OIDC paths map it to sso_account_inactive (SSOErrorCode).
 var errJITEmailTaken = errors.New("SSO: an account with this e-mail already exists")
 
 // retryAfterRace reports whether a provisioning attempt lost a race against a

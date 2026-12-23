@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Elastic-2.0
 
 // S21-1: Direct SAML 2.0 SP implementation using crewjam/saml.
-// This supplements the Casdoor-based SAML proxy: when an org has a row in
-// org_saml_configs, all SAML traffic is handled here without Casdoor.
-// Casdoor-based SAML continues to work for orgs that don't configure direct SAML.
+// All SAML traffic is handled here without Casdoor, configured by a row in
+// org_saml_configs. The Casdoor-based SAML proxy it once supplemented is
+// removed (2026-12-23); accounts it bound keep provider "saml".
 package auth
 
 import (
@@ -419,34 +419,60 @@ func (h *Handler) samlDB() *pgxpool.Pool {
 // One customer per server, one organisation: the instance's organisation is the
 // org this SP acts for. A context value still wins if one is ever set, so a
 // future authenticated mount keeps working unchanged.
-func (h *Handler) samlOrgID(c echo.Context) string {
+//
+// ("", nil) means there is no organisation (un-setup instance, or no
+// database wired): SAML is not configured. A failed lookup is returned as an
+// error and must not be read as "not configured" (review PR #369).
+func (h *Handler) samlOrgID(c echo.Context) (string, error) {
 	if orgID, _ := c.Get("org_id").(string); orgID != "" {
-		return orgID
+		return orgID, nil
 	}
 	if h.service == nil || h.service.db == nil {
-		return ""
+		return "", nil
 	}
 	orgID, err := h.service.resolveInstanceOrg(c.Request().Context())
-	if err != nil {
-		log.Warn().Err(err).Msg("saml_direct: cannot resolve the instance organisation")
-		return ""
+	if errors.Is(err, ErrNoOrganization) {
+		return "", nil
 	}
-	return orgID
+	if err != nil {
+		return "", err
+	}
+	return orgID, nil
 }
 
 // SAMLDirectMetadata serves GET /api/v1/auth/saml/metadata using the org's
-// direct SAML SP config. Falls back to Casdoor proxy if no direct config.
+// direct SAML SP config.
+//
+// There is no Casdoor fallback any more (2026-12-23): it served Casdoor's
+// metadata for the removed Casdoor SAML proxy, and it also answered a failed
+// config read with those wrong metadata (R1-KW-224). Now an un-setup instance
+// and a missing or disabled config are 404 AUTH_SAML_NOT_CONFIGURED, a failed
+// read (of the instance organisation or of the config) is 503
+// AUTH_SAML_UNAVAILABLE, an unusable config 500 AUTH_SAML_CONFIG_ERROR.
 func (h *Handler) SAMLDirectMetadata(c echo.Context) error {
-	orgID := h.samlOrgID(c)
-	if orgID == "" {
-		// No organisation at all (un-setup instance): Casdoor fallback.
-		return h.SAMLMetadata(c)
+	orgID, err := h.samlOrgID(c)
+	if err != nil {
+		log.Error().Err(err).Msg("saml_direct: metadata: cannot resolve the instance organisation")
+		return samlMetadataUnavailable(c)
+	}
+	if orgID == "" || h.cfg == nil {
+		return samlMetadataNotConfigured(c)
 	}
 
 	masterKey := masterKeyFromHex(h.cfg.SecretKey)
 	cfg, err := LoadOrgSAMLConfig(c.Request().Context(), h.samlDB(), orgID, masterKey)
-	if err != nil || cfg == nil || !cfg.Enabled {
-		return h.SAMLMetadata(c)
+	switch {
+	case errors.Is(err, errSAMLConfigRead):
+		log.Error().Err(err).Str("org_id", orgID).Msg("saml_direct: metadata: SAML config not readable")
+		return samlMetadataUnavailable(c)
+	case err != nil:
+		log.Error().Err(err).Str("org_id", orgID).Msg("saml_direct: metadata: SAML config unusable")
+		return c.JSON(http.StatusInternalServerError, map[string]string{
+			"error": "SAML SP configuration error",
+			"code":  "AUTH_SAML_CONFIG_ERROR",
+		})
+	case cfg == nil || !cfg.Enabled:
+		return samlMetadataNotConfigured(c)
 	}
 
 	sp, err := buildSAMLSP(cfg)
@@ -467,6 +493,24 @@ func (h *Handler) SAMLDirectMetadata(c echo.Context) error {
 	}
 
 	return c.Blob(http.StatusOK, "application/xml", metadataXML)
+}
+
+// samlMetadataUnavailable answers GET /auth/saml/metadata when a lookup it
+// needs failed (database unreachable, timeout): try again later, not "off".
+func samlMetadataUnavailable(c echo.Context) error {
+	return c.JSON(http.StatusServiceUnavailable, map[string]string{
+		"error": "SAML configuration temporarily unavailable",
+		"code":  "AUTH_SAML_UNAVAILABLE",
+	})
+}
+
+// samlMetadataNotConfigured answers GET /auth/saml/metadata when the instance
+// has no enabled direct SAML SP.
+func samlMetadataNotConfigured(c echo.Context) error {
+	return c.JSON(http.StatusNotFound, map[string]string{
+		"error": "SAML is not configured",
+		"code":  "AUTH_SAML_NOT_CONFIGURED",
+	})
 }
 
 // ─── Direct SAML, started by the user (story sso-lauffaehig, Teil C) ────────
@@ -537,8 +581,8 @@ type samlDirectMode int
 const (
 	// samlDirectNotConfigured: no row, or the row is disabled. SAML is not
 	// offered (C-11). The ACS no longer falls through to the Casdoor proxy: that
-	// path answered JSON in the browser (G-15). The Casdoor proxy keeps its own
-	// route POST /auth/saml/callback.
+	// path answered JSON in the browser (G-15). The proxy itself is removed
+	// (2026-12-23).
 	samlDirectNotConfigured samlDirectMode = iota
 	// samlDirectUse: an enabled direct config was loaded.
 	samlDirectUse

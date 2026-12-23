@@ -11,8 +11,8 @@ import (
 // R1-W8C-N1(c): a genuine load error (config row present but unreadable) must
 // fail closed and be told apart from "not configured" — the former is logged as
 // an error. Since story sso-lauffaehig Teil C neither falls through to the
-// Casdoor proxy any more: both end in sso_unavailable (C-11), the proxy keeps
-// its own route POST /auth/saml/callback.
+// Casdoor proxy any more: both end in sso_unavailable (C-11). The proxy itself
+// is removed (2026-12-23).
 func TestClassifySAMLDirect(t *testing.T) {
 	tests := []struct {
 		name    string

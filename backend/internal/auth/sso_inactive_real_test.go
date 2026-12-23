@@ -4,38 +4,34 @@
 package auth
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/labstack/echo/v4"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
-
-	"github.com/matharnica/vakt/internal/config"
 )
 
 // E1 (R1-KW-205, Story sso-lauffaehig G-6, G-7, G-22): Ein deaktiviertes Konto
 // (users.is_active = FALSE) bekam per SSO eine Sitzung, weil provisionOIDCUser
 // is_active nie las. Fehlte die Mitgliedschaft, endete der Login in HTTP 500.
 //
-// Die Tests fahren jeden der drei SSO-Wege bis zur HTTP-Antwort gegen eine
-// echte Datenbank: OIDC über Casdoor (OIDCCallback), SAML über Casdoor
-// (SAMLCallback) und Direkt-SAML (completeSAMLLogin). Casdoor ist ein Stub,
-// der Rest ist echt. Geprüft wird, was zählt: Statuscode und Fehlercode, keine
-// Zeile in refresh_sessions, kein Cookie access_token, der login_history-Eintrag.
+// Die Tests fahren jeden der SSO-Wege bis zur HTTP-Antwort gegen eine
+// echte Datenbank: OIDC über Casdoor (OIDCCallback) und Direkt-SAML
+// (completeSAMLLogin). Casdoor ist ein Stub, der Rest ist echt. Den
+// Casdoor-SAML-Proxy gibt es seit 2026-12-23 nicht mehr. Geprüft wird, was
+// zählt: Statuscode und Fehlercode, keine Zeile in refresh_sessions, kein
+// Cookie access_token, der login_history-Eintrag.
 
 type ssoAccountState struct {
 	name     string
 	active   bool
 	member   bool
 	wantOK   bool
-	wantCode string // JSON-Code (Casdoor-Wege) bzw. error-Parameter (Direkt-SAML)
+	wantCode string // error-Parameter des OIDC-Wegs
 	// directCode weicht beim Direkt-SAML ab, wo das Konto ohne Mitgliedschaft
 	// gar nicht gefunden wird (Suche ist an die Org gebunden, R1-SEC-01) und der
 	// JIT-Versuch an der eindeutigen E-Mail scheitert. 5.8: bei Direkt-SAML
@@ -121,48 +117,6 @@ func requireNoAccessCookie(t *testing.T, rec *httptest.ResponseRecorder) {
 	}
 }
 
-// casdoorSAMLStub beantwortet /api/saml/login so, wie SAMLLogin es liest.
-func casdoorSAMLStub(t *testing.T, sub, email string) *httptest.Server {
-	t.Helper()
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/saml/login", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"sub": sub, "email": email, "name": "SSO Test"})
-	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return srv
-}
-
-func postJSON(t *testing.T, handler echo.HandlerFunc, path string, body map[string]string) *httptest.ResponseRecorder {
-	t.Helper()
-	b, err := json.Marshal(body)
-	require.NoError(t, err)
-	e := echo.New()
-	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(b))
-	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
-	rec := httptest.NewRecorder()
-	require.NoError(t, handler(e.NewContext(req, rec)))
-	return rec
-}
-
-func requireCasdoorOutcome(t *testing.T, pool *pgxpool.Pool, st ssoAccountState, rec *httptest.ResponseRecorder, userID, email string) {
-	t.Helper()
-	require.NotEqual(t, http.StatusInternalServerError, rec.Code, "SSO-Login endet in 500: %s", rec.Body.String())
-	if st.wantOK {
-		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		require.Equal(t, 1, sessionCount(t, pool, userID), "Gegenprobe: aktives Mitglied muss eine Sitzung bekommen")
-	} else {
-		require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
-		var body map[string]string
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-		require.Equal(t, st.wantCode, body["code"])
-		require.Equal(t, 0, sessionCount(t, pool, userID), "abgelehnter SSO-Login hat eine Sitzung angelegt")
-		requireNoAccessCookie(t, rec)
-	}
-	require.Equal(t, st.wantHistory, lastLoginResult(t, pool, email))
-}
-
 // OIDC läuft seit Schritt 3b (story sso-lauffaehig A2) als Browserweg: Einstieg
 // und Rückweg per GET, Ablehnung als 302 auf /login?error=<code>. Der Test fährt
 // den ganzen Weg über newOIDCEnv (oidc_flow_test.go), Konto in der
@@ -207,25 +161,6 @@ func TestSSOInactive_OIDCEmailMatchDoesNotLinkInactiveAccount(t *testing.T) {
 		`SELECT oidc_subject FROM users WHERE id = $1::uuid`, userID).Scan(&subject))
 	require.Nil(t, subject, "deaktiviertes Konto wurde mit dem IdP-Subject verknüpft")
 	require.Equal(t, "inactive", lastLoginResult(t, env.pool, email))
-}
-
-func TestSSOInactive_SAMLViaCasdoor(t *testing.T) {
-	pool := samlTakeoverDB(t)
-	for _, st := range ssoAccountStates {
-		t.Run(st.name, func(t *testing.T) {
-			tag := samlTakeoverTag()
-			orgID := seedSAMLOrg(t, pool, "sso-inactive-saml-"+tag)
-			sub := "saml-inactive-sub-" + tag
-			email := "saml-inactive-" + tag + "@example.com"
-			userID := seedSSOAccount(t, pool, orgID, email, sub, "saml", st.active, st.member)
-
-			casdoor := casdoorSAMLStub(t, sub, email)
-			h := NewHandler(NewService(pool, nil, mustInternalKey(t)), &config.Config{CasdoorURL: casdoor.URL})
-			rec := postJSON(t, h.SAMLCallback, "/api/v1/auth/saml/callback",
-				map[string]string{"saml_response": "x", "relay_state": "y"})
-			requireCasdoorOutcome(t, pool, st, rec, userID, email)
-		})
-	}
 }
 
 func TestSSOInactive_DirectSAML(t *testing.T) {

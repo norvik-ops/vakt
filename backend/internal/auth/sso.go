@@ -189,8 +189,7 @@ type OIDCConfigSource func(ctx context.Context, orgID string) (*OIDCClientConfig
 // matched: the subject and the issuer tag it is bound to (stored in
 // users.oidc_subject / users.oidc_provider), the e-mail and the display name.
 // EmailVerified is true when the identity provider confirmed the e-mail (OIDC
-// emailVerified; on direct SAML the signed assertion counts as confirmed; the
-// Casdoor SAML proxy only when Casdoor reports emailVerified = true).
+// emailVerified; on direct SAML the signed assertion counts as confirmed).
 type SSOIdentity struct {
 	Subject       string
 	Issuer        string

@@ -58,13 +58,18 @@ Unterstützte IdPs: Azure Entra ID (Microsoft 365), Okta, OneLogin, Google Works
   Benutzername als NameID nur, wenn Nutzer dieses Feld im IdP nicht selbst ändern können — sonst
   kann ein Nutzer seine NameID auf die eines anderen setzen. Entra ID, Okta, Keycloak und Casdoor
   senden in der Standardeinstellung eine stabile Kennung, bei AD FS die Claim-Regel prüfen.
-- **Bindung an Direkt-SAML.** Ein Konto, das an Direkt-SAML gebunden ist, übernimmt ein OIDC- oder
-  Casdoor-Proxy-Login nicht per E-Mail (Schutz vor Kontoübernahme). Ein Werkzeug, das diese
+- **Bindung an Direkt-SAML.** Ein Konto, das an Direkt-SAML gebunden ist, übernimmt ein OIDC-Login
+  nicht per E-Mail (Schutz vor Kontoübernahme). Ein Werkzeug, das diese
   Bindung löst, gibt es derzeit nicht; wer von Direkt-SAML zu OIDC wechselt, braucht dafür Hilfe
   vom Betreiber (Backlog).
-- **Casdoor-Proxy und E-Mail.** Der SAML-Proxy über Casdoor (`POST /api/v1/auth/saml/callback`)
-  verknüpft ein bestehendes Konto per E-Mail nur, wenn Casdoor `emailVerified` meldet — wie bei
-  OIDC. Sonst `sso_email_not_verified`. Per Casdoor-Subject gebundene Konten sind nicht betroffen.
+- **Kein Casdoor-SAML-Proxy mehr.** Den Weg `POST /api/v1/auth/saml/callback` gibt es seit
+  2026-12-23 nicht mehr (Casdoor v4.38.0 hat den Endpunkt `POST /api/saml/login` nicht, den er
+  brauchte). SAML läuft nur direkt; Casdoor kann der IdP sein (1.5a). Konten aus dem Proxy
+  (`oidc_provider = 'saml'`) übernimmt Direkt-SAML nur bei gleichem Subject und gleicher E-Mail,
+  sonst `saml_provision_failed`; Anleitung in `docs/UPGRADE.md`.
+- **SP-Metadaten** (`GET /api/v1/auth/saml/metadata`) gibt es nur mit aktiver
+  Direkt-SAML-Konfiguration; sonst 404 `AUTH_SAML_NOT_CONFIGURED`, bei einem Lesefehler 503
+  `AUTH_SAML_UNAVAILABLE`.
 - **Lizenz** mit SAML (Pro), kein Demo-Modus.
 
 ### 1.1 AzureAD / Microsoft Entra ID
@@ -196,7 +201,7 @@ MFA-geprüft (`mfa = true`): die Zwei-Faktor-Prüfung liegt beim IdP.
 
 Brechende Änderung: Der Einstieg gab früher JSON `{redirect_url}` zurück, die ACS JSON mit
 Tokens. Die ACS fällt ohne Direkt-SAML-Konfiguration auch nicht mehr auf den Casdoor-Proxy
-zurück; der Casdoor-Proxy behält seine eigene Route `POST /api/v1/auth/saml/callback`.
+zurück; den Proxy-Weg `POST /api/v1/auth/saml/callback` gibt es nicht mehr.
 
 ### 1.5a Casdoor als SAML-IdP
 
@@ -350,7 +355,7 @@ Bis das umgesetzt ist, die Konfiguration über die Umgebungsvariablen vornehmen.
 Hinweis (2026-12-23): neu in diesem Release.
 
 Ein Admin lädt eine Person unter *Team → Einladen* ein und wählt die Rolle. Meldet sich die
-Person danach per SSO an (OIDC, SAML über Casdoor oder Direkt-SAML), legt Vakt ihr Konto an.
+Person danach per SSO an (OIDC oder Direkt-SAML), legt Vakt ihr Konto an.
 Den Link aus der Einladungsmail braucht sie dafür nicht.
 
 - **Was zählt:** eine offene Einladung der Organisation dieser Instanz mit derselben E-Mail
@@ -362,9 +367,7 @@ Den Link aus der Einladungsmail braucht sie dafür nicht.
 - **Gilt auch bei JIT aus.** Bei JIT an schlägt die Rolle der Einladung die JIT-Rolle Viewer.
 - **OIDC:** Nur wenn der IdP die E-Mail als bestätigt meldet. Sonst endet der Login mit
   `sso_email_not_verified`, die Einladung bleibt offen, und Vakt legt auch per JIT kein Konto
-  an. Bei Direkt-SAML gilt die signierte Assertion als Bestätigung. Beim SAML-Proxy über
-  Casdoor (`POST /auth/saml/callback`) sieht Vakt die Assertion nicht selbst; dort zählt die
-  Einladung nur, wenn Casdoor `emailVerified` meldet, sonst `sso_email_not_verified`.
+  an. Bei Direkt-SAML gilt die signierte Assertion als Bestätigung.
 - **Weitere offene Einladungen derselben Person** in dieser Organisation gelten mit der
   Annahme ebenfalls als angenommen. Es gilt die Rolle der neuesten.
 - **Deaktivierte Konten bleiben gesperrt.** Gibt es schon ein Konto mit dieser E-Mail, auch

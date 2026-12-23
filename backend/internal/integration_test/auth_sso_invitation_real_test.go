@@ -7,10 +7,7 @@ package integration_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -35,8 +32,9 @@ import (
 // Jeder Test bekommt eine frische Postgres mit allen Migrationen. Die
 // Einladungsannahme ist die echte usermgmt.Service.ClaimInvitationForSSO, so
 // verdrahtet wie in cmd/api/routes.go. Casdoor ist ein Stub, der Rest echt.
-// Die drei Wege: OIDC (OIDCLoginForTest), SAML über Casdoor (SAMLLogin) und
-// Direkt-SAML nach geprüfter Signatur (DirectSAMLLoginForTest).
+// Die Wege: OIDC (OIDCLoginForTest) und Direkt-SAML nach geprüfter Signatur
+// (DirectSAMLLoginForTest). Den Casdoor-SAML-Proxy gibt es seit 2026-12-23
+// nicht mehr.
 
 type invEnv struct {
 	t        *testing.T
@@ -133,30 +131,6 @@ func (env *invEnv) oidc(sub, email string, verified, jit bool) (*auth.AuthRespon
 	}, "code-"+sub, "ua")
 }
 
-// samlCasdoor fährt den Casdoor-SAML-Proxy (SAMLLogin) mit einem Stub für /api/saml/login.
-// verified = false lässt emailVerified weg (fehlend zählt als unbestätigt).
-func (env *invEnv) samlCasdoor(sub, email string, verified bool) (*auth.AuthResponse, error) {
-	env.t.Helper()
-	return env.samlCasdoorJIT(sub, email, verified, true)
-}
-
-// samlCasdoorJIT ist samlCasdoor mit CASDOOR_JIT_PROVISIONING = jit.
-func (env *invEnv) samlCasdoorJIT(sub, email string, verified, jit bool) (*auth.AuthResponse, error) {
-	env.t.Helper()
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/saml/login", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		body := map[string]any{"sub": sub, "email": email, "name": "Sami SAML"}
-		if verified {
-			body["emailVerified"] = true
-		}
-		_ = json.NewEncoder(w).Encode(body)
-	})
-	srv := httptest.NewServer(mux)
-	env.t.Cleanup(srv.Close)
-	return env.svc.SAMLLogin(env.ctx, &config.Config{CasdoorURL: srv.URL, CasdoorJITProvisioning: jit}, "PHNhbWw+", "", "ua")
-}
-
 func (env *invEnv) samlDirect(nameID, email string, jit bool) (*auth.AuthResponse, error) {
 	env.t.Helper()
 	return env.svc.DirectSAMLLoginForTest(env.ctx, env.orgID, nameID, email, "Dora Direkt", jit)
@@ -189,10 +163,6 @@ func TestSSOInvitation_G6a_AcceptedOnEveryPath(t *testing.T) {
 		{"OIDC, JIT an: Rolle der Einladung schlägt Viewer", "Admin", "Admin", "admin",
 			func(env *invEnv, email string) (*auth.AuthResponse, error) {
 				return env.oidc("sub-"+email, email, true, true)
-			}},
-		{"SAML über Casdoor", "InternalAuditor", "InternalAuditor", "viewer",
-			func(env *invEnv, email string) (*auth.AuthResponse, error) {
-				return env.samlCasdoor("sub-"+email, email, true)
 			}},
 		{"Direkt-SAML, JIT aus", "SecurityAnalyst", "SecurityAnalyst", "editor",
 			func(env *invEnv, email string) (*auth.AuthResponse, error) {
@@ -249,9 +219,6 @@ func TestSSOInvitation_G6b_SCIMDeactivatedStaysLocked(t *testing.T) {
 	paths := []path{
 		{"OIDC", func(env *invEnv, sub, email string) (*auth.AuthResponse, error) {
 			return env.oidc(sub, email, true, true)
-		}},
-		{"SAML über Casdoor", func(env *invEnv, sub, email string) (*auth.AuthResponse, error) {
-			return env.samlCasdoor(sub, email, true)
 		}},
 		{"Direkt-SAML", func(env *invEnv, sub, email string) (*auth.AuthResponse, error) {
 			return env.samlDirect(sub, email, true)
@@ -387,10 +354,6 @@ func TestSSOInvitation_G6d_ConcurrentLoginsYieldOneAccount(t *testing.T) {
 			login: func(env *invEnv, sub, email string) (*auth.AuthResponse, error) {
 				return env.oidc(sub, email, true, true)
 			}},
-		{name: "SAML über Casdoor, JIT aus",
-			login: func(env *invEnv, sub, email string) (*auth.AuthResponse, error) {
-				return env.samlCasdoorJIT(sub, email, true, false)
-			}},
 		{name: "Direkt-SAML, JIT aus",
 			login: func(env *invEnv, sub, email string) (*auth.AuthResponse, error) {
 				return env.samlDirect(sub, email, false)
@@ -455,65 +418,6 @@ func TestSSOInvitation_WithoutClaimerBehavesAsNoInvitation(t *testing.T) {
 	assert.True(t, env.invitationOpen(invID))
 }
 
-// Security-Review F6: Der Casdoor-SAML-Proxy sieht die Assertion nicht selbst,
-// nur die Antwort von Casdoor. Eine Einladung zählt dort nur, wenn Casdoor
-// emailVerified = true meldet; fehlt das Feld, gilt die E-Mail als unbestätigt.
-func TestSSOInvitation_CasdoorSAMLProxyNeedsConfirmedEmail(t *testing.T) {
-	env := newInvEnv(t)
-	email := "proxy-unbestaetigt@example.org"
-	invID := env.invite(env.orgID, email, "Admin", 7*24*time.Hour, false)
-
-	_, err := env.samlCasdoor("sub-proxy", email, false)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, auth.ErrEmailNotVerified)
-	assert.True(t, env.invitationOpen(invID), "Einladung bleibt offen")
-	assert.Equal(t, 0, env.usersWith(email), "kein Rückfall auf JIT, kein Konto")
-	assert.Equal(t, 0, env.sessionsOf(email), "G-22: keine Sitzung")
-}
-
-// Security-Review (HIGH): Der Proxy verknüpfte ein bestehendes Konto per E-Mail
-// mit fest emailVerified = true. Ein Casdoor-Konto mit fremder, unbestätigter
-// E-Mail übernahm so das Vakt-Konto. Jetzt gilt dieselbe Regel wie bei OIDC
-// (ADR-0033): Verknüpfen nur mit gemeldetem emailVerified. Ein per Subject schon
-// gebundenes Konto meldet sich weiter an; JIT ohne Einladung bleibt.
-// (Bis zu diesem Fix hieß der Test ...KeepsExistingBehaviour und verlangte das
-// Verknüpfen ohne emailVerified.)
-func TestSSOInvitation_CasdoorSAMLProxyLinksOnlyConfirmedEmail(t *testing.T) {
-	env := newInvEnv(t)
-	email := "proxy-alt@example.org"
-	var userID string
-	require.NoError(t, env.pool.QueryRow(env.ctx,
-		`INSERT INTO users (email, is_active, role) VALUES ($1, TRUE, 'viewer') RETURNING id::text`, email,
-	).Scan(&userID))
-	require.NoError(t, ensureMember(env.ctx, env.pool, userID, env.orgID))
-	bound := func() string {
-		var sub string
-		require.NoError(t, env.pool.QueryRow(env.ctx,
-			`SELECT COALESCE(oidc_subject, '') FROM users WHERE id = $1::uuid`, userID).Scan(&sub))
-		return sub
-	}
-
-	_, err := env.samlCasdoor("sub-angreifer", email, false)
-	require.Error(t, err, "ohne emailVerified keine Verknüpfung")
-	assert.ErrorIs(t, err, auth.ErrEmailNotVerified)
-	assert.Equal(t, auth.SSOErrEmailNotVerified, auth.SSOErrorCode(err))
-	assert.Empty(t, bound(), "Konto bleibt ungebunden")
-	assert.Equal(t, 0, env.sessionsOf(email), "keine Sitzung")
-
-	resp, err := env.samlCasdoor("sub-proxy-alt", email, true)
-	require.NoError(t, err, "mit bestätigter E-Mail wird verknüpft")
-	assert.Equal(t, userID, env.claims(resp).UserID)
-	assert.Equal(t, "sub-proxy-alt", bound())
-
-	resp, err = env.samlCasdoor("sub-proxy-alt", email, false)
-	require.NoError(t, err, "per Subject gebundenes Konto meldet sich ohne emailVerified weiter an")
-	assert.Equal(t, userID, env.claims(resp).UserID)
-
-	resp, err = env.samlCasdoor("sub-proxy-neu", "proxy-neu@example.org", false)
-	require.NoError(t, err, "ohne Einladung bleibt die JIT-Anlage des Proxys")
-	assert.Equal(t, []string{"Viewer"}, env.claims(resp).Roles)
-}
-
 // Dieselbe Fehlerklasse ohne Einladung: Die Kontosuche vergleicht die E-Mail
 // exakt. Ohne Prüfung legte JIT neben einem deaktivierten "Kim@…" einen aktiven
 // Zwilling "kim@…" an und hob so die Deaktivierung auf.
@@ -528,10 +432,6 @@ func TestSSOJIT_NoActiveTwinOfDeactivatedAccountInOtherSpelling(t *testing.T) {
 	}{
 		{"OIDC, JIT an", func(env *invEnv) (*auth.AuthResponse, error) {
 			return env.oidc("sub-kim", "kim@example.org", true, true)
-		},
-			auth.SSOErrorCode, auth.SSOErrAccountInactive},
-		{"SAML über Casdoor", func(env *invEnv) (*auth.AuthResponse, error) {
-			return env.samlCasdoor("sub-kim", "kim@example.org", true)
 		},
 			auth.SSOErrorCode, auth.SSOErrAccountInactive},
 		{"Direkt-SAML, JIT an", func(env *invEnv) (*auth.AuthResponse, error) {
@@ -552,43 +452,6 @@ func TestSSOJIT_NoActiveTwinOfDeactivatedAccountInOtherSpelling(t *testing.T) {
 			assert.Equal(t, 0, env.sessionsOf("kim@example.org"))
 		})
 	}
-}
-
-// Security-Review (MED): Ohne sub machte der Proxy die E-Mail zum Subject. Die
-// Subject-Suche traf so ein Konto mit oidc_subject = E-Mail, ganz ohne
-// E-Mail-Bestätigung. Jetzt gilt I-2 wie bei OIDC: kein Subject, kein Login.
-func TestSSOInvitation_CasdoorSAMLProxyWithoutSubjectIsRefused(t *testing.T) {
-	env := newInvEnv(t)
-	email := "proxy-altbindung@example.org"
-	var userID string
-	require.NoError(t, env.pool.QueryRow(env.ctx,
-		`INSERT INTO users (email, is_active, role, oidc_provider, oidc_subject)
-		 VALUES ($1, TRUE, 'viewer', 'saml', $1) RETURNING id::text`, email,
-	).Scan(&userID))
-	require.NoError(t, ensureMember(env.ctx, env.pool, userID, env.orgID))
-
-	_, err := env.samlCasdoor("", email, false)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, auth.ErrOIDCNoSubject)
-	assert.Equal(t, 0, env.sessionsOf(email), "keine Sitzung")
-	assert.Equal(t, 1, env.usersWith(email))
-}
-
-// Security-Review (LOW): Der Proxy legte per JIT immer an, auch mit
-// CASDOOR_JIT_PROVISIONING aus. Jetzt gilt die Einstellung wie bei OIDC; eine
-// Einladung gilt auch bei JIT aus.
-func TestSSOInvitation_CasdoorSAMLProxyHonoursJITSetting(t *testing.T) {
-	env := newInvEnv(t)
-	_, err := env.samlCasdoorJIT("sub-unbekannt", "unbekannt@example.org", true, false)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, auth.ErrSAMLUserNotProvisioned)
-	assert.Equal(t, 0, env.usersWith("unbekannt@example.org"), "JIT aus legt kein Konto an")
-
-	invID := env.invite(env.orgID, "eingeladen-proxy@example.org", "Admin", 7*24*time.Hour, false)
-	resp, err := env.samlCasdoorJIT("sub-eingeladen", "eingeladen-proxy@example.org", true, false)
-	require.NoError(t, err, "Einladung gilt auch bei JIT aus")
-	assert.Equal(t, []string{"Admin"}, env.claims(resp).Roles)
-	assert.False(t, env.invitationOpen(invID))
 }
 
 // G-6d, Code-Review F6: Link-Annahme (AcceptInvitation) und SSO-Login derselben

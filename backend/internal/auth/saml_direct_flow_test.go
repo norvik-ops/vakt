@@ -881,8 +881,9 @@ func TestSAMLFlow_ambiguousEmailIsRefused(t *testing.T) {
 // ─── Security-Review Runde 2: gleiche Regel für alle Anbieter ────────────────
 
 // Die Bindungsregel aus provisionOIDCUser (identityConflict) für den
-// Casdoor-SAML-Proxy (Provider "saml") und den Direkt-SAML-Altbestand, über die
-// Service-Schicht gegen die echte Datenbank.
+// Altbestand mit Provider "saml" (Direkt-SAML vor 2026-11-09 und der seit
+// 2026-12-23 entfernte Casdoor-SAML-Proxy), über die Service-Schicht gegen die
+// echte Datenbank. Die Datenzeilen bleiben, deshalb bleibt der Test.
 func TestProvisionOIDCUser_identityBindingAllProviders(t *testing.T) {
 	var mu sync.Mutex
 	var entries []SSOAuditEntry

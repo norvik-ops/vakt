@@ -14856,8 +14856,8 @@ export interface paths {
          *     `saml_user_not_provisioned`, `sso_account_inactive`, `saml_provision_failed`.
          *     Breaking change: the endpoint used to answer 200 JSON with tokens, accepted a
          *     JSON body and fell back to the Casdoor proxy when no direct SAML
-         *     configuration existed. The Casdoor proxy keeps its own route
-         *     `POST /auth/saml/callback`.
+         *     configuration existed. The Casdoor proxy route `POST /auth/saml/callback`
+         *     is removed (2026-12-23).
          */
         post: {
             parameters: {
@@ -14880,105 +14880,6 @@ export interface paths {
                 302: {
                     headers: {
                         Location?: string;
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/auth/saml/callback": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** SAML login via the Casdoor proxy — exchange a SAML response for a session */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        saml_response: string;
-                        relay_state?: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Session issued (access_token cookie and csrf_token cookie are also set) */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            access_token?: string;
-                            refresh_token?: string;
-                            expires_in?: number;
-                            user?: {
-                                /** Format: uuid */
-                                id?: string;
-                                /** Format: email */
-                                email?: string;
-                                display_name?: string;
-                                roles?: string[];
-                            };
-                            /** Format: uuid */
-                            session_id?: string;
-                            csrf_token?: string;
-                        };
-                    };
-                };
-                /** @description Invalid request body */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Feature not available — SAML requires Vakt Pro */
-                402: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Login refused, no session. `code` is `sso_account_inactive` (account deactivated, not a member, or an open invitation meets an existing account) or `sso_email_not_verified` (the login would link an existing account by e-mail or accept an open invitation, but Casdoor did not report emailVerified = true), `sso_user_not_provisioned` (unknown user, no invitation, CASDOOR_JIT_PROVISIONING off) or `sso_failed` (Casdoor answered without a subject). */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error?: string;
-                            /** @enum {string} */
-                            code?: "sso_account_inactive" | "sso_email_not_verified" | "sso_user_not_provisioned" | "sso_failed";
-                        };
-                    };
-                };
-                /** @description Validation error */
-                422: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description SAML not configured (CASDOOR_URL unset) */
-                501: {
-                    headers: {
                         [name: string]: unknown;
                     };
                     content?: never;
@@ -15044,7 +14945,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Serve the SAML SP metadata XML (SAML Pro feature) */
+        /**
+         * Serve the SAML SP metadata XML (SAML Pro feature)
+         * @description The SP metadata of the instance organisation's direct SAML config. Breaking
+         *     change (2026-12-23): without an enabled direct config the endpoint no
+         *     longer proxies Casdoor's metadata; it answers 404.
+         */
         get: {
             parameters: {
                 query?: never;
@@ -15054,7 +14960,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description SP metadata XML — from the org's direct SAML config when an org context exists, otherwise proxied from Casdoor */
+                /** @description SP metadata XML from the org's direct SAML config */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -15070,22 +14976,27 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description SAML SP configuration or metadata generation error */
+                /** @description SAML not configured — no organisation yet, or no enabled direct SAML config (`code` AUTH_SAML_NOT_CONFIGURED) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error?: string;
+                            code?: string;
+                        };
+                    };
+                };
+                /** @description SAML SP configuration unusable or metadata generation error (`code` AUTH_SAML_CONFIG_ERROR or AUTH_SAML_METADATA_ERROR) */
                 500: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content?: never;
                 };
-                /** @description SAML not configured (CASDOOR_URL unset) */
-                501: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Casdoor unreachable or returned a non-200 for metadata */
-                502: {
+                /** @description SAML configuration could not be read right now, e.g. database unreachable (`code` AUTH_SAML_UNAVAILABLE) */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };

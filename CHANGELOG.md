@@ -7,27 +7,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Breaking
-- **SAML über den Casdoor-Proxy verknüpft bestehende Konten nur noch mit bestätigter E-Mail.**
-  `POST /api/v1/auth/saml/callback` hat ein vorhandenes Vakt-Konto bisher per E-Mail übernommen,
-  auch wenn Casdoor die E-Mail nicht bestätigt hatte. Ein Casdoor-Konto mit einer fremden,
-  unbestätigten E-Mail konnte so ein bestehendes Konto übernehmen. Jetzt gilt dieselbe Regel wie
-  bei OIDC: Ohne `emailVerified = true` von Casdoor endet der Login mit 403
-  `sso_email_not_verified`. Konten, die schon über ihr Casdoor-Subject gebunden sind, melden sich
-  weiter an.
-- **Casdoor-SAML-Proxy: JIT nur noch mit `CASDOOR_JIT_PROVISIONING=true`.** Der Proxy legte
-  unbekannte Nutzer bisher immer an, auch mit ausgeschaltetem JIT (Standard). Jetzt endet so ein
-  Login mit 403 `sso_user_not_provisioned`, wie beim OIDC-Login. Eine Einladung gilt weiter
-  auch bei JIT aus.
-- **Casdoor-SAML-Proxy: ohne Subject kein Login.** Fehlt in der Antwort von Casdoor `sub`, nahm
-  der Proxy bisher die E-Mail als Subject. Jetzt endet der Login mit 403 `sso_failed` (wie bei
-  OIDC, I-2). Altkonten, die so an die E-Mail gebunden wurden, siehe `docs/UPGRADE.md`.
+- **Casdoor-SAML-Proxy entfernt: `POST /api/v1/auth/saml/callback` gibt es nicht mehr.** Der Weg
+  reichte die SAML-Antwort an Casdoor `POST /api/saml/login` weiter. Diesen Endpunkt hat Casdoor
+  v4.38.0 nicht (404, gemessen am 2026-12-23); der Proxy konnte also niemanden anmelden. Es gab
+  keinen Knopf dafür. SAML läuft nur noch direkt (`/auth/saml/initiate` und `/auth/saml/acs`).
+  Die Route antwortet jetzt 404/405. Die Proxy-Korrekturen aus diesem Release-Zyklus
+  (bestätigte E-Mail, JIT-Einstellung, kein Login ohne Subject) entfallen mit dem Weg.
+  Umstellung und Altkonten: `docs/UPGRADE.md`.
+- **`GET /api/v1/auth/saml/metadata` ohne Casdoor-Rückfall.** Ohne aktive Direkt-SAML-Konfiguration
+  lieferte der Endpunkt die Metadaten von Casdoor, auch wenn die Konfiguration nur gerade nicht
+  lesbar war. Jetzt: 404 `AUTH_SAML_NOT_CONFIGURED` (keine Organisation, keine oder abgeschaltete
+  Konfiguration), 503 `AUTH_SAML_UNAVAILABLE` (Lesefehler, etwa Datenbank weg), 500
+  `AUTH_SAML_CONFIG_ERROR` (Konfiguration unbrauchbar).
 - **SAML: Einstieg und ACS sind Browser-Weiterleitungen, kein JSON mehr.**
   `GET /api/v1/auth/saml/initiate` antwortet mit `302` zum IdP statt mit JSON `{redirect_url}`.
   `POST /api/v1/auth/saml/acs` setzt die Sitzungs-Cookies und leitet auf `/auth/sso-complete`
   weiter, statt Tokens als JSON zurückzugeben; sie nimmt nur noch das Formular des IdP an
   (`SAMLResponse`), keinen JSON-Body. Ohne Direkt-SAML-Konfiguration fällt die ACS nicht mehr auf
-  den Casdoor-Proxy zurück (`sso_unavailable`); der Proxy behält seine Route
-  `POST /api/v1/auth/saml/callback`. Jeder Fehler ist eine Weiterleitung auf `/login?error=<code>`.
+  den Casdoor-Proxy zurück (`sso_unavailable`). Jeder Fehler ist eine Weiterleitung auf `/login?error=<code>`.
 - **SAML braucht HTTPS.** Das Cookie `saml_req_id` trägt immer `Secure`; über reines HTTP
   (außer `localhost`) scheitert der Login mit `saml_assertion_invalid`.
 - **SAML braucht eine stabile NameID.** Vakt fragt das NameID-Format `unspecified` an statt bisher
@@ -41,7 +38,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Hinzugefügt
 - **Einladung per SSO annehmen.** Wer unter *Team → Einladen* eingeladen ist und noch kein Konto
-  hat, kann sich direkt per SSO anmelden (OIDC, SAML über Casdoor, Direkt-SAML). Vakt legt das
+  hat, kann sich direkt per SSO anmelden (OIDC, Direkt-SAML). Vakt legt das
   Konto ohne Passwort an, gibt ihm die Rolle aus der Einladung und markiert die Einladung als
   angenommen, in einem Schritt und nur einmal. Das gilt auch bei ausgeschalteter JIT-Anlage; bei
   eingeschalteter schlägt die Rolle der Einladung die JIT-Rolle Viewer. Bei OIDC nur mit vom IdP
@@ -64,8 +61,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Direkt-SAML-IdP gebunden, meldet eine andere NameID mit derselben E-Mail nicht an
   (`saml_provision_failed`). Wechselt ein Konto von einem anderen Anbieter zu Direkt-SAML, steht
   das als `sso_identity_relinked` im Audit-Log, wie bei OIDC. Dieselbe Regel gilt jetzt für jeden
-  Anbieter, auch für den Casdoor-SAML-Proxy: Er findet Konten per Subject nur noch beim selben
-  Anbieter, und weder er noch ein OIDC-Login übernimmt ein Konto, das an Direkt-SAML gebunden ist.
+  Anbieter: Konten werden per Subject nur beim selben Anbieter gefunden, und ein OIDC-Login
+  übernimmt kein Konto, das an Direkt-SAML gebunden ist.
   Ein Werkzeug, das diese Bindung löst, gibt es noch nicht (Backlog); ein Wechsel von Direkt-SAML
   zu OIDC braucht bis dahin Hilfe vom Betreiber.
 - **E-Mail aus SAML eindeutig.** Nur der Attribut-Name zählt, nicht der `FriendlyName`; tragen
@@ -77,9 +74,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   offene Einladung besteht; die Einladung bleibt dann unverbraucht. Gibt es ein Konto mit
   derselben E-Mail in anderer Schreibweise, legt die Einladung kein zweites an. Nur Einladungen
   der Organisation dieser Instanz zählen.
-- **SAML über den Casdoor-Proxy nimmt eine Einladung nur mit bestätigter E-Mail an.** Meldet
-  Casdoor nicht ausdrücklich `emailVerified`, endet der Login bei offener Einladung mit
-  `sso_email_not_verified` (403). Zum Verknüpfen bestehender Konten siehe Breaking.
 - **Keine Rest-Einladung.** Wird eine Einladung angenommen (Link oder SSO), gelten weitere offene
   Einladungen derselben Person in dieser Organisation ebenfalls als angenommen. Zwei gleichzeitige
   Logins derselben Person mit mehreren Einladungen enden in genau einem Konto mit der Rolle der

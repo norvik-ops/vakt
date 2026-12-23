@@ -4,12 +4,9 @@
 package auth
 
 import (
-	"bytes"
 	"context"
-	"encoding/xml"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -95,10 +92,6 @@ func humanValidationError(err error) string {
 	}
 	return "Eingabe ungültig. Bitte alle Felder korrekt ausfüllen."
 }
-
-// samlHTTPClient is used for fetching SAML metadata from Casdoor.
-// A 15-second timeout prevents hanging requests to unresponsive IdP endpoints.
-var samlHTTPClient = &http.Client{Timeout: 15 * time.Second}
 
 // Handler holds HTTP handler methods for the auth endpoints.
 type Handler struct {
@@ -636,189 +629,6 @@ func (h *Handler) setSessionCookies(c echo.Context, resp *AuthResponse) {
 		MaxAge:   int(AccessTokenTTL / time.Second),
 	})
 	SetCSRFCookie(c, GenerateCSRFToken())
-}
-
-// SAMLCallback handles POST /api/v1/auth/saml/callback (assertion consumer endpoint).
-func (h *Handler) SAMLCallback(c echo.Context) error {
-	var input SAMLCallbackInput
-	if err := c.Bind(&input); err != nil {
-		return c.JSON(http.StatusBadRequest, map[string]string{
-			"error": "invalid request body",
-			"code":  "AUTH_BAD_REQUEST",
-		})
-	}
-	if err := h.validate.Struct(input); err != nil {
-		return c.JSON(http.StatusUnprocessableEntity, map[string]string{
-			"error": humanValidationError(err),
-			"code":  "AUTH_VALIDATION_ERROR",
-		})
-	}
-
-	samlDeviceHint := c.Request().Header.Get("User-Agent")
-	if len(samlDeviceHint) > 120 {
-		samlDeviceHint = samlDeviceHint[:120]
-	}
-	resp, err := h.service.SAMLLogin(c.Request().Context(), h.cfg, input.SAMLResponse, input.RelayState, samlDeviceHint)
-	if err != nil {
-		if errors.Is(err, ErrCasdoorNotConfigured) {
-			return c.JSON(http.StatusNotImplemented, map[string]string{
-				"error": err.Error(),
-				"code":  "AUTH_SAML_NOT_CONFIGURED",
-			})
-		}
-		if errors.Is(err, ErrSSOAccountInactive) || errors.Is(err, errJITEmailTaken) {
-			return c.JSON(http.StatusForbidden, map[string]string{
-				"error": "account inactive",
-				"code":  "sso_account_inactive",
-			})
-		}
-		// An open invitation, but Casdoor did not confirm the e-mail (F6).
-		if errors.Is(err, ErrEmailNotVerified) {
-			return c.JSON(http.StatusForbidden, map[string]string{
-				"error": "email not verified",
-				"code":  SSOErrEmailNotVerified,
-			})
-		}
-		// Unknown user, no invitation, CASDOOR_JIT_PROVISIONING off.
-		if errors.Is(err, ErrSAMLUserNotProvisioned) {
-			return c.JSON(http.StatusForbidden, map[string]string{
-				"error": "user not provisioned",
-				"code":  SSOErrUserNotProvisioned,
-			})
-		}
-		// Casdoor answered without a subject (I-2): refused, not a server fault.
-		if errors.Is(err, ErrOIDCNoSubject) {
-			return c.JSON(http.StatusForbidden, map[string]string{
-				"error": "SAML login failed",
-				"code":  SSOErrFailed,
-			})
-		}
-		log.Error().Err(err).Msg("SAML login failed")
-		return c.JSON(http.StatusInternalServerError, map[string]string{
-			"error": "SAML login failed",
-			"code":  "AUTH_SAML_FAILED",
-		})
-	}
-
-	// Set access token as httpOnly cookie — same policy as password login.
-	secure := CookieSecure(c)
-	c.SetCookie(&http.Cookie{ // nosemgrep: cookie-missing-secure -- Secure is set via variable; static analysis can't resolve it
-		Name:     "access_token",
-		Value:    resp.AccessToken,
-		HttpOnly: true,
-		Secure:   secure,
-		SameSite: http.SameSiteStrictMode,
-		Path:     "/api/v1",
-		MaxAge:   3600,
-	})
-	csrfToken := GenerateCSRFToken()
-	SetCSRFCookie(c, csrfToken)
-	resp.CSRFToken = csrfToken
-
-	return c.JSON(http.StatusOK, resp)
-}
-
-// SAMLMetadata handles GET /api/v1/auth/saml/metadata.
-// Fetches the SP metadata XML from the configured Casdoor instance and proxies
-// it back to the client so that IdPs can consume it directly.
-func (h *Handler) SAMLMetadata(c echo.Context) error {
-	if h.cfg == nil || h.cfg.CasdoorURL == "" {
-		return c.JSON(http.StatusNotImplemented, map[string]string{
-			"error": "SAML: configure CASDOOR_URL env var",
-			"code":  "AUTH_SAML_NOT_CONFIGURED",
-		})
-	}
-
-	// Casdoor exposes SP metadata at GET /api/saml/metadata?id=<app-id>.
-	// The app-id defaults to the configured ClientID when no explicit override exists.
-	appID := h.cfg.CasdoorClientID
-	metadataURL := fmt.Sprintf("%s/api/saml/metadata?id=%s",
-		h.cfg.CasdoorURL, appID)
-
-	req, err := http.NewRequestWithContext(c.Request().Context(), http.MethodGet, metadataURL, nil)
-	if err != nil {
-		log.Error().Err(err).Str("url", metadataURL).Msg("saml_metadata: build request failed")
-		return c.JSON(http.StatusBadGateway, map[string]string{
-			"error": "failed to build Casdoor metadata request",
-			"code":  "AUTH_SAML_UPSTREAM_ERROR",
-		})
-	}
-
-	resp, err := samlHTTPClient.Do(req)
-	if err != nil {
-		log.Error().Err(err).Str("url", metadataURL).Msg("saml_metadata: Casdoor not reachable")
-		return c.JSON(http.StatusBadGateway, map[string]string{
-			"error": "Casdoor not reachable — check CASDOOR_URL",
-			"code":  "AUTH_SAML_UPSTREAM_UNREACHABLE",
-		})
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		log.Error().
-			Str("url", metadataURL).
-			Int("status", resp.StatusCode).
-			Msg("saml_metadata: Casdoor returned non-200")
-		return c.JSON(http.StatusBadGateway, map[string]string{
-			"error": fmt.Sprintf("Casdoor returned HTTP %d for metadata", resp.StatusCode),
-			"code":  "AUTH_SAML_UPSTREAM_ERROR",
-		})
-	}
-
-	xmlBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		log.Error().Err(err).Msg("saml_metadata: read Casdoor response failed")
-		return c.JSON(http.StatusBadGateway, map[string]string{
-			"error": "failed to read Casdoor metadata response",
-			"code":  "AUTH_SAML_UPSTREAM_ERROR",
-		})
-	}
-
-	// R1-07-B04: Casdoor answers its own controller envelope — HTTP 200 with a
-	// JSON body {"status":"error",...} — when the app id is unknown. The status
-	// check above passes, and blobbing that body out under application/xml
-	// handed a consuming IdP broken XML with a success status. Measured live: a
-	// JSON error under Content-Type: application/xml, HTTP 200.
-	//
-	// Serve the body only if it is what the content type claims.
-	if !isSAMLMetadataDocument(xmlBody) {
-		log.Error().
-			Str("url", metadataURL).
-			Int("bytes", len(xmlBody)).
-			Msg("saml_metadata: Casdoor answered 200 with something that is not SAML metadata")
-		return c.JSON(http.StatusBadGateway, map[string]string{
-			"error": "Casdoor did not return SAML metadata — check the SAML application id in Casdoor",
-			"code":  "AUTH_SAML_UPSTREAM_ERROR",
-		})
-	}
-
-	return c.Blob(http.StatusOK, "application/xml", xmlBody)
-}
-
-// isSAMLMetadataDocument reports whether body's first XML element is a SAML
-// metadata root (EntityDescriptor or EntitiesDescriptor).
-//
-// It only looks at the root element: validating the whole document is the
-// consuming IdP's job, and a stricter check here would reject metadata this
-// code has no business having an opinion about. Entity expansion is disabled
-// and the input is size-capped, so a hostile upstream cannot turn this into a
-// Billion-Laughs (same treatment as buildSAMLSP, SEC-M03).
-func isSAMLMetadataDocument(body []byte) bool {
-	if len(body) == 0 || len(body) > samlMetadataMaxBytes {
-		return false
-	}
-	dec := xml.NewDecoder(bytes.NewReader(body))
-	dec.Entity = map[string]string{}
-	for {
-		tok, err := dec.Token()
-		if err != nil {
-			return false
-		}
-		if start, ok := tok.(xml.StartElement); ok {
-			return start.Name.Local == "EntityDescriptor" ||
-				start.Name.Local == "EntitiesDescriptor"
-		}
-	}
 }
 
 // RequestPasswordReset handles POST /api/v1/auth/password-reset/request.

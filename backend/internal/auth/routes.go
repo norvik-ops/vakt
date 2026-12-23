@@ -90,13 +90,13 @@ func Register(g *echo.Group, h *Handler, credentialLimiter echo.MiddlewareFunc, 
 
 	// SAML 2.0 SP — Pro feature (moved from CE in S105-4; ADR-0022 superseded)
 	// initiate and acs are the direct SP (crewjam/saml, org_saml_configs) and
-	// browser routes: 302 everywhere (story Teil C). metadata still falls back to
-	// the Casdoor proxy without a direct config; the proxy login keeps its own
-	// route POST /saml/callback.
+	// browser routes: 302 everywhere (story Teil C). metadata serves the direct
+	// SP only. The Casdoor SAML proxy (POST /saml/callback) is removed
+	// (2026-12-23): Casdoor v4.38.0 has no POST /api/saml/login, so it could
+	// never log anyone in.
 	samlGate := features.RequireOrRedirect(features.FeatureSAMLAuth, ssoUnavailable)
 	g.GET("/saml/metadata", h.SAMLDirectMetadata, features.Require(features.FeatureSAMLAuth))
 	g.GET("/saml/initiate", h.SAMLInitiate, mws(sso.Init, samlGate, noDemo)...)
-	g.POST("/saml/callback", h.SAMLCallback, features.Require(features.FeatureSAMLAuth))
 	g.POST("/saml/acs", h.SAMLDirectACS, mws(sso.Return, samlGate, noDemo)...)
 
 	// Password reset — local auth only, no auth middleware required.
