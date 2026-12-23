@@ -10,9 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -252,7 +254,10 @@ func (s *Service) BeginOIDCLogin(ctx context.Context, cfg *config.Config, lic *l
 	if err != nil {
 		return "", "", fmt.Errorf("%w: %w", ErrSSOUnavailable, err)
 	}
-	conf, source := s.oidcSource(cfg)
+	conf, source, err := s.oidcSource(ctx, cfg)
+	if err != nil {
+		return "", "", err
+	}
 	if conf == nil {
 		return "", "", fmt.Errorf("%w: OIDC not configured", ErrSSOUnavailable)
 	}
@@ -332,7 +337,10 @@ func (s *Service) CompleteOIDCLogin(ctx context.Context, cfg *config.Config, lic
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSSOUnavailable, err)
 	}
-	conf, source := s.oidcSource(cfg)
+	conf, source, err := s.oidcSource(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
 	if conf == nil || rec.OrgID != orgID || rec.Source != source || rec.Version != conf.Version {
 		return nil, fmt.Errorf("%w: OIDC configuration changed during the login", ErrSSOStateInvalid)
 	}
@@ -347,13 +355,18 @@ func (s *Service) CompleteOIDCLogin(ctx context.Context, cfg *config.Config, lic
 	return s.oidcLogin(ctx, cfg, conf, orgID, p.Code, p.DeviceHint)
 }
 
-// oidcSource returns the OIDC source the login uses and its name. Until Teil B
-// the environment is the only source.
-func (s *Service) oidcSource(cfg *config.Config) (*OIDCClientConfig, string) {
-	if conf := envOIDCConfig(cfg); conf != nil {
-		return conf, oidcSourceEnv
+// oidcSource returns the OIDC source the login uses and its name (story 5.4):
+// the active user-interface row first, then CASDOOR_*. A user-interface row
+// that cannot be loaded (secret does not decrypt) refuses the login with
+// sso_unavailable and is logged with the organisation, never with the secret;
+// there is no fallback to the environment (B-9).
+func (s *Service) oidcSource(ctx context.Context, cfg *config.Config) (*OIDCClientConfig, string, error) {
+	conf, source, err := selectOIDCSource(ctx, cfg, s.db, s.oidcConfigSource)
+	if err != nil {
+		log.Error().Err(err).Msg("OIDC: configured source unusable — SSO refused, no fallback to CASDOOR_*")
+		return nil, "", fmt.Errorf("%w: %w", ErrSSOUnavailable, err)
 	}
-	return nil, ""
+	return conf, source, nil
 }
 
 // oidcRedirectURI is the redirect URI to register in Casdoor. The return route
@@ -404,7 +417,7 @@ func (s *Service) oidcLogin(ctx context.Context, cfg *config.Config, conf *OIDCC
 
 	// G-18: an SSO login counts as MFA-checked — the second factor is the
 	// identity provider's job.
-	authResp, err := s.issueTokenPair(ctx, userID, orgID, roles, deviceHint, true)
+	authResp, err := s.issueTokenPair(ctx, userID, orgID, roles, deviceHint, true, time.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -428,7 +441,7 @@ func fetchCasdoorProfile(ctx context.Context, conf *OIDCClientConfig, code, redi
 	}
 
 	base := strings.TrimRight(conf.ProviderURL, "/")
-	httpClient := &http.Client{Timeout: oidcHTTPTimeout}
+	httpClient := newOIDCBackChannelClient()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/login/oauth/access_token", bytes.NewReader(tokenBodyJSON))
 	if err != nil {
@@ -468,12 +481,80 @@ func fetchCasdoorProfile(ctx context.Context, conf *OIDCClientConfig, code, redi
 
 // doCasdoor sends req and returns the body of a 2xx answer. Any other status
 // is an error, so a 5xx page is never parsed as a profile.
+// oidcTransport dials Casdoor for both OIDC sources. Since Teil B an admin
+// account can set the provider URL, so the server would otherwise make requests
+// to any address the admin names (SSRF). The guard is deliberately narrow:
+// Casdoor normally runs next to Vakt — in the same Compose network or the
+// customer LAN, i.e. at a private or loopback address — so those stay allowed
+// (blocking them would break the documented setup and the SSO test). Refused
+// at dial time, after DNS resolution (no rebinding window), are the addresses
+// no identity provider has: link-local (169.254.0.0/16 incl. the cloud
+// metadata endpoint 169.254.169.254, fe80::/10), multicast and unspecified.
+// What remains — a blind POST/GET to fixed Casdoor paths on a private host — is
+// guarded by re-authentication, audit entry and admin mail (B-10 to B-12).
+// No HTTP proxy from the environment: a proxy would dial instead of us and
+// bypass the check.
+var oidcTransport http.RoundTripper = &http.Transport{
+	DialContext:         oidcDialContext,
+	TLSHandshakeTimeout: 10 * time.Second,
+}
+
+// oidcDialContext resolves the host and dials the first address only after
+// every resolved address passed oidcForbiddenIP.
+func oidcDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, fmt.Errorf("OIDC: invalid dial address: %w", err)
+	}
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, fmt.Errorf("OIDC: DNS lookup failed: %w", err)
+	}
+	if len(addrs) == 0 {
+		return nil, errors.New("OIDC: DNS returned no addresses")
+	}
+	for _, a := range addrs {
+		if oidcForbiddenIP(a.IP) {
+			return nil, fmt.Errorf("OIDC: provider address %s is link-local, multicast or unspecified — refused", a.IP)
+		}
+	}
+	d := &net.Dialer{Timeout: oidcHTTPTimeout}
+	return d.DialContext(ctx, network, net.JoinHostPort(addrs[0].IP.String(), port))
+}
+
+// oidcForbiddenIP reports the addresses an identity provider never has.
+func oidcForbiddenIP(ip net.IP) bool {
+	return ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() ||
+		ip.IsMulticast() || ip.IsUnspecified()
+}
+
+// newOIDCBackChannelClient is the only HTTP client of the OIDC back channel
+// (token exchange and account lookup; there is no discovery call). It follows
+// no redirect: a provider URL the admin set could answer 3xx to a host the
+// dial guard allows (a second private address), and on 307/308 Go would
+// re-send the token request — client secret included — to that host. The 3xx
+// itself is returned to doCasdoor, which refuses it.
+func newOIDCBackChannelClient() *http.Client {
+	return &http.Client{
+		Timeout:   oidcHTTPTimeout,
+		Transport: oidcTransport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
 func doCasdoor(client *http.Client, req *http.Request) ([]byte, error) {
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode <= 399 {
+		// A redirecting provider is a configuration fault, not a failed login:
+		// sso_unavailable. The target is not logged (it is attacker-chosen).
+		return nil, fmt.Errorf("%w: Casdoor answered HTTP %d (redirect) — not followed", ErrSSOUnavailable, resp.StatusCode)
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, fmt.Errorf("read response: %w", err)
@@ -709,7 +790,7 @@ func (s *Service) provisionSAMLUser(ctx context.Context, orgID, nameID, email, d
 		s.recordLogin(ctx, orgID, "", email, deviceHint, "saml_direct", ssoFailureResult(err, "provision_failed"))
 		return nil, err
 	}
-	authResp, tokErr := s.issueTokenPair(ctx, userID, resolvedOrgID, roles, deviceHint, true /* SSO: IdP-authenticated */)
+	authResp, tokErr := s.issueTokenPair(ctx, userID, resolvedOrgID, roles, deviceHint, true /* SSO: IdP-authenticated */, time.Now())
 	if tokErr == nil {
 		s.recordLogin(ctx, resolvedOrgID, userID, email, deviceHint, "saml_direct", "ok")
 	}

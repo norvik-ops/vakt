@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -70,10 +71,11 @@ const (
 	// oidcCallbackPath is the redirect URI path registered in Casdoor
 	// (<VAKT_FRONTEND_URL>/api/v1/auth/oidc/callback).
 	oidcCallbackPath = "/api/v1/auth/oidc/callback"
-	// oidcSourceEnv names the CASDOOR_* environment as the OIDC source. Teil B
-	// adds "ui" (org_oidc_configs); the state already records the source so
-	// that a configuration change between entry and return is detected.
+	// oidcSourceEnv names the CASDOOR_* environment as the OIDC source,
+	// oidcSourceUI the active row in org_oidc_configs (Teil B). The state
+	// records the source so that a switch between entry and return is detected.
 	oidcSourceEnv = "env"
+	oidcSourceUI  = "ui"
 )
 
 // oidcHTTPTimeoutDefault bounds each call to Casdoor (token exchange, account
@@ -153,9 +155,18 @@ func (m SSOMethods) Any() bool { return m.OIDC || m.SAML }
 //
 // db may be nil (/health before the pool exists): SAML is then false. The
 // database is only asked when the licence allows SAML.
-func ResolveSSOMethods(ctx context.Context, cfg *config.Config, lic *license.License, db *pgxpool.Pool) SSOMethods {
+//
+// uiSource is the OIDC source of the user interface (Teil B, may be nil). An
+// active row that cannot be loaded — secret does not decrypt, database error —
+// makes OIDC false; it never falls back to CASDOOR_* (B-9).
+func ResolveSSOMethods(ctx context.Context, cfg *config.Config, lic *license.License, db *pgxpool.Pool, uiSource OIDCConfigSource) SSOMethods {
+	oidc := false
+	if ssoLicensed(cfg, lic) {
+		conf, _, err := selectOIDCSource(ctx, cfg, db, uiSource)
+		oidc = err == nil && conf != nil
+	}
 	return SSOMethods{
-		OIDC: ssoLicensed(cfg, lic) && envOIDCConfig(cfg) != nil,
+		OIDC: oidc,
 		SAML: samlLicensed(cfg, lic) && directSAMLUsable(ctx, db, cfg),
 	}
 }
@@ -181,9 +192,85 @@ type OIDCClientConfig struct {
 }
 
 // OIDCConfigSource loads the OIDC source configured in the user interface for
-// an organisation. nil, nil means no active row. Wired in Teil B (story 5.4);
-// declared here so the state record already carries source and version.
+// an organisation (org_oidc_configs, story 5.4). nil, nil means no active row.
+// An error means an active row exists but cannot be used (secret does not
+// decrypt, database error); the login then refuses with sso_unavailable and
+// does NOT fall back to CASDOOR_* (B-9) — a fallback would hide a broken key.
+//
+// admin.Service.OIDCClientConfig implements it: the secret is sealed with the
+// admin sub-key, and auth must not import admin (admin imports auth). The
+// composition root wires it with Service.WithOIDCConfigSource.
 type OIDCConfigSource func(ctx context.Context, orgID string) (*OIDCClientConfig, error)
+
+// WithOIDCConfigSource wires the user-interface OIDC source (Teil B). Call once
+// at startup from the composition root. Without it, CASDOOR_* is the only source.
+func (s *Service) WithOIDCConfigSource(src OIDCConfigSource) *Service {
+	s.oidcConfigSource = src
+	return s
+}
+
+// WithOIDCMethodsSource wires the source GET /auth/sso/methods asks instead of
+// the login source: same answer, no secret, no decryption per call
+// (admin.Service.OIDCAvailability). Without it, the login source is asked.
+func (s *Service) WithOIDCMethodsSource(src OIDCConfigSource) *Service {
+	s.oidcMethodsSource = src
+	return s
+}
+
+// OIDCConfigSource returns the wired user-interface source (nil when unwired).
+// /health passes it to ResolveSSOMethods so sso_enabled follows the same rule
+// as GET /auth/sso/methods (G-3).
+func (s *Service) OIDCConfigSource() OIDCConfigSource { return s.oidcConfigSource }
+
+// selectOIDCSource picks the one OIDC source a login uses (story 5.4): an
+// active user-interface row of the instance organisation first, else a complete
+// CASDOOR_* environment, else none (nil, "", nil). Fields are never mixed (B-2).
+// A user-interface row that exists but cannot be loaded is an error — no
+// fallback to the environment (B-9).
+func selectOIDCSource(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, uiSource OIDCConfigSource) (*OIDCClientConfig, string, error) {
+	if uiSource != nil && db != nil {
+		orgID, err := (&Service{db: db}).resolveInstanceOrg(ctx)
+		if err != nil && !errors.Is(err, ErrNoOrganization) {
+			return nil, "", fmt.Errorf("OIDC source: %w", err)
+		}
+		if orgID != "" {
+			conf, err := uiSource(ctx, orgID)
+			if err != nil {
+				return nil, "", fmt.Errorf("OIDC source %q of organisation %s: %w", oidcSourceUI, orgID, err)
+			}
+			if conf != nil {
+				return conf, oidcSourceUI, nil
+			}
+		}
+	}
+	if conf := envOIDCConfig(cfg); conf != nil {
+		return conf, oidcSourceEnv, nil
+	}
+	return nil, "", nil
+}
+
+// EnvOIDCSummary reports whether the CASDOOR_* source is complete and, if so,
+// its provider URL. The admin page shows it (B-5 env_configured, B-14 text);
+// it carries neither client ID nor secret.
+func EnvOIDCSummary(cfg *config.Config) (configured bool, providerURL string) {
+	conf := envOIDCConfig(cfg)
+	if conf == nil {
+		return false, ""
+	}
+	return true, conf.ProviderURL
+}
+
+// OIDCRedirectURI is the redirect URI to register in Casdoor for either OIDC
+// source: <VAKT_FRONTEND_URL>/api/v1/auth/oidc/callback (B-5).
+func OIDCRedirectURI(cfg *config.Config) string { return oidcRedirectURI(cfg) }
+
+// Names of the OIDC sources (story 5.4) as the admin page reports them in
+// effective_source; OIDCSourceNone when neither is active.
+const (
+	OIDCSourceUI   = oidcSourceUI
+	OIDCSourceEnv  = oidcSourceEnv
+	OIDCSourceNone = "none"
+)
 
 // SSOIdentity is what an SSO login knows about the person when no account
 // matched: the subject and the issuer tag it is bound to (stored in

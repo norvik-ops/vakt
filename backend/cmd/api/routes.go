@@ -268,8 +268,21 @@ func registerRoutes(lifecycleCtx context.Context, e *echo.Echo, internal *echo.E
 	// intentionally overrides the nil-db/rdb fallback registered earlier (search
 	// "fallback /health registration"); Echo uses the last handler for the route.
 	// Overriding here gives us DB + Redis + AI component statuses.
+	//
+	// The admin service is built here, ahead of its routes, because it owns
+	// org_oidc_configs and its sealed secret: its OIDCClientConfig is the OIDC
+	// source of the user interface, which /health.sso_enabled, GET
+	// /auth/sso/methods and the login read alike (story sso-lauffaehig 5.4, G-3).
+	adminSvc := admin.NewService(pool, cfg.ModulesEnabled)
+	adminSvc.WithNotifyService(notify.NewService(pool, cfg))
+	adminSvc.WithMasterKey(rawMasterKey)
+	adminSvc.WithOIDCEnvironment(cfg)
+	uiOIDCSource := auth.OIDCConfigSource(adminSvc.OIDCClientConfig)
+	// /health and GET /auth/sso/methods only ask whether the row is usable; this
+	// source answers that without the secret and decrypts only after a change.
+	uiOIDCAvailability := auth.OIDCConfigSource(adminSvc.OIDCAvailability)
 	e.GET("/health", func(c echo.Context) error {
-		return healthHandler(c, cfg, pool, rdb)
+		return healthHandler(c, cfg, pool, rdb, uiOIDCAvailability)
 	})
 
 	// Extend readiness check to include Redis now that rdb is available.
@@ -302,6 +315,11 @@ func registerRoutes(lifecycleCtx context.Context, e *echo.Echo, internal *echo.E
 			log.Info().Int("ip_max", ipMax).Msg("auth: custom VAKT_RATELIMIT_IP_MAX configured")
 		}
 	}
+	// Teil B (story sso-lauffaehig 5.4): the login takes the OIDC configuration
+	// of the user interface first; every save there re-authenticates the admin
+	// with password or TOTP (B-10), which needs the TOTP key.
+	authSvc.WithOIDCConfigSource(uiOIDCSource).WithOIDCMethodsSource(uiOIDCAvailability).WithTOTPKey(totpKey)
+	adminSvc.WithReauthVerifier(authSvc.VerifyReauth)
 	authHandler := auth.NewHandler(authSvc, cfg)
 
 	// An admin issuing a password reset for another member is break-glass, the
@@ -479,9 +497,8 @@ func registerRoutes(lifecycleCtx context.Context, e *echo.Echo, internal *echo.E
 	mfaSensitive := sharedmw.RequireMFASensitive(pool, totpKey, auth.ValidateTOTP)
 
 	// Admin routes (also require Admin role)
-	adminSvc := admin.NewService(pool, cfg.ModulesEnabled)
-	adminSvc.WithNotifyService(notify.NewService(pool, cfg))
-	adminSvc.WithMasterKey(rawMasterKey)
+	// adminSvc is built further up (before /health), because its OIDC source
+	// feeds /health.sso_enabled and the login (story sso-lauffaehig Teil B).
 	adminHealth := admin.NewHealthHandler(pool, rdb, cfg)
 	adminHandler := admin.NewHandler(adminSvc)
 	// S90-4: wire Redis so permission changes invalidate the module-permission cache.

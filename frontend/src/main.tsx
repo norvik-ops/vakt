@@ -10,8 +10,9 @@ import { MFAChallengeProvider } from './shared/components/MFAChallengeProvider'
 import { FeatureLockedError, MFARequiredError, MFAStepUpError } from './api/client'
 import { toast } from './shared/hooks/useToast'
 import { describeMissingRole } from './shared/utils/errorMessages'
+import { stepUpErrorKey } from './shared/utils/stepUpError'
 import { installChunkReloadListener } from './shared/chunkReload'
-import './i18n'
+import i18n from './i18n'
 import './index.css'
 
 // Nach einem Deploy einmal neu laden, wenn ein Chunk fehlt (shared/chunkReload.ts).
@@ -42,7 +43,10 @@ const queryClient = new QueryClient({
       // that also says where to grant it. Every other message passes through
       // unchanged — this is deliberately not the full humanizeError() mapping,
       // which would rewrite unrelated toasts too.
-      toast(describeMissingRole(raw) ?? raw, 'error')
+      // A refused MFA step-up says what to do (sign in again, new API key) —
+      // in the user's language, chosen by the answer's code.
+      const stepUp = stepUpErrorKey(error)
+      toast(stepUp ? i18n.t(stepUp) : (describeMissingRole(raw) ?? raw), 'error')
     },
   }),
 })

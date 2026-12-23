@@ -48,10 +48,14 @@ func RegisterTOTP(g *echo.Group, db *pgxpool.Pool, masterKey []byte, authMiddlew
 	g.GET("/2fa/status", h.Status, baseMW...)
 
 	twoFA := g.Group("/2fa", middlewares...)
-	twoFA.POST("/setup", h.Setup)
-	twoFA.POST("/confirm", h.Confirm)
-	twoFA.POST("/disable", h.Disable)
+	// Managing the own factors needs a signed-in session, never an API key
+	// (RequireSession): a leaked key must not enrol a TOTP and then pass the
+	// step-up checks with it.
+	session := RequireSession()
+	twoFA.POST("/setup", h.Setup, session)
+	twoFA.POST("/confirm", h.Confirm, session)
+	twoFA.POST("/disable", h.Disable, session)
 	twoFA.POST("/verify", h.Verify)
-	twoFA.POST("/recovery", h.RecoveryLogin)
-	twoFA.POST("/recovery-codes/regenerate", h.RegenerateRecoveryCodes)
+	twoFA.POST("/recovery", h.RecoveryLogin, session)
+	twoFA.POST("/recovery-codes/regenerate", h.RegenerateRecoveryCodes, session)
 }

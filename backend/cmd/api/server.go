@@ -86,13 +86,14 @@ func cachedAIHealth(ctx context.Context, cfg *config.Config) componentStatus {
 
 // healthHandler builds the /health response. db and rdb may be nil when called
 // before the DB/Redis connections are established (early startup).
-func healthHandler(c echo.Context, cfg *config.Config, db *pgxpool.Pool, rdb *redis.Client) error {
+func healthHandler(c echo.Context, cfg *config.Config, db *pgxpool.Pool, rdb *redis.Client, uiOIDC auth.OIDCConfigSource) error {
 	// sso_enabled is true exactly when GET /auth/sso/methods offers a way
 	// (story sso-lauffaehig G-3): same function, licence included (N5). It used
 	// to also read org_oidc_configs, which the login never read — the button
-	// then ended in 501 (R1-KW-188).
+	// then ended in 501 (R1-KW-188). Since Teil B the login does read it: uiOIDC
+	// is the same source the login uses (nil before the pool exists).
 	lic, _ := c.Get("license").(*license.License)
-	ssoEnabled := auth.ResolveSSOMethods(c.Request().Context(), cfg, lic, db).Any()
+	ssoEnabled := auth.ResolveSSOMethods(c.Request().Context(), cfg, lic, db, uiOIDC).Any()
 	resp := healthResponse{
 		Status:     "ok",
 		Version:    cfg.Version,
@@ -209,7 +210,7 @@ func setupEcho(lifecycleCtx context.Context, cfg *config.Config) (*echo.Echo, *e
 	// Echo keeps the last registration for a given method+path. The duplication
 	// is intentional: removing either breaks one of the two startup paths.
 	e.GET("/health", func(c echo.Context) error {
-		return healthHandler(c, cfg, nil, nil)
+		return healthHandler(c, cfg, nil, nil, nil)
 	})
 
 	// security.txt — public, no auth, RFC 9116.

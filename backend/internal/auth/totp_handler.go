@@ -136,7 +136,7 @@ func (h *TotpHandler) Setup(c echo.Context) error {
 		INSERT INTO totp_secrets (user_id, secret, enabled)
 		VALUES ($1::uuid, $2, false)
 		ON CONFLICT (user_id)
-		DO UPDATE SET secret = EXCLUDED.secret, enabled = false, updated_at = now()
+		DO UPDATE SET secret = EXCLUDED.secret, enabled = false, enrolled_at = NULL, updated_at = now()
 	`, userID, encryptedSecret)
 	if err != nil {
 		log.Error().Err(err).Msg("totp setup: db upsert failed")
@@ -234,7 +234,7 @@ func (h *TotpHandler) Confirm(c echo.Context) error {
 
 	_, err = h.db.Exec(ctx, `
 		UPDATE totp_secrets
-		SET enabled = true, backup_codes = $2, updated_at = now()
+		SET enabled = true, backup_codes = $2, enrolled_at = now(), updated_at = now()
 		WHERE user_id = $1::uuid
 	`, userID, hashedCodes)
 	if err != nil {
@@ -724,7 +724,13 @@ func (h *TotpHandler) RecoveryLogin(c echo.Context) error {
 		})
 	}
 
-	resp, err := h.svc.issueTokenPair(ctx, userID, orgID, []string{roleName}, "", true /* recovery code = 2nd factor */)
+	// Not a sign-in: the caller already holds a session, and the recovery codes
+	// may come from a TOTP enrolled in that very session. The new pair keeps the
+	// session start, as Refresh does — otherwise setup → confirm → recovery would
+	// make that TOTP count as "set up before the sign-in" (re-authentication,
+	// RequireMFASensitive).
+	sessionStart, _ := c.Get("auth_time").(time.Time)
+	resp, err := h.svc.issueTokenPair(ctx, userID, orgID, []string{roleName}, "", true /* recovery code = 2nd factor */, sessionStart)
 	if err != nil {
 		log.Error().Err(err).Str("user_id", userID).Msg("recovery login: token issuance failed")
 		return c.JSON(http.StatusInternalServerError, map[string]string{

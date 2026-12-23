@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -384,23 +385,41 @@ func (r *Repository) UpdateSAMLCert(ctx context.Context, orgID, certPEM string, 
 
 // ─── S105-2: OIDC/Casdoor Config ─────────────────────────────────────────────
 
-// OrgOIDCConfig is the public view of org_oidc_configs (secret never returned).
+// OrgOIDCConfig is one row of org_oidc_configs. The secret stays sealed
+// (SecretEnc) and never leaves this package: the GET view drops it, the login
+// only ever gets the opened value through Service.OIDCClientConfig.
 type OrgOIDCConfig struct {
-	OrgID       string    `json:"org_id"`
-	ProviderURL string    `json:"provider_url"`
-	ClientID    string    `json:"client_id"`
-	Enabled     bool      `json:"enabled"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	OrgID           string
+	ProviderURL     string
+	ClientID        string
+	SecretEnc       []byte
+	Enabled         bool
+	JITProvisioning bool
+	ConfigVersion   int64
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
+
+// oidcConfigSelect is the query both OIDC row reads scan.
+const oidcConfigSelect = `SELECT org_id::text, provider_url, client_id, client_secret_enc, enabled,
+	       jit_provisioning, config_version, created_at, updated_at
+	FROM org_oidc_configs WHERE org_id = $1::uuid`
 
 // GetOrgOIDCConfig returns the OIDC config for an org. Returns nil, nil when absent.
 func (r *Repository) GetOrgOIDCConfig(ctx context.Context, orgID string) (*OrgOIDCConfig, error) {
+	return scanOrgOIDCConfig(r.db.QueryRow(ctx, oidcConfigSelect, orgID))
+}
+
+// lockOrgOIDCConfig reads the row inside tx and locks it, so two concurrent
+// saves cannot both build on the same version (B-13).
+func lockOrgOIDCConfig(ctx context.Context, tx pgx.Tx, orgID string) (*OrgOIDCConfig, error) {
+	return scanOrgOIDCConfig(tx.QueryRow(ctx, oidcConfigSelect+` FOR UPDATE`, orgID))
+}
+
+func scanOrgOIDCConfig(row pgx.Row) (*OrgOIDCConfig, error) {
 	var c OrgOIDCConfig
-	err := r.db.QueryRow(ctx,
-		`SELECT org_id::text, provider_url, client_id, enabled, created_at, updated_at
-		 FROM org_oidc_configs WHERE org_id = $1::uuid`, orgID,
-	).Scan(&c.OrgID, &c.ProviderURL, &c.ClientID, &c.Enabled, &c.CreatedAt, &c.UpdatedAt)
+	err := row.Scan(&c.OrgID, &c.ProviderURL, &c.ClientID, &c.SecretEnc,
+		&c.Enabled, &c.JITProvisioning, &c.ConfigVersion, &c.CreatedAt, &c.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil // no OIDC config for this org — a normal, expected state
 	}
@@ -411,30 +430,89 @@ func (r *Repository) GetOrgOIDCConfig(ctx context.Context, orgID string) (*OrgOI
 	return &c, nil
 }
 
-// UpsertOrgOIDCConfig writes or updates the OIDC configuration for an org.
-// clientSecretEnc must already be AES-256-GCM encrypted.
-func (r *Repository) UpsertOrgOIDCConfig(ctx context.Context, orgID, providerURL, clientID string, clientSecretEnc []byte, enabled bool) error {
-	_, err := r.db.Exec(ctx, `
-		INSERT INTO org_oidc_configs (org_id, provider_url, client_id, client_secret_enc, enabled, updated_at)
-		VALUES ($1::uuid, $2, $3, $4, $5, NOW())
-		ON CONFLICT (org_id) DO UPDATE SET
-			provider_url        = EXCLUDED.provider_url,
-			client_id           = EXCLUDED.client_id,
-			client_secret_enc   = EXCLUDED.client_secret_enc,
-			enabled             = EXCLUDED.enabled,
-			updated_at          = NOW()`,
-		orgID, providerURL, clientID, clientSecretEnc, enabled,
-	)
-	return err
+// oidcConfigWrite is one change to org_oidc_configs. SecretEnc nil keeps the
+// stored secret.
+type oidcConfigWrite struct {
+	ProviderURL     string
+	ClientID        string
+	SecretEnc       []byte
+	Enabled         bool
+	JITProvisioning bool
 }
 
-// DisableOrgOIDCConfig sets enabled=false for an org's OIDC config.
-func (r *Repository) DisableOrgOIDCConfig(ctx context.Context, orgID string) error {
-	_, err := r.db.Exec(ctx,
-		`UPDATE org_oidc_configs SET enabled = FALSE, updated_at = NOW() WHERE org_id = $1::uuid`,
-		orgID,
-	)
-	return err
+// insertOrgOIDCConfig creates the row at version 1 (inside tx). The conflict
+// target makes a concurrent first save fail instead of silently overwriting.
+func insertOrgOIDCConfig(ctx context.Context, tx pgx.Tx, orgID string, w oidcConfigWrite) (int64, error) {
+	var version int64
+	err := tx.QueryRow(ctx, `
+		INSERT INTO org_oidc_configs (org_id, provider_url, client_id, client_secret_enc, enabled,
+		                              jit_provisioning, config_version, updated_at)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, 1, NOW())
+		RETURNING config_version`,
+		orgID, w.ProviderURL, w.ClientID, w.SecretEnc, w.Enabled, w.JITProvisioning,
+	).Scan(&version)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		// Both saves found no row and both inserted; the primary key let one win.
+		return 0, ErrOIDCConcurrentCreate
+	}
+	if err != nil {
+		return 0, fmt.Errorf("insert org oidc config: %w", err)
+	}
+	return version, nil
+}
+
+// updateOrgOIDCConfig writes a change and raises config_version by exactly 1 in
+// the same statement (inside tx, row locked by lockOrgOIDCConfig).
+// RETURNING doubles as the affected-row check: no row → error, never a silent
+// success.
+func updateOrgOIDCConfig(ctx context.Context, tx pgx.Tx, orgID string, w oidcConfigWrite) (int64, error) {
+	var version int64
+	err := tx.QueryRow(ctx, `
+		UPDATE org_oidc_configs SET
+			provider_url      = $2,
+			client_id         = $3,
+			client_secret_enc = COALESCE($4, client_secret_enc),
+			enabled           = $5,
+			jit_provisioning  = $6,
+			config_version    = config_version + 1,
+			updated_at        = NOW()
+		WHERE org_id = $1::uuid
+		RETURNING config_version`,
+		orgID, w.ProviderURL, w.ClientID, w.SecretEnc, w.Enabled, w.JITProvisioning,
+	).Scan(&version)
+	if err != nil {
+		return 0, fmt.Errorf("update org oidc config: %w", err)
+	}
+	return version, nil
+}
+
+// ListActiveAdminEmails returns the e-mail addresses of the active Admins of an
+// organisation — the recipients of a security notice (B-12).
+func (r *Repository) ListActiveAdminEmails(ctx context.Context, orgID string) ([]string, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT u.email
+		FROM org_members om
+		JOIN users u  ON u.id  = om.user_id
+		JOIN roles ro ON ro.id = om.role_id
+		WHERE om.org_id = $1::uuid AND ro.name = 'Admin' AND u.is_active = TRUE
+		ORDER BY u.email`, orgID)
+	if err != nil {
+		return nil, fmt.Errorf("list admin emails: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var email string
+		if err := rows.Scan(&email); err != nil {
+			return nil, fmt.Errorf("scan admin email: %w", err)
+		}
+		out = append(out, email)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate admin emails: %w", err)
+	}
+	return out, nil
 }
 
 // OrgSMTPSettings holds the per-org SMTP configuration stored in the DB.
@@ -724,4 +802,14 @@ func (r *Repository) SetOrgBackupDest(ctx context.Context, orgID, destType strin
 		return fmt.Errorf("set org backup dest %s: %w", orgID, err)
 	}
 	return nil
+}
+
+// UserEmail returns the e-mail of a user (actor of an admin change).
+func (r *Repository) UserEmail(ctx context.Context, userID string) (string, error) {
+	var email string
+	// orgid-lint: global — users has no org_id; the ID comes from the caller's own verified session.
+	if err := r.db.QueryRow(ctx, `SELECT email FROM users WHERE id = $1::uuid`, userID).Scan(&email); err != nil {
+		return "", fmt.Errorf("user email: %w", err)
+	}
+	return email, nil
 }

@@ -30,6 +30,8 @@ export interface Secrets {
   SSO_ADMIN_EMAIL: string
   SSO_ADMIN_PW: string
   SSO_CLIENT_ID: string
+  /** Teil B: der Admin trägt es in der Oberfläche ein (B-1) und die Spec stellt CASDOOR_* wieder her. */
+  SSO_CLIENT_SECRET: string
   SSO_USER_ADMIN_PW: string
   SSO_USER_NEU_PW: string
 }
@@ -40,7 +42,7 @@ export function secrets(): Secrets {
     const i = line.indexOf('=')
     if (i > 0) out[line.slice(0, i)] = line.slice(i + 1)
   }
-  for (const k of ['SSO_ADMIN_EMAIL', 'SSO_ADMIN_PW', 'SSO_CLIENT_ID', 'SSO_USER_ADMIN_PW', 'SSO_USER_NEU_PW']) {
+  for (const k of ['SSO_ADMIN_EMAIL', 'SSO_ADMIN_PW', 'SSO_CLIENT_ID', 'SSO_CLIENT_SECRET', 'SSO_USER_ADMIN_PW', 'SSO_USER_NEU_PW']) {
     if (!out[k]) throw new Error(`secrets.env: ${k} fehlt`)
   }
   return out as unknown as Secrets
@@ -52,6 +54,8 @@ export const CASDOOR_USERS = {
   neu: { name: 'sso-neu', display: 'Nora Neu (SSO)', email: 'neu@ssowege.test' },
   // F6 (G-6a): hat eine offene Vakt-Einladung, kein Konto. Passwort wie sso-neu.
   eingeladen: { name: 'sso-eingeladen', display: 'Ida Eingeladen (SSO)', email: 'eingeladen@ssowege.test' },
+  // Teil B (B-7): unbekannt, nur für OIDC per Oberfläche. Passwort wie sso-neu.
+  uiNeu: { name: 'sso-ui-neu', display: 'Uta UI-Neu (SSO)', email: 'ui-neu@ssowege.test' },
 } as const
 
 /** Einladung anlegen wie im Team-Dialog (POST /admin/invitations, Admin-Sitzung mit CSRF). */

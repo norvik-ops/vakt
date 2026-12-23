@@ -53,7 +53,7 @@ func TestHealth_ssoEnabledFollowsSSOMethods(t *testing.T) {
 			if tc.lic != nil {
 				c.Set("license", tc.lic)
 			}
-			require.NoError(t, healthHandler(c, cfg, nil, nil))
+			require.NoError(t, healthHandler(c, cfg, nil, nil, nil))
 			var body struct {
 				SSOEnabled bool `json:"sso_enabled"`
 			}

@@ -4,11 +4,15 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/rs/zerolog/log"
+
+	"github.com/matharnica/vakt/internal/auth"
+	"github.com/matharnica/vakt/internal/shared/httputil"
 )
 
 // ─── S21-1: SAML Direct SP Config ────────────────────────────────────────────
@@ -188,12 +192,13 @@ func (h *Handler) RevokeSCIMToken(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]string{"status": "revoked"})
 }
 
-// ─── S105-2: OIDC/Casdoor Config ─────────────────────────────────────────────
+// ─── S105-2 / Teil B: OIDC/Casdoor Config ────────────────────────────────────
 
-// GetOrgOIDCConfig handles GET /api/v1/admin/org/oidc-config.
+// GetOrgOIDCConfig handles GET /api/v1/admin/org/oidc-config (B-5). The secret
+// is never part of the answer.
 func (h *Handler) GetOrgOIDCConfig(c echo.Context) error {
 	orgID, _ := c.Get("org_id").(string)
-	cfg, err := h.service.GetOIDCConfig(c.Request().Context(), orgID)
+	view, err := h.service.GetOIDCConfigView(c.Request().Context(), orgID)
 	if err != nil {
 		log.Error().Err(err).Str("org_id", orgID).Msg("get oidc config failed")
 		return c.JSON(http.StatusInternalServerError, map[string]string{
@@ -201,51 +206,103 @@ func (h *Handler) GetOrgOIDCConfig(c echo.Context) error {
 			"code":  "ADMIN_OIDC_ERROR",
 		})
 	}
-	if cfg == nil {
-		return c.JSON(http.StatusOK, map[string]any{"configured": false})
-	}
-	return c.JSON(http.StatusOK, map[string]any{
-		"configured":   true,
-		"provider_url": cfg.ProviderURL,
-		"client_id":    cfg.ClientID,
-		"enabled":      cfg.Enabled,
-		"updated_at":   cfg.UpdatedAt,
-	})
+	return c.JSON(http.StatusOK, view)
 }
 
 // UpdateOrgOIDCConfigInput is the request body for PUT /api/v1/admin/org/oidc-config.
+// client_secret may be empty when a configuration exists (the stored one stays).
+// current_password or totp_code confirm the admin (B-10); neither is stored.
 type UpdateOrgOIDCConfigInput struct {
-	ProviderURL  string `json:"provider_url"  validate:"required,url"`
-	ClientID     string `json:"client_id"     validate:"required"`
-	ClientSecret string `json:"client_secret" validate:"required"`
-	Enabled      bool   `json:"enabled"`
+	ProviderURL     string `json:"provider_url"     validate:"required,max=2048"`
+	ClientID        string `json:"client_id"        validate:"required,max=512"`
+	ClientSecret    string `json:"client_secret"    validate:"max=4096"`
+	Enabled         bool   `json:"enabled"`
+	JITProvisioning bool   `json:"jit_provisioning"`
+	CurrentPassword string `json:"current_password" validate:"max=72"`
+	TOTPCode        string `json:"totp_code"        validate:"max=16"`
 }
 
-// UpdateOrgOIDCConfig handles PUT /api/v1/admin/org/oidc-config.
+// UpdateOrgOIDCConfig handles PUT /api/v1/admin/org/oidc-config — the only
+// write path (create, change, enable, disable). Every call re-authenticates.
 func (h *Handler) UpdateOrgOIDCConfig(c echo.Context) error {
 	orgID, _ := c.Get("org_id").(string)
+	userID, _ := c.Get("user_id").(string)
 	var in UpdateOrgOIDCConfigInput
 	if err := c.Bind(&in); err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid input", "code": "ADMIN_BAD_REQUEST"})
 	}
 	if err := h.validate.Struct(in); err != nil {
-		return c.JSON(http.StatusUnprocessableEntity, map[string]string{"error": err.Error(), "code": "ADMIN_VALIDATION_ERROR"})
+		return c.JSON(http.StatusUnprocessableEntity, map[string]string{"error": httputil.HumanValidationError(err), "code": "ADMIN_VALIDATION_ERROR"})
 	}
-	if err := h.service.UpsertOIDCConfig(c.Request().Context(), orgID, OIDCConfigInput(in)); err != nil {
+	view, err := h.service.SaveOIDCConfig(c.Request().Context(), orgID,
+		OIDCActor{UserID: userID, IP: c.RealIP(), SessionStart: sessionStart(c)},
+		// Same fields as the service input; only the tags differ.
+		OIDCConfigInput(in))
+	if err != nil {
+		return oidcSaveError(c, orgID, err)
+	}
+	return c.JSON(http.StatusOK, view)
+}
+
+// sessionStart is the sign-in time of the calling session (auth.Claims.AuthTime,
+// set by AuthMiddleware). Zero if unknown — re-authentication then accepts no
+// TOTP, only a password.
+func sessionStart(c echo.Context) time.Time {
+	t, _ := c.Get("auth_time").(time.Time)
+	return t
+}
+
+// oidcSaveError maps a SaveOIDCConfig error to the answer. Internal details go
+// to the log only.
+func oidcSaveError(c echo.Context, orgID string, err error) error {
+	switch {
+	case errors.Is(err, auth.ErrReauthNoFactor):
+		return c.JSON(http.StatusForbidden, map[string]string{
+			"error": "Ihr Konto hat kein Passwort. Richten Sie zuerst TOTP ein (Konto → Zwei-Faktor-Authentifizierung), dann können Sie diese Änderung bestätigen.",
+			"code":  "reauth_totp_setup_required",
+		})
+	case errors.Is(err, auth.ErrReauthSessionTooOld):
+		return c.JSON(http.StatusForbidden, map[string]string{
+			"error": "Ihre Zwei-Faktor-Authentifizierung gilt für diese Bestätigung erst nach einer neuen Anmeldung. Bitte melden Sie sich ab und wieder an.",
+			"code":  "reauth_relogin_required",
+		})
+	case errors.Is(err, auth.ErrReauthRequired):
+		return c.JSON(http.StatusForbidden, map[string]string{
+			"error": "Bitte bestätigen Sie die Änderung mit Ihrem aktuellen Passwort (Konten ohne Passwort: mit einem TOTP-Code).",
+			"code":  "reauth_required",
+		})
+	case errors.Is(err, auth.ErrReauthLocked):
+		// Same window as the login lockout (15 min); the client turns a 429
+		// into "bitte N Sekunden warten" from this header.
+		c.Response().Header().Set("Retry-After", "900")
+		return c.JSON(http.StatusTooManyRequests, map[string]string{
+			"error": "Zu viele Fehlversuche. Bitte in 15 Minuten erneut versuchen.",
+			"code":  "reauth_locked",
+		})
+	case errors.Is(err, auth.ErrLockoutCheckUnavailable):
+		return c.JSON(http.StatusServiceUnavailable, map[string]string{
+			"error": "Bestätigung vorübergehend nicht möglich. Bitte gleich erneut versuchen.",
+			"code":  "reauth_unavailable",
+		})
+	case errors.Is(err, ErrOIDCSecretRequired):
+		return c.JSON(http.StatusUnprocessableEntity, map[string]string{
+			"error": "Bei einer neuen Konfiguration oder geänderter Casdoor-URL muss das Client-Secret neu eingegeben werden.",
+			"code":  "oidc_secret_required",
+		})
+	case errors.Is(err, ErrOIDCConcurrentCreate):
+		return c.JSON(http.StatusConflict, map[string]string{
+			"error": "Die Konfiguration wurde gerade gleichzeitig angelegt. Bitte die Seite neu laden und die Eingaben prüfen.",
+			"code":  "oidc_config_conflict",
+		})
+	case errors.Is(err, ErrOIDCInvalidProviderURL):
+		return c.JSON(http.StatusUnprocessableEntity, map[string]string{
+			"error": "Die Casdoor-URL muss mit https:// beginnen (http:// nur für Adressen im eigenen Netz), einen Host haben und darf weder Zugangsdaten noch Parameter enthalten.",
+			"code":  "ADMIN_VALIDATION_ERROR",
+		})
+	default:
 		log.Error().Err(err).Str("org_id", orgID).Msg("update oidc config failed")
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to update OIDC config", "code": "ADMIN_OIDC_ERROR"})
 	}
-	return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
-}
-
-// DeleteOrgOIDCConfig handles DELETE /api/v1/admin/org/oidc-config (disables, doesn't delete).
-func (h *Handler) DeleteOrgOIDCConfig(c echo.Context) error {
-	orgID, _ := c.Get("org_id").(string)
-	if err := h.service.DisableOIDCConfig(c.Request().Context(), orgID); err != nil {
-		log.Error().Err(err).Str("org_id", orgID).Msg("disable oidc config failed")
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to disable OIDC config", "code": "ADMIN_OIDC_ERROR"})
-	}
-	return c.JSON(http.StatusOK, map[string]string{"status": "disabled"})
 }
 
 // ─── S105-3: SAML Metadata URL fetch ─────────────────────────────────────────

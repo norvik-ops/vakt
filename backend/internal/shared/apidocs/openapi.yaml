@@ -51,6 +51,16 @@ components:
         maximum: 100
 
   schemas:
+    MFAStepUpErrorCode:
+      type: string
+      description: >-
+        403-Codes der MFA-Stufe für sensible Aktionen (RequireMFASensitive, Admin-Schreibwege,
+        API-Schlüssel, Benutzerverwaltung), wenn require_mfa_sensitive_calls an ist.
+        MFA_NOT_CONFIGURED: kein TOTP eingerichtet. MFA_RELOGIN_REQUIRED: TOTP erst nach dem
+        Beginn der Sitzung eingerichtet — neu anmelden. MFA_TOTP_NEWER_THAN_KEY: TOTP jünger als
+        der API-Schlüssel bzw. seine Rotation — neuen Schlüssel anlegen.
+        MFA_ROTATED_KEY_NOT_ACCEPTED: altes Secret eines rotierten Schlüssels in der Gnadenfrist.
+      enum: [MFA_NOT_CONFIGURED, MFA_RELOGIN_REQUIRED, MFA_TOTP_NEWER_THAN_KEY, MFA_ROTATED_KEY_NOT_ACCEPTED]
     EvidenceListItem:
       type: object
       description: >-
@@ -206,6 +216,30 @@ components:
         saml:
           type: boolean
           description: Login per SAML ist möglich — Lizenz mit SAML, kein Demo-Modus, Direkt-SAML-Konfiguration aktiv und ladbar.
+
+    OrgOIDCConfig:
+      type: object
+      description: >-
+        OIDC-Konfiguration der Oberfläche (org_oidc_configs) und welche Quelle der Login nutzt
+        (Story sso-lauffaehig B-5). Das Client-Secret ist nie enthalten.
+      required: [configured, provider_url, client_id, enabled, jit_provisioning, config_version,
+                 env_configured, env_provider_url, effective_source, redirect_uri]
+      additionalProperties: false
+      properties:
+        configured: { type: boolean, description: "Es gibt eine Zeile in der Oberfläche." }
+        provider_url: { type: string, description: "Casdoor-URL der Oberflächen-Konfiguration (leer ohne Zeile)." }
+        client_id: { type: string }
+        enabled: { type: boolean, description: "Oberflächen-Konfiguration aktiv — dann hat sie Vorrang vor CASDOOR_*." }
+        jit_provisioning: { type: boolean, description: "Unbekannte Nutzer beim Login als Viewer anlegen (Standard aus)." }
+        config_version: { type: integer, format: int64, description: "Steigt bei jeder gespeicherten Änderung um 1 (0 ohne Zeile)." }
+        updated_at: { type: string, format: date-time }
+        env_configured: { type: boolean, description: "CASDOOR_URL, CASDOOR_CLIENT_ID und CASDOOR_CLIENT_SECRET sind gesetzt." }
+        env_provider_url: { type: string, description: "CASDOOR_URL, wenn env_configured, sonst leer." }
+        effective_source:
+          type: string
+          enum: [ui, env, none]
+          description: "Quelle, die der nächste Login nutzt."
+        redirect_uri: { type: string, description: "In Casdoor einzutragende Redirect-URI (<VAKT_FRONTEND_URL>/api/v1/auth/oidc/callback)." }
 
     DemoStartResponse:
       type: object
@@ -6661,19 +6695,21 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  configured: { type: boolean }
-                  provider_url: { type: string }
-                  client_id: { type: string }
-                  enabled: { type: boolean }
-                  updated_at: { type: string, format: date-time }
+                $ref: '#/components/schemas/OrgOIDCConfig'
         '401':
           description: Unauthorized
         '402':
           description: Feature not available on this plan
+        '403':
+          description: Not an Admin
     put:
-      summary: Update OIDC/Casdoor configuration
+      summary: Save OIDC/Casdoor configuration (create, change, enable, disable)
+      description: >-
+        Einziger Schreibweg (DELETE ist entfallen). Jeder Aufruf verlangt eine erneute Anmeldung
+        (B-10): ein Konto mit Passwort mit current_password, ein Konto ohne Passwort mit totp_code
+        eines TOTP, das vor der aktuellen Anmeldung eingerichtet wurde. Er schreibt einen Audit-Eintrag (B-11), schickt
+        allen Admins eine Mail (B-12) und erhöht config_version um 1 (B-13). Ein Aufruf ohne
+        Änderung schreibt nichts. Fehlversuche zählen in die Login-Sperre.
       operationId: updateOrgOIDCConfig
       tags: [admin]
       x-pro-feature: true
@@ -6685,33 +6721,44 @@ paths:
           application/json:
             schema:
               type: object
-              required: [provider_url, client_id, client_secret]
+              required: [provider_url, client_id]
               properties:
-                provider_url: { type: string, format: uri }
-                client_id: { type: string }
-                client_secret: { type: string }
+                provider_url: { type: string, format: uri, maxLength: 2048 }
+                client_id: { type: string, maxLength: 512 }
+                client_secret:
+                  type: string
+                  maxLength: 4096
+                  description: "Pflicht beim ersten Speichern und bei jeder Änderung von provider_url (sonst 422 oidc_secret_required); sonst lässt leer das gespeicherte Secret unverändert."
                 enabled: { type: boolean }
+                jit_provisioning: { type: boolean }
+                current_password: { type: string, maxLength: 72, description: "Erneute Anmeldung (Pflicht für ein Konto mit Passwort; ein TOTP-Code ersetzt es nicht)." }
+                totp_code: { type: string, maxLength: 16, description: "Erneute Anmeldung (nur Konto ohne Passwort; das TOTP muss vor der aktuellen Anmeldung eingerichtet sein)." }
       responses:
         '200':
-          description: Updated
+          description: Gespeichert (oder unverändert); Stand danach
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrgOIDCConfig'
         '401':
           description: Unauthorized
         '402':
           description: Feature not available on this plan
-    delete:
-      summary: Disable OIDC configuration
-      operationId: disableOrgOIDCConfig
-      tags: [admin]
-      x-pro-feature: true
-      security:
-        - BearerAuth: []
-      responses:
-        '200':
-          description: Disabled
-        '401':
-          description: Unauthorized
-        '402':
-          description: Feature not available on this plan
+        '403':
+          description: >-
+            Not an Admin, or re-authentication failed — code reauth_required (Passwort bzw. bei
+            Konto ohne Passwort TOTP-Code fehlt oder falsch), reauth_totp_setup_required (Konto ohne
+            Passwort und ohne TOTP) oder reauth_relogin_required (TOTP erst in der laufenden
+            Sitzung eingerichtet — neu anmelden); AUTH_SESSION_REQUIRED bei einem API-Schlüssel;
+            bei eingeschalteter MFA für sensible Aktionen außerdem die Codes aus MFAStepUpErrorCode
+        '409':
+          description: "Zwei erste Speichervorgänge gleichzeitig; der andere hat gewonnen, dieser hat nichts geschrieben (code oidc_config_conflict)"
+        '422':
+          description: "Ungültige Casdoor-URL (ADMIN_VALIDATION_ERROR; http:// nur für Adressen im eigenen Netz) oder fehlendes Secret bei neuer Konfiguration bzw. geänderter provider_url (oidc_secret_required)"
+        '429':
+          description: Login-Sperre erreicht (code reauth_locked)
+        '503':
+          description: "Login-Sperre gerade nicht prüfbar (Redis nicht erreichbar), nichts gespeichert (code reauth_unavailable)"
 
   /admin/org/smtp:
     get:

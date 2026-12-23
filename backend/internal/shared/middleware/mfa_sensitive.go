@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
@@ -84,7 +85,7 @@ func RequireMFASensitive(db *pgxpool.Pool, masterKey []byte, validateTOTP func(s
 			}
 
 			// Load user's encrypted TOTP secret and decrypt it.
-			secret := loadAndDecryptUserTOTPSecret(c.Request().Context(), db, masterKey, userID)
+			secret, since := loadAndDecryptUserTOTPSecret(c.Request().Context(), db, masterKey, userID)
 			if secret == "" {
 				// User has no MFA configured — block rather than silently allow,
 				// since the org policy requires MFA for sensitive calls.
@@ -93,6 +94,44 @@ func RequireMFASensitive(db *pgxpool.Pool, masterKey []byte, validateTOTP func(s
 					"error": "MFA required for this action. Please configure TOTP first.",
 					"code":  "MFA_NOT_CONFIGURED",
 				})
+			}
+
+			// A TOTP enrolled after the credential was issued proves nothing:
+			// enrolment (/auth/2fa/setup + /confirm) needs only the session, so a
+			// stolen session could set up its own authenticator and then pass this
+			// step-up with it.
+			//   - Signed-in session: the TOTP must predate the sign-in (auth_time,
+			//     set by AuthMiddleware); unknown counts as too new.
+			//   - API key: the TOTP must predate the key (created_at, or rotated_at
+			//     after a rotation). Keys cannot enrol TOTP (auth.RequireSession),
+			//     and a key issued after the TOTP keeps working — refusing keys on
+			//     every step-up route would break integrations that work today.
+			if method, _ := c.Get("auth_method").(string); method == "api_key" {
+				// The secret from before a rotation, still accepted in its grace
+				// period, has no issue time of its own: rotated_at belongs to the
+				// new secret. Such a key may be the one that leaked — refuse.
+				if previous, _ := c.Get("api_key_previous").(bool); previous {
+					return c.JSON(http.StatusForbidden, map[string]string{
+						"error": "This API key was rotated; the previous secret is not accepted for this action. Use the new key.",
+						"code":  "MFA_ROTATED_KEY_NOT_ACCEPTED",
+					})
+				}
+				keyID, _ := c.Get("api_key_id").(string)
+				issued, ok := apiKeyIssuedAt(c.Request().Context(), db, orgID, keyID)
+				if !ok || !since.Before(issued) {
+					return c.JSON(http.StatusForbidden, map[string]string{
+						"error": "Your two-factor authentication was set up after this API key was issued. Create a new API key for this action.",
+						"code":  "MFA_TOTP_NEWER_THAN_KEY",
+					})
+				}
+			} else {
+				start, _ := c.Get("auth_time").(time.Time)
+				if start.IsZero() || !since.Before(start) {
+					return c.JSON(http.StatusForbidden, map[string]string{
+						"error": "Your two-factor authentication applies to this action only after a new sign-in. Please sign out and sign in again.",
+						"code":  "MFA_RELOGIN_REQUIRED",
+					})
+				}
 			}
 
 			code := c.Request().Header.Get("X-MFA-Token")
@@ -114,6 +153,23 @@ func RequireMFASensitive(db *pgxpool.Pool, masterKey []byte, validateTOTP func(s
 	}
 }
 
+// apiKeyIssuedAt returns when the API key's current secret was issued: its
+// rotation time, else its creation time. ok is false if it cannot be read —
+// the caller then refuses (an unknown issue time proves nothing).
+func apiKeyIssuedAt(ctx context.Context, db *pgxpool.Pool, orgID, keyID string) (time.Time, bool) {
+	if db == nil || keyID == "" {
+		return time.Time{}, false
+	}
+	var issued time.Time
+	if err := db.QueryRow(ctx,
+		`SELECT COALESCE(rotated_at, created_at) FROM api_keys WHERE id = $1::uuid AND org_id = $2::uuid`, keyID, orgID,
+	).Scan(&issued); err != nil {
+		log.Warn().Err(err).Str("api_key_id", keyID).Msg("mfa_sensitive: could not load api key issue time")
+		return time.Time{}, false
+	}
+	return issued, true
+}
+
 // isMFARequiredForSensitiveCalls reports whether the org enforces step-up MFA.
 // It returns the error rather than swallowing it: the caller decides the safe
 // direction (503), because silently returning false on a DB error would fail
@@ -132,31 +188,34 @@ func isMFARequiredForSensitiveCalls(ctx context.Context, db *pgxpool.Pool, orgID
 }
 
 // loadAndDecryptUserTOTPSecret reads the AES-256-GCM encrypted TOTP secret from
-// the database and decrypts it using masterKey. Returns the plaintext TOTP secret,
+// the database and decrypts it using masterKey. Returns the plaintext TOTP secret
+// and when it was enrolled (enrolled_at, set only by /auth/2fa/confirm — not
+// updated_at, which a used backup code or rotate-key also changes),
 // or an empty string if the user has no TOTP configured or decryption fails.
-func loadAndDecryptUserTOTPSecret(ctx context.Context, db *pgxpool.Pool, masterKey []byte, userID string) string {
+func loadAndDecryptUserTOTPSecret(ctx context.Context, db *pgxpool.Pool, masterKey []byte, userID string) (string, time.Time) {
 	if db == nil {
-		return ""
+		return "", time.Time{}
 	}
 	var cipherhex string
+	var since time.Time
 	if err := db.QueryRow(ctx,
-		`SELECT secret FROM totp_secrets WHERE user_id = $1::uuid AND enabled = true`, userID,
-	).Scan(&cipherhex); err != nil {
+		`SELECT secret, COALESCE(enrolled_at, updated_at) FROM totp_secrets WHERE user_id = $1::uuid AND enabled = true`, userID,
+	).Scan(&cipherhex, &since); err != nil {
 		log.Warn().Err(err).Str("user_id", userID).Msg("mfa_sensitive: could not load TOTP secret")
-		return ""
+		return "", time.Time{}
 	}
 	if cipherhex == "" {
-		return ""
+		return "", time.Time{}
 	}
 	ct, err := hex.DecodeString(cipherhex)
 	if err != nil {
 		log.Error().Err(err).Str("user_id", userID).Msg("mfa_sensitive: could not hex-decode TOTP secret ciphertext")
-		return ""
+		return "", time.Time{}
 	}
 	plain, err := sharedcrypto.Decrypt(masterKey, ct)
 	if err != nil {
 		log.Error().Err(err).Str("user_id", userID).Msg("mfa_sensitive: could not decrypt TOTP secret")
-		return ""
+		return "", time.Time{}
 	}
-	return string(plain)
+	return string(plain), since
 }

@@ -16,8 +16,8 @@
 >   Chromium, frische Instanz. Das Cookie-Verhalten nach der Rückkehr vom IdP ist zusätzlich
 >   einmalig in Firefox und WebKit geprüft. Nicht geprüft: Safari mit Tracking-Schutz (ITP),
 >   Firefox mit strengem Tracking-Schutz und andere IdPs (Entra ID, Okta, Keycloak).
->   Der Login liest nur die Umgebungsvariablen `CASDOOR_*`; die in der Oberfläche gespeicherte
->   OIDC-Konfiguration wird beim Login noch nicht benutzt.
+>   OIDC lässt sich per Umgebungsvariable `CASDOOR_*` oder in der Oberfläche einrichten. Ist die
+>   Oberflächen-Konfiguration aktiv, hat sie Vorrang (Abschnitt 1b).
 >
 > SSO vor dem Produktivbetrieb mit einem Testkonto prüfen und den Passwort-Login für Admins
 > behalten.
@@ -29,7 +29,7 @@
 | Feature | Tier | Endpunkt |
 |---------|------|----------|
 | SAML 2.0 SP (direkter IdP) | Pro | `/api/v1/auth/saml/*` |
-| OIDC/Casdoor | Pro | Umgebungsvariablen `CASDOOR_*` (die Oberflächen-Konfiguration `/api/v1/admin/org/oidc-config` wirkt beim Login nicht, siehe 1b) |
+| OIDC/Casdoor | Pro | Umgebungsvariablen `CASDOOR_*` oder Oberfläche (`/api/v1/admin/org/oidc-config`, hat Vorrang, siehe 1b) |
 | SCIM 2.0 Provisioning | Pro | `/api/v1/scim/v2/*` |
 | SIEM Audit-Forwarder | Pro | konfigurierbar über Admin-Settings |
 
@@ -315,7 +315,7 @@ gelten nur zusammen: Fehlt eine, ist OIDC aus und das Log nennt beim Start die f
 
 **Welche Konten sich anmelden dürfen.**
 
-- Ein Konto wird über Subject **und** Issuer gefunden. Der Issuer ist `casdoor:<CASDOOR_URL>`.
+- Ein Konto wird über Subject **und** Issuer gefunden. Der Issuer ist `casdoor:<Casdoor-URL>` der gerade gültigen Quelle.
   Dasselbe Subject eines anderen IdP trifft also nie ein fremdes Konto.
 - Ohne Treffer sucht Vakt das Konto über die E-Mail. Verknüpft wird nur, wenn der IdP die
   E-Mail als bestätigt meldet. Ein Wechsel des IdP (neue `CASDOOR_URL`) verknüpft so neu und
@@ -323,7 +323,7 @@ gelten nur zusammen: Fehlt eine, ist OIDC aus und das Log nennt beim Start die f
 - Das Konto muss aktiv und Mitglied der Organisation dieser Instanz sein.
 - Hat ein unbekannter Nutzer eine offene Einladung, nimmt der SSO-Login sie an, auch bei JIT
   aus (Abschnitt 1c). Seine Rolle kommt aus der Einladung.
-- Unbekannte Nutzer ohne Einladung legt Vakt nur mit `CASDOOR_JIT_PROVISIONING=true` an, als
+- Unbekannte Nutzer ohne Einladung legt Vakt nur mit JIT an (`CASDOOR_JIT_PROVISIONING=true` bzw. Schalter der Oberfläche), als
   Viewer der Organisation dieser Instanz. Standard ist aus.
 - Die Rolle eines bestehenden Kontos ändert der SSO-Login nicht.
 
@@ -333,7 +333,7 @@ Anmeldeseite zeigt dazu einen Text und entfernt den Parameter.
 | Code | Ursache |
 |------|---------|
 | `sso_rate_limited` | Mehr als 60 Einstiege oder Rückwege je Minute und IP |
-| `sso_unavailable` | Keine oder abgelaufene Pro-Lizenz, Demo-Modus, Konfiguration unvollständig, Redis nicht erreichbar |
+| `sso_unavailable` | Keine oder abgelaufene Pro-Lizenz, Demo-Modus, Konfiguration unvollständig, Oberflächen-Konfiguration unlesbar, Redis nicht erreichbar |
 | `sso_state_invalid` | State fehlt, passt nicht zum Cookie, ist verbraucht oder abgelaufen |
 | `sso_cancelled` | Abbruch beim IdP |
 | `sso_no_email` | Der IdP liefert keine E-Mail |
@@ -342,11 +342,51 @@ Anmeldeseite zeigt dazu einen Text und entfernt den Parameter.
 | `sso_user_not_provisioned` | Unbekannter Nutzer ohne gültige Einladung, JIT aus |
 | `sso_failed` | Alles andere, etwa Casdoor nicht erreichbar oder Token-Tausch fehlgeschlagen, oder das Konto ist schon an eine andere Identität desselben IdP gebunden |
 
-**Oberflächen-Konfiguration wirkt beim Login noch nicht.** Unter *Admin → Einstellungen* gibt
-es ein Formular „SSO / OIDC (Casdoor)“ (verschlüsselt mit `VAKT_SECRET_KEY` gespeichert). Der
-Login liest diese Werte noch nicht, und sie blenden auch keinen Knopf mehr ein. Die zugehörige
-API (`GET`/`PUT`/`DELETE /api/v1/admin/org/oidc-config`) speichert und liest nur diese Werte.
-Bis das umgesetzt ist, die Konfiguration über die Umgebungsvariablen vornehmen.
+**Konfiguration in der Oberfläche.**
+
+> Hinweis (2026-12-23): neu in diesem Release. Vorher speicherte das Formular nur, der Login las
+> nur `CASDOOR_*`.
+
+Unter *Einstellungen → Zugriff & SSO → SSO / OIDC (Casdoor)* trägt ein Admin Casdoor-URL,
+Client-ID und Client-Secret ein. Das Formular zeigt die Redirect-URI zum Eintragen in Casdoor
+und hat einen eigenen Schalter für JIT (Standard aus). Das Secret wird mit `VAKT_SECRET_KEY`
+verschlüsselt gespeichert und nie wieder angezeigt; ein leeres Feld lässt es unverändert. Ausnahme: Nach einer Änderung der Casdoor-URL muss das Secret neu eingegeben werden, auch bei deaktivierter Konfiguration; Vakt gibt ein gespeichertes Secret nie an eine andere URL weiter (`oidc_secret_required`).
+
+- **Vorrang ohne Mischung.** Ist die Oberflächen-Konfiguration aktiv, nutzt der Login sie
+  vollständig, auch ihren JIT-Schalter. `CASDOOR_*` gilt nur, wenn sie fehlt oder deaktiviert
+  ist. Felder aus beiden Quellen werden nie gemischt. Das Formular zeigt, welche Quelle gerade
+  gilt und ob `CASDOOR_*` gesetzt ist.
+- **Erneute Bestätigung bei jedem Speichern.** Jede Änderung, auch Aktivieren und
+  Deaktivieren, verlangt eine erneute Bestätigung. Ein Konto mit Passwort bestätigt mit dem
+  aktuellen Passwort; ein TOTP-Code ersetzt es nicht. Ein Admin ohne Passwort (nur SSO)
+  bestätigt mit einem TOTP-Code. Das TOTP muss vor der aktuellen Anmeldung eingerichtet sein:
+  Wer es gerade erst eingerichtet hat, meldet sich einmal ab und wieder an
+  (`reauth_relogin_required`). Sonst könnte eine gestohlene Sitzung ein eigenes TOTP einrichten
+  und damit bestätigen. Fehlversuche zählen in die Login-Sperre (10 je IP und E-Mail,
+  15 Minuten).
+- **Protokoll und Mail.** Jede gespeicherte Änderung schreibt den Audit-Eintrag
+  `oidc_config_updated` (geänderte Felder, alte und neue Version, ohne Secret) und schickt allen
+  aktiven Admins eine Mail. Scheitert der Versand, bleibt die Änderung gespeichert; das Log nennt
+  den Fehler. Speichern ohne Änderung schreibt nichts.
+- **Laufende Logins.** Jede Änderung erhöht eine Version. Ein Login, der vor der Änderung
+  begonnen hat, endet mit `sso_state_invalid`, bevor Vakt Casdoor nach einem Token fragt.
+- **Deaktivieren.** Das Formular sagt vorher, was danach gilt: die Konfiguration aus
+  `CASDOOR_*` (mit URL) oder „SSO per OIDC aus“.
+- **Unlesbares Secret** (etwa nach einem Wechsel von `VAKT_SECRET_KEY`): Der Knopf verschwindet,
+  der Login endet mit `sso_unavailable`, und das Log nennt die Organisation. Vakt fällt dann
+  bewusst **nicht** auf `CASDOOR_*` zurück: Ein veralteter IdP soll nicht unbemerkt wieder
+  greifen. Abhilfe: Secret in der Oberfläche neu eintragen oder die Konfiguration deaktivieren.
+- **Casdoor-URL.** Nur `https`, ohne Zugangsdaten, Query oder Fragment. `http` nur für Adressen im
+  eigenen Netz (Loopback, private Bereiche, auch Compose-Namen, die dorthin auflösen); sonst ginge
+  das Client-Secret lesbar übers Netz. Eine vor diesem Release gespeicherte URL, die diese Regeln
+  nicht erfüllt, lässt sich unverändert deaktivieren. Adressen, die
+  kein IdP hat (Link-Local wie `169.254.169.254`, Multicast, `0.0.0.0`), lehnt Vakt beim
+  Speichern und beim Verbinden ab. Weiterleitungen (3xx) von Casdoor folgt Vakt nicht; der Login
+  endet dann mit `sso_unavailable`. Interne Adressen und Compose-Namen bleiben erlaubt, weil
+  Casdoor meist im selben Netz läuft.
+
+API: `GET`/`PUT /api/v1/admin/org/oidc-config` (Admin, Pro). `DELETE` gibt es nicht mehr;
+Deaktivieren ist ein `PUT` mit `enabled: false`.
 
 ---
 

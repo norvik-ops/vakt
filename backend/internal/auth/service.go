@@ -78,6 +78,23 @@ type Service struct {
 	// invitationClaimer accepts an open invitation for an SSO login without an
 	// account (F6, sso.go). nil = SSO behaves as if there were no invitation.
 	invitationClaimer InvitationClaimer
+	// oidcConfigSource loads the OIDC configuration of the user interface
+	// (org_oidc_configs, Teil B). nil = CASDOOR_* is the only source.
+	oidcConfigSource OIDCConfigSource
+	// oidcMethodsSource answers GET /auth/sso/methods (WithOIDCMethodsSource);
+	// nil = ask oidcConfigSource.
+	oidcMethodsSource OIDCConfigSource
+	// totpKey opens totp_secrets.secret for the re-authentication of a
+	// sensitive admin change (VerifyReauth, B-10). The same HKDF sub-key
+	// ("vakt-totp-v1") RegisterTOTP encrypts with. nil = TOTP cannot confirm.
+	totpKey []byte
+}
+
+// WithTOTPKey wires the key that opens stored TOTP secrets for VerifyReauth.
+// Call once at startup with the key RegisterTOTP gets.
+func (s *Service) WithTOTPKey(key []byte) *Service {
+	s.totpKey = key
+	return s
 }
 
 // WithFailOpenOnRedisOutage flips the lockout-check behaviour to "fail
@@ -155,6 +172,9 @@ type refreshPayload struct {
 	// MFA carries the proven-second-factor bit across refreshes so a session that
 	// completed MFA login keeps mfa=true after the 1h access token rotates (S124-1).
 	MFA bool `json:"mfa"`
+	// AuthTimeMS is the session start (Claims.AuthTime) in Unix milliseconds,
+	// carried across refreshes. Missing in payloads written before it existed.
+	AuthTimeMS int64 `json:"auth_time_ms,omitempty"`
 }
 
 // NewService constructs an auth Service.
@@ -315,7 +335,7 @@ func (s *Service) Register(ctx context.Context, input RegisterInput, deviceHint 
 	}
 
 	roles := []string{"Admin"}
-	resp, tokErr := s.issueTokenPair(ctx, userID, orgID, roles, deviceHint, false)
+	resp, tokErr := s.issueTokenPair(ctx, userID, orgID, roles, deviceHint, false, time.Now())
 	if tokErr == nil {
 		// S22-3: Register-Flow = erfolgreicher Erst-Login.
 		s.recordLogin(ctx, orgID, userID, input.Email, deviceHint, "register", "ok")
@@ -435,7 +455,7 @@ func (s *Service) Login(ctx context.Context, email, password, deviceHint string)
 		}, nil
 	}
 
-	resp, err := s.issueTokenPair(ctx, userID, orgID, []string{roleName}, deviceHint, false)
+	resp, err := s.issueTokenPair(ctx, userID, orgID, []string{roleName}, deviceHint, false, time.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -486,7 +506,7 @@ func (s *Service) CompleteMFALogin(ctx context.Context, userID, orgID, deviceHin
 		`SELECT email, COALESCE(display_name, email) FROM users WHERE id = $1::uuid`, userID,
 	).Scan(&email, &displayName)
 
-	resp, err := s.issueTokenPair(ctx, userID, orgID, []string{roleName}, deviceHint, true)
+	resp, err := s.issueTokenPair(ctx, userID, orgID, []string{roleName}, deviceHint, true, time.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -563,7 +583,12 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (*AuthRespon
 	// orgid-lint: global — scoped by token_hash, a globally-unique auth credential
 	_, _ = s.db.Exec(ctx, `DELETE FROM refresh_sessions WHERE token_hash = $1`, oldHash)
 
-	return s.issueTokenPair(ctx, payload.UserID, payload.OrgID, []string{roleName}, deviceHint, payload.MFA)
+	// The session start stays where the sign-in put it: a refresh is not a sign-in.
+	var authTime time.Time
+	if payload.AuthTimeMS > 0 {
+		authTime = time.UnixMilli(payload.AuthTimeMS)
+	}
+	return s.issueTokenPair(ctx, payload.UserID, payload.OrgID, []string{roleName}, deviceHint, payload.MFA, authTime)
 }
 
 // pwVersionKey returns the Redis key used to track a user's password version.
@@ -613,9 +638,16 @@ func sha256Hex(s string) string {
 // issueTokenPair generates an access + refresh token pair, stores the refresh
 // token in Redis, and records the session in refresh_sessions for per-device
 // revocation. deviceHint should be the User-Agent header truncated to 120 chars.
-func (s *Service) issueTokenPair(ctx context.Context, userID, orgID string, roles []string, deviceHint string, mfa bool) (*AuthResponse, error) {
+//
+// authTime is the session start (Claims.AuthTime) and every caller states it:
+// a real sign-in (password, password+TOTP, SSO, registration) passes
+// time.Now(); anything that continues an existing session — Refresh, the
+// recovery-code exchange — passes that session's start, zero if unknown.
+// A hidden "now" here would let any in-session token exchange reset the start
+// and make a TOTP enrolled in the same session look older than the sign-in.
+func (s *Service) issueTokenPair(ctx context.Context, userID, orgID string, roles []string, deviceHint string, mfa bool, authTime time.Time) (*AuthResponse, error) {
 	pwVersion := s.currentPwVersion(ctx, userID)
-	claims := Claims{UserID: userID, OrgID: orgID, Roles: roles, PwVersion: pwVersion, MFA: mfa}
+	claims := Claims{UserID: userID, OrgID: orgID, Roles: roles, PwVersion: pwVersion, MFA: mfa, AuthTime: authTime}
 
 	accessToken, err := IssueAccessToken(s.key, claims)
 	if err != nil {
@@ -628,6 +660,9 @@ func (s *Service) issueTokenPair(ctx context.Context, userID, orgID string, role
 	}
 
 	payload := refreshPayload{UserID: userID, OrgID: orgID, Roles: roles, MFA: mfa}
+	if !authTime.IsZero() {
+		payload.AuthTimeMS = authTime.UnixMilli()
+	}
 	payloadJSON, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("marshal refresh payload: %w", err)
@@ -990,7 +1025,11 @@ func refreshRedisKey(rawToken string) string {
 // SSOMethods reports which SSO ways the login page offers (GET
 // /auth/sso/methods, story 5.1). See ResolveSSOMethods for the rules.
 func (s *Service) SSOMethods(ctx context.Context, cfg *config.Config, lic *license.License) SSOMethods {
-	return ResolveSSOMethods(ctx, cfg, lic, s.db)
+	src := s.oidcMethodsSource
+	if src == nil {
+		src = s.oidcConfigSource
+	}
+	return ResolveSSOMethods(ctx, cfg, lic, s.db, src)
 }
 
 // slugify converts a string to a URL-safe slug (lowercase, hyphens).
@@ -1010,4 +1049,160 @@ func slugify(s string) string {
 		s = strings.ReplaceAll(s, "--", "-")
 	}
 	return strings.Trim(s, "-")
+}
+
+// Re-authentication for a sensitive admin change (story sso-lauffaehig B-10).
+var (
+	// ErrReauthRequired: the factor the account must use was not given, or the
+	// one given is wrong. Nothing may be saved.
+	ErrReauthRequired = errors.New("auth: re-authentication required")
+	// ErrReauthNoFactor: the account has neither a password nor confirmed TOTP
+	// (a pure SSO admin). It cannot confirm a change until it sets up TOTP.
+	ErrReauthNoFactor = errors.New("auth: account has no password and no TOTP — set up TOTP first")
+	// ErrReauthSessionTooOld: the account (no password) has TOTP, but it was set
+	// up inside the current session — or the session predates the session-start
+	// claim. A TOTP enrolled with the very session that now asks to be trusted
+	// proves nothing (a stolen session could enrol its own). Sign in again.
+	ErrReauthSessionTooOld = errors.New("auth: TOTP was set up after this session began — sign in again")
+	// ErrReauthLocked: the login lockout for this IP or (IP, e-mail) is reached.
+	// Re-authentication failures count into the same counters as the login.
+	ErrReauthLocked = errors.New("auth: too many failed attempts")
+)
+
+// VerifyReauth confirms that the signed-in user is present again before a
+// sensitive change (OIDC configuration, B-10).
+//
+// Which factor counts depends on the account, not on what the caller sends:
+//   - An account with a password must give the password (bcrypt, like Login).
+//     A TOTP code does not replace it: TOTP can be enrolled with nothing but the
+//     session (/auth/2fa/setup + /confirm), so accepting it would let a stolen
+//     session enrol its own authenticator and pass this check with it.
+//   - An account without a password (pure SSO) gives a TOTP code (with replay
+//     protection) — but only a TOTP that was set up before sessionStart, the
+//     moment this session's sign-in happened (Claims.AuthTime). Otherwise
+//     ErrReauthSessionTooOld: sign in again, then the TOTP counts.
+//
+// Failed attempts count into the login lockout of ip — the same per-IP and
+// per-(IP, e-mail) counters POST /auth/login uses — so a stolen session cannot
+// guess here faster than at the login. A request that sends no value for the
+// required factor is not an attempt and counts nothing. A locked IP or account
+// is refused before anything is compared (ErrReauthLocked); a Redis outage
+// while the service fails closed is ErrLockoutCheckUnavailable.
+func (s *Service) VerifyReauth(ctx context.Context, userID, ip string, sessionStart time.Time, password, totpCode string) error {
+	var email string
+	var hash *string
+	var active bool
+	err := s.db.QueryRow(ctx,
+		`SELECT email, password_hash, is_active FROM users WHERE id = $1::uuid`, userID,
+	).Scan(&email, &hash, &active)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !active) {
+		return ErrReauthRequired
+	}
+	if err != nil {
+		return fmt.Errorf("reauth: load user: %w", err)
+	}
+
+	if hash != nil && *hash != "" {
+		if password == "" {
+			return ErrReauthRequired
+		}
+		if lerr := s.reauthLockout(ctx, ip, email); lerr != nil {
+			return lerr
+		}
+		if bcrypt.CompareHashAndPassword([]byte(*hash), []byte(password)) == nil {
+			return nil
+		}
+		return s.reauthFailed(ctx, userID, ip, email)
+	}
+
+	// No password: only a TOTP older than this session counts.
+	var totpSince time.Time
+	err = s.db.QueryRow(ctx,
+		// enrolled_at, not updated_at: a used backup code or rotate-key also
+		// touches updated_at, and neither is a new enrolment.
+		`SELECT COALESCE(enrolled_at, updated_at) FROM totp_secrets WHERE user_id = $1::uuid AND enabled = TRUE`, userID,
+	).Scan(&totpSince)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrReauthNoFactor
+	}
+	if err != nil {
+		return fmt.Errorf("reauth: load TOTP state: %w", err)
+	}
+	if sessionStart.IsZero() || !totpSince.Before(sessionStart) {
+		return ErrReauthSessionTooOld
+	}
+	if totpCode == "" {
+		return ErrReauthRequired
+	}
+	if lerr := s.reauthLockout(ctx, ip, email); lerr != nil {
+		return lerr
+	}
+	ok, terr := s.verifyTOTPCode(ctx, userID, totpCode)
+	if terr != nil {
+		return terr
+	}
+	if ok {
+		return nil
+	}
+	return s.reauthFailed(ctx, userID, ip, email)
+}
+
+// reauthLockout refuses a re-authentication from a locked IP or (IP, e-mail)
+// before anything is compared — the same counters as POST /auth/login.
+func (s *Service) reauthLockout(ctx context.Context, ip, email string) error {
+	if s.redis == nil {
+		return nil
+	}
+	if locked, lerr := s.checkIPLocked(ctx, ip); errors.Is(lerr, ErrLockoutCheckUnavailable) {
+		return lerr
+	} else if locked {
+		return ErrReauthLocked
+	}
+	if locked, lerr := s.checkIPEmailLocked(ctx, ip, email); errors.Is(lerr, ErrLockoutCheckUnavailable) {
+		return lerr
+	} else if locked {
+		return ErrReauthLocked
+	}
+	return nil
+}
+
+// reauthFailed counts a wrong password or TOTP code into the login lockout.
+func (s *Service) reauthFailed(ctx context.Context, userID, ip, email string) error {
+	if s.redis != nil {
+		s.recordIPEmailLoginFailure(ctx, ip, email)
+		s.recordIPLoginFailure(ctx, ip)
+	}
+	log.Warn().Str("user_id", userID).Str("ip", ip).Msg("reauth: wrong password or TOTP code")
+	return ErrReauthRequired
+}
+
+// verifyTOTPCode checks a TOTP code against the user's stored secret and marks
+// it used (replay protection, same Redis key as the login's second factor). A
+// replayed code is false, not an error. A replay store outage is an error
+// (fail closed, unless VAKT_AUTH_FAIL_OPEN_ON_REDIS_OUTAGE).
+func (s *Service) verifyTOTPCode(ctx context.Context, userID, code string) (bool, error) {
+	if len(s.totpKey) == 0 {
+		return false, errors.New("reauth: TOTP key not wired")
+	}
+	var cipherhex string
+	if err := s.db.QueryRow(ctx,
+		`SELECT secret FROM totp_secrets WHERE user_id = $1::uuid AND enabled = TRUE`, userID,
+	).Scan(&cipherhex); err != nil {
+		return false, fmt.Errorf("reauth: load TOTP secret: %w", err)
+	}
+	h := &TotpHandler{db: s.db, masterKey: s.totpKey, svc: s}
+	secret, err := h.decryptSecret(cipherhex)
+	if err != nil {
+		return false, fmt.Errorf("reauth: %w", err)
+	}
+	if !ValidateTOTP(secret, code) {
+		return false, nil
+	}
+	if err := h.checkAndMarkTOTPCode(ctx, userID, code); err != nil {
+		if errors.Is(err, ErrTOTPCodeReplayed) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }

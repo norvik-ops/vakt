@@ -304,7 +304,9 @@ SSO ist eine Pro-Funktion. Es gibt zwei Wege:
 - **OIDC** läuft über [Casdoor](https://casdoor.org) als Vermittler; dafür sind die Variablen unten nötig. Über Casdoor lassen sich Azure AD, Okta, Keycloak und Google Workspace einbinden.
 - **SAML 2.0** kann Vakt direkt mit dem Identitätsanbieter sprechen. Ein Admin richtet das je Organisation unter **Einstellungen → Zugriff & SSO** ein; dafür braucht es kein Casdoor und keine Env-Variable. Ohne diese Einrichtung gibt es kein SAML (der frühere Weg über Casdoor, `POST /api/v1/auth/saml/callback`, ist seit 2026-12-23 entfernt). Casdoor kann dabei selbst der SAML-IdP sein.
 
-> Hinweis (2026-12-22): Seit diesem Release ist OIDC ein reiner Browserweg. Der Knopf auf der Login-Seite erscheint nur, wenn `GET /api/v1/auth/sso/methods` `oidc: true` meldet — also mit Pro-Lizenz, ohne Demo-Modus und mit allen drei Variablen. In Casdoor muss als Redirect-URI `<VAKT_FRONTEND_URL>/api/v1/auth/oidc/callback` stehen (früher `/auth/callback`, siehe `docs/UPGRADE.md`). Auf derselben Einstellungsseite lässt sich auch eine OIDC-Konfiguration je Organisation speichern; der Login nutzt sie noch nicht.
+> Hinweis (2026-12-22): Seit diesem Release ist OIDC ein reiner Browserweg. Der Knopf auf der Login-Seite erscheint nur, wenn `GET /api/v1/auth/sso/methods` `oidc: true` meldet — also mit Pro-Lizenz, ohne Demo-Modus und mit allen drei Variablen. In Casdoor muss als Redirect-URI `<VAKT_FRONTEND_URL>/api/v1/auth/oidc/callback` stehen (früher `/auth/callback`, siehe `docs/UPGRADE.md`). Auf derselben Einstellungsseite lässt sich OIDC auch ohne diese Variablen einrichten.
+
+> Hinweis (2026-12-23): Eine **aktive** OIDC-Konfiguration aus *Einstellungen → Zugriff & SSO* hat Vorrang vor allen vier `CASDOOR_*`-Variablen, auch vor `CASDOOR_JIT_PROVISIONING` (sie hat einen eigenen JIT-Schalter). Die Variablen gelten nur, wenn dort nichts aktiv ist. Ist das dort gespeicherte Secret unlesbar, ist OIDC aus, ohne Rückfall auf die Variablen. Details: [Enterprise SSO, Abschnitt 1b](enterprise-sso.md).
 
 | Variable | Pflicht | Standard | Beschreibung |
 |----------|---------|----------|--------------|

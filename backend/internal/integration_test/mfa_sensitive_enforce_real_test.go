@@ -53,6 +53,10 @@ func TestMFASensitive_Enforcement(t *testing.T) {
 	totpKey, err := sharedcrypto.DeriveServiceKey(master, "vakt-totp-v1")
 	require.NoError(t, err)
 
+	// A session that signed in before the TOTP below was set up. Taken before the
+	// INSERT so the stored updated_at is strictly later.
+	sessionBeforeTOTP := time.Now().Add(-time.Minute)
+
 	// Seed a user WITH an enabled TOTP secret, encrypted with totpKey.
 	var userWithTOTP string
 	require.NoError(t, pool.QueryRow(ctx, `
@@ -76,14 +80,16 @@ func TestMFASensitive_Enforcement(t *testing.T) {
 		Scan(&userNoTOTP))
 
 	// Build an Echo whose group carries the REAL middleware. A tiny upstream
-	// middleware injects org_id/user_id the way AuthMiddleware would in prod.
+	// middleware injects org_id/user_id/auth_time the way AuthMiddleware would in
+	// prod (auth_time = when the session signed in).
 	mw := sharedmw.RequireMFASensitive(pool, totpKey, auth.ValidateTOTP)
-	newServer := func(userID string) *echo.Echo {
+	newSessionServer := func(userID string, signedIn time.Time) *echo.Echo {
 		e := echo.New()
 		g := e.Group("", func(next echo.HandlerFunc) echo.HandlerFunc {
 			return func(c echo.Context) error {
 				c.Set("org_id", orgID)
 				c.Set("user_id", userID)
+				c.Set("auth_time", signedIn)
 				return next(c)
 			}
 		}, mw)
@@ -92,6 +98,10 @@ func TestMFASensitive_Enforcement(t *testing.T) {
 		g.GET("/api-keys", ok)                // safe read
 		g.PUT("/admin/org/mfa-sensitive", ok) // exempt toggle (break-glass)
 		return e
+	}
+	// A session signed in after the TOTP was set up — the normal case.
+	newServer := func(userID string) *echo.Echo {
+		return newSessionServer(userID, time.Now().Add(time.Minute))
 	}
 
 	do := func(e *echo.Echo, method, path, token string) int {
@@ -134,6 +144,17 @@ func TestMFASensitive_Enforcement(t *testing.T) {
 		"toggle on: safe GET must pass without a token")
 	require.Equal(t, http.StatusOK, do(srv, http.MethodPut, "/admin/org/mfa-sensitive", ""),
 		"toggle on: the toggle-off path must stay reachable (break-glass)")
+
+	// ── TOTP set up inside the calling session → does not count. ──
+	// A stolen session could enrol its own authenticator (/auth/2fa/setup needs
+	// only the session) and pass the step-up with it; it must sign in again.
+	inSession := newSessionServer(userWithTOTP, sessionBeforeTOTP)
+	code2, err := totp.GenerateCode(secret, time.Now().Add(30*time.Second))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusForbidden, do(inSession, http.MethodPost, "/api-keys", code2),
+		"toggle on: a TOTP newer than the session must not pass the step-up (403 MFA_RELOGIN_REQUIRED)")
+	require.Equal(t, http.StatusForbidden, do(newSessionServer(userWithTOTP, time.Time{}), http.MethodPost, "/api-keys", code2),
+		"toggle on: a session without a known sign-in time accepts no TOTP")
 
 	// ── User without any TOTP → fail CLOSED, not open. ──
 	require.Equal(t, http.StatusForbidden, do(newServer(userNoTOTP), http.MethodPost, "/api-keys", ""),

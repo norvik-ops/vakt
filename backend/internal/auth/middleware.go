@@ -127,7 +127,8 @@ func PasetoMiddleware(key paseto.V4SymmetricKey, db *pgxpool.Pool, rdb ...*redis
 			c.Set("user_id", claims.UserID)
 			c.Set("org_id", claims.OrgID)
 			c.Set("roles", claims.Roles)
-			c.Set("mfa", claims.MFA) // S124-1: proven-second-factor bit for MFAEnforce
+			c.Set("mfa", claims.MFA)            // S124-1: proven-second-factor bit for MFAEnforce
+			c.Set("auth_time", claims.AuthTime) // session start, see Claims.AuthTime
 			c.Set("token_raw", tokenStr)
 			return next(c)
 		}
@@ -208,7 +209,8 @@ func AuthMiddleware(key paseto.V4SymmetricKey, db *pgxpool.Pool, rdb ...*redis.C
 			c.Set("user_id", claims.UserID)
 			c.Set("org_id", claims.OrgID)
 			c.Set("roles", claims.Roles)
-			c.Set("mfa", claims.MFA) // S124-1: proven-second-factor bit for MFAEnforce
+			c.Set("mfa", claims.MFA)            // S124-1: proven-second-factor bit for MFAEnforce
+			c.Set("auth_time", claims.AuthTime) // session start, see Claims.AuthTime
 			c.Set("token_raw", tokenStr)
 			return next(c)
 		}
@@ -434,6 +436,9 @@ func handleAPIKey(c echo.Context, next echo.HandlerFunc, db *pgxpool.Pool, rawKe
 	c.Set("auth_method", "api_key")
 	c.Set("api_key_scopes", scopes)
 	c.Set("api_key_id", keyID)
+	// The caller used the secret from before the last rotation (grace period).
+	// Its issue time is unknown — RequireMFASensitive refuses it.
+	c.Set("api_key_previous", !matchedCurrent)
 
 	// Personal "vakt_" keys with empty scopes have full user-level access.
 	// Legacy "sk_" keys without scopes are rejected (no default grant).
@@ -590,6 +595,26 @@ func capRoleAtCreator(scopeRole, creatorRole string) string {
 		return "Viewer"
 	}
 	return creatorRole
+}
+
+// RequireSession refuses API keys (403 AUTH_SESSION_REQUIRED). For routes that
+// manage a person's own factors or confirm a sensitive change with them:
+// enrolling TOTP, recovery codes, the OIDC configuration. An API key is a
+// standing credential without a sign-in; letting it enrol a second factor would
+// let a leaked key mint the very proof the step-up checks ask for.
+// Mount after AuthMiddleware.
+func RequireSession() echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			if method, _ := c.Get("auth_method").(string); method == "api_key" {
+				return c.JSON(http.StatusForbidden, map[string]string{
+					"error": "This action needs a signed-in session; API keys are not accepted here.",
+					"code":  "AUTH_SESSION_REQUIRED",
+				})
+			}
+			return next(c)
+		}
+	}
 }
 
 // isSafeMethod reports whether an HTTP method is read-only (no state change).

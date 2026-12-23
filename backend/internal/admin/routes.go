@@ -109,10 +109,14 @@ func Register(g *echo.Group, h *Handler, health *HealthHandler, db *pgxpool.Pool
 	admin.POST("/org/saml-config/regenerate-cert", h.RegenerateSAMLCert, features.Require(features.FeatureSAMLAuth))
 	admin.POST("/org/saml-config/fetch-metadata", h.FetchSAMLMetadata, features.Require(features.FeatureSAMLAuth))
 
-	// Pro: OIDC/Casdoor config in DB (S105-2)
+	// Pro: OIDC/Casdoor config in DB (S105-2). Since Teil B the login reads it,
+	// so PUT is the ONLY write path and re-authenticates every time (story
+	// sso-lauffaehig B-10). DELETE /org/oidc-config is gone: it disabled the
+	// configuration without re-authentication, audit entry, admin mail or a new
+	// version — PUT with enabled=false does the same with all four.
 	admin.GET("/org/oidc-config", h.GetOrgOIDCConfig, features.Require(features.FeatureSSO))
-	admin.PUT("/org/oidc-config", h.UpdateOrgOIDCConfig, features.Require(features.FeatureSSO))
-	admin.DELETE("/org/oidc-config", h.DeleteOrgOIDCConfig, features.Require(features.FeatureSSO))
+	// API keys are refused: the change is confirmed with the person's own factor.
+	admin.PUT("/org/oidc-config", h.UpdateOrgOIDCConfig, features.Require(features.FeatureSSO), auth.RequireSession())
 
 	// Pro-gated SCIM token management (S21-4)
 	admin.GET("/scim/tokens", h.ListSCIMTokens, features.Require(features.FeatureSCIMProvisioning))

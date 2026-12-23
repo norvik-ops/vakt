@@ -654,7 +654,7 @@ func TestSAMLFlow_notUsableMeansNoButtonAndUnavailable(t *testing.T) {
 			env := newOIDCEnv(t, func(c *config.Config) { c.SecretKey = samlFlowMasterKey })
 			tc.setup(t, env)
 
-			assert.False(t, ResolveSSOMethods(context.Background(), env.cfg, proSSO, env.pool).SAML, "C-11: sso/methods.saml")
+			assert.False(t, ResolveSSOMethods(context.Background(), env.cfg, proSSO, env.pool, nil).SAML, "C-11: sso/methods.saml")
 			rec := env.do(http.MethodGet, "/api/v1/auth/saml/initiate")
 			requireRefused(t, rec, SSOErrUnavailable)
 			assert.Nil(t, cookieNamed(rec, samlRequestIDCookieName), "kein saml_req_id ohne nutzbare Konfiguration")
@@ -678,12 +678,12 @@ func TestSAMLFlow_ssoMethodsReportsSAML(t *testing.T) {
 	for name, lic := range map[string]*license.License{
 		"Community": community, "Lizenz abgelaufen": expired, "ohne saml_auth": onlySSO, "keine Lizenz": nil,
 	} {
-		assert.False(t, ResolveSSOMethods(context.Background(), env.cfg, lic, env.pool).SAML, name)
+		assert.False(t, ResolveSSOMethods(context.Background(), env.cfg, lic, env.pool, nil).SAML, name)
 	}
 	demo := *env.cfg
 	demo.DemoSeed = true
-	assert.False(t, ResolveSSOMethods(context.Background(), &demo, proSSO, env.pool).SAML, "Demo-Modus")
-	assert.False(t, ResolveSSOMethods(context.Background(), env.cfg, proSSO, nil).SAML, "ohne Datenbank (früher /health)")
+	assert.False(t, ResolveSSOMethods(context.Background(), &demo, proSSO, env.pool, nil).SAML, "Demo-Modus")
+	assert.False(t, ResolveSSOMethods(context.Background(), env.cfg, proSSO, nil, nil).SAML, "ohne Datenbank (früher /health)")
 }
 
 // ─── G-20: Redis nicht erreichbar ────────────────────────────────────────────
@@ -1076,17 +1076,17 @@ func TestDirectSAMLUsable_cachedAndReadOnly(t *testing.T) {
 
 	before := samlProbeLoads.Load()
 	for i := 0; i < 5; i++ {
-		require.True(t, ResolveSSOMethods(ctx, env.cfg, proSSO, env.pool).SAML)
+		require.True(t, ResolveSSOMethods(ctx, env.cfg, proSSO, env.pool, nil).SAML)
 	}
 	assert.Equal(t, int64(1), samlProbeLoads.Load()-before, "fünf Aufrufe, eine volle Prüfung")
 
 	// Änderung der Zeile (wie ein Admin-Speichern) macht den Cache ungültig.
 	_, err := env.pool.Exec(ctx, `UPDATE org_saml_configs SET enabled = FALSE, updated_at = NOW() WHERE org_id = $1::uuid`, env.orgID)
 	require.NoError(t, err)
-	assert.False(t, ResolveSSOMethods(ctx, env.cfg, proSSO, env.pool).SAML, "abgeschaltet wirkt sofort")
+	assert.False(t, ResolveSSOMethods(ctx, env.cfg, proSSO, env.pool, nil).SAML, "abgeschaltet wirkt sofort")
 	_, err = env.pool.Exec(ctx, `UPDATE org_saml_configs SET enabled = TRUE, updated_at = NOW() WHERE org_id = $1::uuid`, env.orgID)
 	require.NoError(t, err)
-	assert.True(t, ResolveSSOMethods(ctx, env.cfg, proSSO, env.pool).SAML)
+	assert.True(t, ResolveSSOMethods(ctx, env.cfg, proSSO, env.pool, nil).SAML)
 	assert.Equal(t, int64(2), samlProbeLoads.Load()-before)
 
 	// Klartext-Altschlüssel: die Prüfung liest ihn, schreibt ihn aber nicht zurück.
@@ -1097,7 +1097,7 @@ func TestDirectSAMLUsable_cachedAndReadOnly(t *testing.T) {
 	require.NoError(t, err)
 	var stampBefore time.Time
 	require.NoError(t, env.pool.QueryRow(ctx, `SELECT updated_at FROM org_saml_configs WHERE org_id = $1::uuid`, env.orgID).Scan(&stampBefore))
-	assert.True(t, ResolveSSOMethods(ctx, env.cfg, proSSO, env.pool).SAML)
+	assert.True(t, ResolveSSOMethods(ctx, env.cfg, proSSO, env.pool, nil).SAML)
 	var stored []byte
 	var stampAfter time.Time
 	require.NoError(t, env.pool.QueryRow(ctx, `SELECT key_pem, updated_at FROM org_saml_configs WHERE org_id = $1::uuid`, env.orgID).Scan(&stored, &stampAfter))
@@ -1140,8 +1140,8 @@ func TestDirectSAMLUsable_cancelOrReadErrorDoesNotPoisonCache(t *testing.T) {
 	// vom Request gelöst und liefert das echte Ergebnis.
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	assert.True(t, ResolveSSOMethods(cancelled, env.cfg, proSSO, env.pool).SAML, "Abbruch des Clients schaltet SAML nicht ab")
-	assert.True(t, ResolveSSOMethods(context.Background(), env.cfg, proSSO, env.pool).SAML)
+	assert.True(t, ResolveSSOMethods(cancelled, env.cfg, proSSO, env.pool, nil).SAML, "Abbruch des Clients schaltet SAML nicht ab")
+	assert.True(t, ResolveSSOMethods(context.Background(), env.cfg, proSSO, env.pool, nil).SAML)
 
 	// Lesefehler: geschlossener Pool. loadOrgSAMLConfig meldet einen Fehler
 	// (nicht „nicht konfiguriert“), probeDirectSAML einen nicht cachebaren.

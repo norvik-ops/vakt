@@ -6724,11 +6724,13 @@ export interface paths {
         };
         /** Get OIDC/Casdoor configuration */
         get: operations["getOrgOIDCConfig"];
-        /** Update OIDC/Casdoor configuration */
+        /**
+         * Save OIDC/Casdoor configuration (create, change, enable, disable)
+         * @description Einziger Schreibweg (DELETE ist entfallen). Jeder Aufruf verlangt eine erneute Anmeldung (B-10): ein Konto mit Passwort mit current_password, ein Konto ohne Passwort mit totp_code eines TOTP, das vor der aktuellen Anmeldung eingerichtet wurde. Er schreibt einen Audit-Eintrag (B-11), schickt allen Admins eine Mail (B-12) und erhöht config_version um 1 (B-13). Ein Aufruf ohne Änderung schreibt nichts. Fehlversuche zählen in die Login-Sperre.
+         */
         put: operations["updateOrgOIDCConfig"];
         post?: never;
-        /** Disable OIDC configuration */
-        delete: operations["disableOrgOIDCConfig"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -29955,6 +29957,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description 403-Codes der MFA-Stufe für sensible Aktionen (RequireMFASensitive, Admin-Schreibwege, API-Schlüssel, Benutzerverwaltung), wenn require_mfa_sensitive_calls an ist. MFA_NOT_CONFIGURED: kein TOTP eingerichtet. MFA_RELOGIN_REQUIRED: TOTP erst nach dem Beginn der Sitzung eingerichtet — neu anmelden. MFA_TOTP_NEWER_THAN_KEY: TOTP jünger als der API-Schlüssel bzw. seine Rotation — neuen Schlüssel anlegen. MFA_ROTATED_KEY_NOT_ACCEPTED: altes Secret eines rotierten Schlüssels in der Gnadenfrist.
+         * @enum {string}
+         */
+        MFAStepUpErrorCode: "MFA_NOT_CONFIGURED" | "MFA_RELOGIN_REQUIRED" | "MFA_TOTP_NEWER_THAN_KEY" | "MFA_ROTATED_KEY_NOT_ACCEPTED";
         /** @description One row of the org-wide evidence register (page „Nachweise"). Scoped to the caller's organisation; carries the control and framework the evidence belongs to and whether a file is attached. */
         EvidenceListItem: {
             /** Format: uuid */
@@ -30040,6 +30047,36 @@ export interface components {
             oidc: boolean;
             /** @description Login per SAML ist möglich — Lizenz mit SAML, kein Demo-Modus, Direkt-SAML-Konfiguration aktiv und ladbar. */
             saml: boolean;
+        };
+        /** @description OIDC-Konfiguration der Oberfläche (org_oidc_configs) und welche Quelle der Login nutzt (Story sso-lauffaehig B-5). Das Client-Secret ist nie enthalten. */
+        OrgOIDCConfig: {
+            /** @description Es gibt eine Zeile in der Oberfläche. */
+            configured: boolean;
+            /** @description Casdoor-URL der Oberflächen-Konfiguration (leer ohne Zeile). */
+            provider_url: string;
+            client_id: string;
+            /** @description Oberflächen-Konfiguration aktiv — dann hat sie Vorrang vor CASDOOR_*. */
+            enabled: boolean;
+            /** @description Unbekannte Nutzer beim Login als Viewer anlegen (Standard aus). */
+            jit_provisioning: boolean;
+            /**
+             * Format: int64
+             * @description Steigt bei jeder gespeicherten Änderung um 1 (0 ohne Zeile).
+             */
+            config_version: number;
+            /** Format: date-time */
+            updated_at?: string;
+            /** @description CASDOOR_URL, CASDOOR_CLIENT_ID und CASDOOR_CLIENT_SECRET sind gesetzt. */
+            env_configured: boolean;
+            /** @description CASDOOR_URL, wenn env_configured, sonst leer. */
+            env_provider_url: string;
+            /**
+             * @description Quelle, die der nächste Login nutzt.
+             * @enum {string}
+             */
+            effective_source: "ui" | "env" | "none";
+            /** @description In Casdoor einzutragende Redirect-URI (<VAKT_FRONTEND_URL>/api/v1/auth/oidc/callback). */
+            redirect_uri: string;
         };
         DemoStartResponse: {
             /** Format: email */
@@ -32374,14 +32411,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        configured?: boolean;
-                        provider_url?: string;
-                        client_id?: string;
-                        enabled?: boolean;
-                        /** Format: date-time */
-                        updated_at?: string;
-                    };
+                    "application/json": components["schemas"]["OrgOIDCConfig"];
                 };
             };
             /** @description Unauthorized */
@@ -32393,6 +32423,13 @@ export interface operations {
             };
             /** @description Feature not available on this plan */
             402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not an Admin */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -32413,18 +32450,26 @@ export interface operations {
                     /** Format: uri */
                     provider_url: string;
                     client_id: string;
-                    client_secret: string;
+                    /** @description Pflicht beim ersten Speichern und bei jeder Änderung von provider_url (sonst 422 oidc_secret_required); sonst lässt leer das gespeicherte Secret unverändert. */
+                    client_secret?: string;
                     enabled?: boolean;
+                    jit_provisioning?: boolean;
+                    /** @description Erneute Anmeldung (Pflicht für ein Konto mit Passwort; ein TOTP-Code ersetzt es nicht). */
+                    current_password?: string;
+                    /** @description Erneute Anmeldung (nur Konto ohne Passwort; das TOTP muss vor der aktuellen Anmeldung eingerichtet sein). */
+                    totp_code?: string;
                 };
             };
         };
         responses: {
-            /** @description Updated */
+            /** @description Gespeichert (oder unverändert); Stand danach */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["OrgOIDCConfig"];
+                };
             };
             /** @description Unauthorized */
             401: {
@@ -32440,33 +32485,36 @@ export interface operations {
                 };
                 content?: never;
             };
-        };
-    };
-    disableOrgOIDCConfig: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Disabled */
-            200: {
+            /** @description Not an Admin, or re-authentication failed — code reauth_required (Passwort bzw. bei Konto ohne Passwort TOTP-Code fehlt oder falsch), reauth_totp_setup_required (Konto ohne Passwort und ohne TOTP) oder reauth_relogin_required (TOTP erst in der laufenden Sitzung eingerichtet — neu anmelden); AUTH_SESSION_REQUIRED bei einem API-Schlüssel; bei eingeschalteter MFA für sensible Aktionen außerdem die Codes aus MFAStepUpErrorCode */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Unauthorized */
-            401: {
+            /** @description Zwei erste Speichervorgänge gleichzeitig; der andere hat gewonnen, dieser hat nichts geschrieben (code oidc_config_conflict) */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Feature not available on this plan */
-            402: {
+            /** @description Ungültige Casdoor-URL (ADMIN_VALIDATION_ERROR; http:// nur für Adressen im eigenen Netz) oder fehlendes Secret bei neuer Konfiguration bzw. geänderter provider_url (oidc_secret_required) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Login-Sperre erreicht (code reauth_locked) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Login-Sperre gerade nicht prüfbar (Redis nicht erreichbar), nichts gespeichert (code reauth_unavailable) */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

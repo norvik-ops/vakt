@@ -17,11 +17,12 @@ import { Switch } from '../../../components/ui/switch'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../../../components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../../components/ui/select'
 import { useTranslation } from 'react-i18next'
-import { apiFetch, FeatureLockedError } from '../../../api/client'
+import { apiFetch, ApiError, FeatureLockedError, ForbiddenError, RateLimitedError } from '../../../api/client'
 import { useAuthStore } from '../../../shared/stores/auth'
 import { cn } from '../../../lib/utils'
 import { VAKT_LICENSE_RENEW_URL } from '../../../lib/constants'
 import { useApprovalSetting, useUpdateApprovalSetting } from '../../../shared/hooks/useApprovals'
+import { stepUpErrorKey } from '../../../shared/utils/stepUpError'
 import { useExportData } from '../../../hooks/useDataExport'
 import { useAuditReport } from '../../../shared/hooks/useAuditReport'
 import { ProGate } from '../../../shared/components/ProGate'
@@ -29,6 +30,7 @@ import { featureLabel } from '../../../shared/featureTiers'
 import { useUpdateCheck, useToggleUpdateCheck } from '../../../shared/hooks/useUpdateCheck'
 import { useFormatDate } from '../../../shared/hooks/useFormatDate'
 import { showAutoRenewalBadge } from '../utils/licenseDisplay'
+import type { components, operations } from '../../../api/generated'
 
 // ─── Retention / Digest hooks (used by DigestToggleSection) ──────────────────
 
@@ -1389,13 +1391,7 @@ interface OrgSAMLConfig {
   jit_provisioning: boolean
 }
 
-interface OrgOIDCConfig {
-  configured: boolean
-  provider_url?: string
-  client_id?: string
-  enabled?: boolean
-  updated_at?: string
-}
+type OrgOIDCConfig = components['schemas']['OrgOIDCConfig']
 
 function useOrgSAMLConfig() {
   return useQuery<OrgSAMLConfig>({
@@ -1435,6 +1431,11 @@ function useFetchSAMLMetadata() {
   })
 }
 
+// Story sso-lauffaehig Teil B: one write path (PUT). Disabling is a PUT with
+// enabled=false — it needs the same re-authentication, audit and mail as any
+// other change, so there is no separate DELETE any more.
+type OIDCConfigUpdate = operations['updateOrgOIDCConfig']['requestBody']['content']['application/json']
+
 function useOrgOIDCConfig() {
   return useQuery<OrgOIDCConfig>({
     queryKey: ['org-oidc-config'],
@@ -1442,23 +1443,36 @@ function useOrgOIDCConfig() {
   })
 }
 
+// The server answers a refused OIDC save with a machine-readable `code`; the
+// page shows its own translated text for it instead of the server's German one.
+const OIDC_ERROR_KEYS: Record<string, string> = {
+  reauth_required: 'settingsPage.oidcErr_reauth_required',
+  reauth_totp_setup_required: 'settingsPage.oidcErr_reauth_totp_setup_required',
+  reauth_relogin_required: 'settingsPage.oidcErr_reauth_relogin_required',
+  reauth_locked: 'settingsPage.oidcErr_reauth_locked',
+  reauth_unavailable: 'settingsPage.oidcErr_reauth_unavailable',
+  oidc_secret_required: 'settingsPage.oidcErr_oidc_secret_required',
+  oidc_config_conflict: 'settingsPage.oidcErr_oidc_config_conflict',
+  ADMIN_VALIDATION_ERROR: 'settingsPage.oidcErr_invalid_url',
+}
+
+function oidcErrorKey(err: unknown): string {
+  // The lockout (429) arrives as RateLimitedError, without a body code.
+  if (err instanceof RateLimitedError) return 'settingsPage.oidcErr_reauth_locked'
+  const code = err instanceof ForbiddenError || err instanceof ApiError ? err.code : undefined
+  // PUT oidc-config sits behind the MFA step-up too (admin group).
+  return (code !== undefined ? OIDC_ERROR_KEYS[code] : undefined) ?? stepUpErrorKey(err) ?? 'settingsPage.oidcErr_generic'
+}
+
 function useUpdateOIDCConfig() {
   const qc = useQueryClient()
-  return useMutation<undefined, Error, { provider_url: string; client_id: string; client_secret: string; enabled: boolean }>({
+  return useMutation<OrgOIDCConfig, Error, OIDCConfigUpdate>({
     mutationFn: (data) =>
-      apiFetch<undefined>('/admin/org/oidc-config', {
+      apiFetch<OrgOIDCConfig>('/admin/org/oidc-config', {
         method: 'PUT',
         body: JSON.stringify(data),
       }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['org-oidc-config'] }),
-  })
-}
-
-function useDisableOIDCConfig() {
-  const qc = useQueryClient()
-  return useMutation<undefined>({
-    mutationFn: () => apiFetch<undefined>('/admin/org/oidc-config', { method: 'DELETE' }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['org-oidc-config'] }),
+    onSuccess: (view) => { qc.setQueryData(['org-oidc-config'], view) },
   })
 }
 
@@ -1631,35 +1645,86 @@ function SAMLSetupSection() {
   )
 }
 
-// ─── S105-2: OIDC/Casdoor Config ──────────────────────────────────────────────
+// ─── S105-2 / Story sso-lauffaehig Teil B: OIDC/Casdoor Config ────────────────
 
 function OIDCConfigSection() {
   const { data, isLoading, error } = useOrgOIDCConfig()
   const update = useUpdateOIDCConfig()
-  const disable = useDisableOIDCConfig()
+  const { t } = useTranslation()
 
   const [providerURL, setProviderURL] = useState('')
   const [clientID, setClientID] = useState('')
   const [clientSecret, setClientSecret] = useState('')
   const [enabled, setEnabled] = useState(true)
+  const [jit, setJit] = useState(false)
+  const [password, setPassword] = useState('')
+  const [totpCode, setTotpCode] = useState('')
   const [saved, setSaved] = useState(false)
+  // A save that switches an active configuration off is confirmed first, so
+  // the admin sees what takes over afterwards (B-14).
+  const [pendingDisable, setPendingDisable] = useState<OIDCConfigUpdate | null>(null)
 
   useEffect(() => {
     if (data?.configured) {
-      setProviderURL(data.provider_url ?? '')
-      setClientID(data.client_id ?? '')
-      setEnabled(data.enabled ?? true)
+      setProviderURL(data.provider_url)
+      setClientID(data.client_id)
+      setEnabled(data.enabled)
+      setJit(data.jit_provisioning)
     }
   }, [data])
 
-  const handleSave = () => {
-    update.mutate(
-      { provider_url: providerURL, client_id: clientID, client_secret: clientSecret, enabled },
-      { onSuccess: () => { setSaved(true); setClientSecret(''); setTimeout(() => { setSaved(false); }, 2000) } },
-    )
+  const hasReauth = password !== '' || totpCode !== ''
+  // The server never carries a stored secret over to another provider URL
+  // (oidc_secret_required); mirror that so the form says so before saving.
+  const sameURL = (a: string, b: string) => a.trim().replace(/\/+$/, '') === b.trim().replace(/\/+$/, '')
+  const urlChanged = data?.configured === true && !sameURL(providerURL, data.provider_url)
+  const secretRequired = !data?.configured || urlChanged
+
+  const send = (body: OIDCConfigUpdate) => {
+    update.mutate(body, {
+      onSuccess: () => {
+        setSaved(true)
+        setClientSecret('')
+        setPassword('')
+        setTotpCode('')
+        setPendingDisable(null)
+        setTimeout(() => { setSaved(false) }, 2000)
+      },
+      onError: () => { setPendingDisable(null) },
+    })
   }
 
-  const { t } = useTranslation()
+  // Re-authentication goes with every save (B-10); an empty secret keeps the
+  // stored one.
+  const buildBody = (base: { provider_url: string; client_id: string; enabled: boolean; jit_provisioning: boolean }, secret: string): OIDCConfigUpdate => ({
+    ...base,
+    ...(secret ? { client_secret: secret } : {}),
+    ...(password ? { current_password: password } : {}),
+    ...(totpCode ? { totp_code: totpCode } : {}),
+  })
+
+  const handleSave = () => {
+    const body = buildBody({ provider_url: providerURL, client_id: clientID, enabled, jit_provisioning: jit }, clientSecret)
+    if (data?.configured && data.enabled && !enabled) {
+      setPendingDisable(body)
+      return
+    }
+    send(body)
+  }
+
+  const handleDisable = () => {
+    if (!data) return
+    setPendingDisable(buildBody({
+      provider_url: data.provider_url,
+      client_id: data.client_id,
+      enabled: false,
+      jit_provisioning: data.jit_provisioning,
+    }, ''))
+  }
+
+  const disableText = data?.env_configured
+    ? t('settingsPage.oidcDisableConfirmEnv', { url: data.env_provider_url })
+    : t('settingsPage.oidcDisableConfirmNone')
 
   return (
     <SectionCard title={t('settingsPage.oidcTitle')} icon={Shield}>
@@ -1669,67 +1734,164 @@ function OIDCConfigSection() {
         <Spinner size="sm" />
       ) : (
         <div className="space-y-4">
-          <p className="text-xs text-secondary">
+          <p className="text-xs text-secondary" data-testid="oidc-hint">
             {t('settingsPage.oidcHint')}
           </p>
+          {data?.env_configured && (
+            <p className="text-xs text-secondary" data-testid="oidc-env-active">
+              {t('settingsPage.oidcEnvActive', { url: data.env_provider_url })}
+            </p>
+          )}
+          {data && (
+            <p className="text-xs" data-testid="oidc-effective-source">
+              {t(`settingsPage.oidcEffective_${data.effective_source}`)}
+            </p>
+          )}
 
           <div className="flex items-center gap-2">
-            <Switch checked={enabled} onCheckedChange={setEnabled} id="oidc-enabled" />
+            <Switch checked={enabled} onCheckedChange={setEnabled} id="oidc-enabled" data-testid="oidc-enabled" />
             <Label htmlFor="oidc-enabled" className="text-xs">{t('settingsPage.oidcEnabled')}</Label>
           </div>
 
+          <div className="flex items-center gap-2">
+            <Switch checked={jit} onCheckedChange={setJit} id="oidc-jit" data-testid="oidc-jit" />
+            <Label htmlFor="oidc-jit" className="text-xs">{t('settingsPage.oidcJit')}</Label>
+          </div>
+
           <div className="space-y-1.5">
-            <Label className="text-xs">{t('settingsPage.oidcProviderUrl')}</Label>
+            <Label htmlFor="oidc-provider-url" className="text-xs">{t('settingsPage.oidcProviderUrl')}</Label>
             <Input
+              id="oidc-provider-url"
+              data-testid="oidc-provider-url"
               value={providerURL}
-              onChange={(e) => { setProviderURL(e.target.value); }}
+              onChange={(e) => { setProviderURL(e.target.value) }}
               placeholder="https://casdoor.company.com"
               className="h-8 text-sm font-mono"
             />
           </div>
 
           <div className="space-y-1.5">
-            <Label className="text-xs">{t('settingsPage.oidcClientId')}</Label>
+            <Label htmlFor="oidc-client-id" className="text-xs">{t('settingsPage.oidcClientId')}</Label>
             <Input
+              id="oidc-client-id"
+              data-testid="oidc-client-id"
               value={clientID}
-              onChange={(e) => { setClientID(e.target.value); }}
+              onChange={(e) => { setClientID(e.target.value) }}
               className="h-8 text-sm font-mono"
             />
           </div>
 
           <div className="space-y-1.5">
-            <Label className="text-xs">{t('settingsPage.oidcClientSecret')}</Label>
+            <Label htmlFor="oidc-client-secret" className="text-xs">{t('settingsPage.oidcClientSecret')}</Label>
             <Input
+              id="oidc-client-secret"
+              data-testid="oidc-client-secret"
               type="password"
+              autoComplete="new-password"
               value={clientSecret}
-              onChange={(e) => { setClientSecret(e.target.value); }}
-              placeholder={data?.configured ? t('settingsPage.oidcClientSecretPlaceholder') : ''}
+              onChange={(e) => { setClientSecret(e.target.value) }}
+              placeholder={secretRequired ? '' : t('settingsPage.oidcClientSecretPlaceholder')}
+              required={secretRequired}
+              aria-describedby={urlChanged ? 'oidc-secret-required' : undefined}
               className="h-8 text-sm"
             />
+            {urlChanged && (
+              <p id="oidc-secret-required" className="text-xs text-secondary" data-testid="oidc-secret-required">
+                {t('settingsPage.oidcSecretRequiredAfterUrlChange')}
+              </p>
+            )}
+          </div>
+
+          {data?.redirect_uri && (
+            <div className="space-y-1.5">
+              <Label htmlFor="oidc-redirect-uri" className="text-xs">{t('settingsPage.oidcRedirectUri')}</Label>
+              <Input
+                id="oidc-redirect-uri"
+                data-testid="oidc-redirect-uri"
+                value={data.redirect_uri}
+                readOnly
+                className="h-8 text-sm font-mono"
+              />
+            </div>
+          )}
+
+          <div className="space-y-1.5 rounded-md border border-border p-3">
+            <p className="text-xs text-secondary">{t('settingsPage.oidcReauth')}</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label htmlFor="oidc-reauth-password" className="text-xs">{t('settingsPage.oidcReauthPassword')}</Label>
+                <Input
+                  id="oidc-reauth-password"
+                  data-testid="oidc-reauth-password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => { setPassword(e.target.value) }}
+                  className="h-8 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="oidc-reauth-totp" className="text-xs">{t('settingsPage.oidcReauthTotp')}</Label>
+                <Input
+                  id="oidc-reauth-totp"
+                  data-testid="oidc-reauth-totp"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  value={totpCode}
+                  onChange={(e) => { setTotpCode(e.target.value) }}
+                  className="h-8 text-sm font-mono"
+                />
+              </div>
+            </div>
           </div>
 
           <div className="flex gap-2">
             <Button
               size="sm"
+              data-testid="oidc-save"
               onClick={handleSave}
-              disabled={update.isPending || !providerURL || !clientID || (!data?.configured && !clientSecret)}
+              disabled={update.isPending || !providerURL || !clientID || (secretRequired && !clientSecret) || !hasReauth}
               className="h-8 text-xs"
             >
               {saved ? <><Check className="w-3.5 h-3.5 mr-1" />{t('settingsPage.oidcSaved')}</> : update.isPending ? <><Spinner size="sm" />{t('settingsPage.oidcSaving')}</> : t('settingsPage.oidcSave')}
             </Button>
-            {data?.configured && (
+            {data?.configured && data.enabled && (
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => { disable.mutate() }}
-                disabled={disable.isPending}
+                data-testid="oidc-disable"
+                onClick={handleDisable}
+                disabled={update.isPending || !hasReauth}
                 className="h-8 text-xs text-destructive hover:text-destructive"
               >
                 {t('settingsPage.oidcDisable')}
               </Button>
             )}
           </div>
-          {update.isError && <p className="text-xs text-destructive">{update.error.message}</p>}
+          {update.isError && <p className="text-xs text-destructive" data-testid="oidc-error">{t(oidcErrorKey(update.error))}</p>}
+
+          <Dialog open={pendingDisable !== null} onOpenChange={(open) => { if (!open) setPendingDisable(null) }}>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>{t('settingsPage.oidcDisableConfirmTitle')}</DialogTitle>
+              </DialogHeader>
+              <p className="text-sm" data-testid="oidc-disable-confirm-text">{disableText}</p>
+              <DialogFooter>
+                <Button variant="outline" size="sm" onClick={() => { setPendingDisable(null) }}>
+                  {t('settingsPage.oidcCancel')}
+                </Button>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  data-testid="oidc-disable-confirm"
+                  disabled={update.isPending}
+                  onClick={() => { if (pendingDisable) send(pendingDisable) }}
+                >
+                  {t('settingsPage.oidcDisable')}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
         </div>
       )}
     </SectionCard>

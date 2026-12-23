@@ -76,7 +76,6 @@ frontend/src/modules/vaktcomply/types.ts::ISMSScopeExclusion.item  # carried: or
 frontend/src/modules/vaktcomply/types.ts::ImplementationStep.blocking_prereqs  # carried: Go emits blocking_prerequisites, spelled out
 frontend/src/modules/settings/pages/Settings.tsx::NotificationChannel.enabled  # carried: KONV-K5 §4.6 candidate — notify.NotificationChannel emits is_active
 frontend/src/modules/settings/pages/Settings.tsx::NotificationChannel.type  # carried: KONV-K5 §4.6 candidate — notify.NotificationChannel emits channel
-frontend/src/modules/settings/pages/Settings.tsx::OrgOIDCConfig.configured  # carried: Go OrgOIDCConfig emits enabled
 frontend/src/modules/vaktcomply/types.ts::PrereqRef.framework  # carried: KONV-K5 §4.6 candidate — Go PrereqRef emits framework_name/framework_id/framework_active
 frontend/src/modules/vaktcomply/types.ts::ResilienceTestsResponse.tests  # carried: orphan — `tests` is no json tag anywhere; the response may be a bare array
 frontend/src/modules/vaktcomply/types.ts::UpdateProtectionNeedInput.status  # carried: Go UpdateProtectionNeedInput binds availability/confidentiality/integrity only

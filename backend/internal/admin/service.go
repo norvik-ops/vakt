@@ -61,14 +61,6 @@ func simpleUserRole(platformRole string) string {
 	}
 }
 
-// OIDCConfigInput is the request body for PUT /admin/org/oidc-config.
-type OIDCConfigInput struct {
-	ProviderURL  string `json:"provider_url"  validate:"required,url"`
-	ClientID     string `json:"client_id"     validate:"required"`
-	ClientSecret string `json:"client_secret" validate:"required"`
-	Enabled      bool   `json:"enabled"`
-}
-
 // ModuleStatus describes the enabled/disabled state of a platform module.
 type ModuleStatus struct {
 	Name    string `json:"name"`
@@ -88,6 +80,18 @@ type Service struct {
 	// secretKey is the HKDF-derived sub-key admin secrets are sealed with.
 	// Derived lazily by adminSecretKey(); never used for the bearer token.
 	secretKey []byte
+
+	// OIDC per user interface (story sso-lauffaehig Teil B, oidc_config.go).
+	// oidcEnv: the CASDOOR_* environment, read for env_configured,
+	// effective_source and the redirect URI. reauth: confirms the actor before
+	// every save (B-10); nil refuses every save. oidcMailer: the admin notice
+	// (B-12); nil falls back to notifySvc.
+	oidcEnv    *config.Config
+	reauth     ReauthVerifier
+	oidcMailer OIDCChangeMailer
+	// oidcMemo: whether the stored secret opened, per row content, so /health
+	// and GET /auth/sso/methods do not decrypt per call (oidc_availability.go).
+	oidcMemo *oidcOpenMemo
 }
 
 // NewService constructs an admin Service.
@@ -96,6 +100,7 @@ func NewService(db *pgxpool.Pool, modulesEnabled string) *Service {
 		db:             db,
 		repo:           NewRepository(db),
 		modulesEnabled: modulesEnabled,
+		oidcMemo:       newOIDCOpenMemo(),
 	}
 }
 
@@ -275,32 +280,6 @@ func (s *Service) CreateUser(ctx context.Context, orgID, createdByID string, inp
 		return nil, fmt.Errorf("create user: commit: %w", err)
 	}
 	return &CreateUserResult{UserID: userID}, nil
-}
-
-// GetOIDCConfig returns the OIDC config for the org (secret not included).
-func (s *Service) GetOIDCConfig(ctx context.Context, orgID string) (*OrgOIDCConfig, error) {
-	return s.repo.GetOrgOIDCConfig(ctx, orgID)
-}
-
-// UpsertOIDCConfig stores or updates the OIDC configuration.
-// The client_secret is encrypted before storage.
-func (s *Service) UpsertOIDCConfig(ctx context.Context, orgID string, input OIDCConfigInput) error {
-	if len(s.masterKey) == 0 {
-		return fmt.Errorf("oidc config: VAKT_SECRET_KEY not configured; refusing to store client_secret without encryption")
-	}
-	// Sealed with the derived admin sub-key (marker enc:adm1:), replacing the
-	// former enc:v1:+base64 wrapper around raw-master ciphertext. Readers go
-	// through openSecret, which still accepts the old wrapper.
-	secretEnc, err := s.sealSecret([]byte(input.ClientSecret))
-	if err != nil {
-		return fmt.Errorf("oidc config: encrypt secret: %w", err)
-	}
-	return s.repo.UpsertOrgOIDCConfig(ctx, orgID, input.ProviderURL, input.ClientID, secretEnc, input.Enabled)
-}
-
-// DisableOIDCConfig disables OIDC for the org without deleting the config.
-func (s *Service) DisableOIDCConfig(ctx context.Context, orgID string) error {
-	return s.repo.DisableOrgOIDCConfig(ctx, orgID)
 }
 
 // ListModules returns the enabled/disabled state for each known module.

@@ -426,6 +426,54 @@ Person, die nur eingeladen war:
 2. Unter *Team → Einladen* neu einladen und die Rolle wählen.
 3. Die Person meldet sich per SSO an oder folgt dem Link aus der Einladungsmail.
 
+### SSO: OIDC per Oberfläche (nächstes Release nach v0.46.24)
+
+Migration 280 (zwei Spalten in `org_oidc_configs`, eine in `totp_secrets`: `enrolled_at`; läuft beim Update mit). Sie **schaltet jede
+schon gespeicherte Oberflächen-Konfiguration aus**: Diese Zeilen entstanden ohne
+Re-Authentifizierung, Audit und Mail. URL, Client-ID und Secret bleiben erhalten. Wer OIDC nur über
+`CASDOOR_*` betreibt und in der Oberfläche nichts gespeichert hat, muss nichts tun. Ein Rückweg
+(`migrate down`) schaltet die Zeilen nicht wieder ein.
+
+**Was sich ändert.** Die OIDC-Einstellungen unter *Einstellungen → Zugriff & SSO* wirken jetzt
+beim Login. Ist dort eine Konfiguration **aktiv**, hat sie Vorrang vor `CASDOOR_*`, samt eigenem
+JIT-Schalter (Standard aus). Jede Änderung verlangt das Passwort (Konten ohne Passwort: TOTP-Code), steht im Audit-Log
+(`oidc_config_updated`) und geht per Mail an alle Admins.
+
+Was du tun musst:
+1. **Alte Oberflächen-Konfiguration bewusst wieder einschalten, falls gewollt.** Nach dem Update
+   ist sie aus, und es gilt `CASDOOR_*` (oder kein OIDC). Soll die Oberflächen-Konfiguration
+   gelten: unter *Einstellungen → Zugriff & SSO* URL und Client-ID prüfen, „Aktiviert“ setzen und
+   mit Passwort bestätigen. Ab dann hat sie Vorrang vor `CASDOOR_*`.
+2. **JIT:** Eine übernommene Oberflächen-Konfiguration hat JIT aus, auch wenn
+   `CASDOOR_JIT_PROVISIONING=true` gesetzt ist. Bei Bedarf in der Oberfläche einschalten.
+3. **Admin ohne Passwort (nur SSO):** Zum Ändern der OIDC-Einstellungen zuerst TOTP einrichten,
+   dann **ab- und wieder anmelden**. Ein TOTP, das in der laufenden Sitzung eingerichtet wurde,
+   zählt nicht als Bestätigung. Konten mit Passwort bestätigen immer mit dem Passwort.
+4. **Einmal neu anmelden.** Sitzungen von vor dem Update kennen ihren Anmeldezeitpunkt nicht. Für
+   sie zählt kein TOTP: Wer ohne Passwort bestätigt oder „MFA für sensible Aktionen“ nutzt, meldet
+   sich nach dem Update einmal ab und wieder an.
+5. **API-Schlüssel für sensible Aktionen prüfen.** Ist „MFA für sensible Aktionen“ an, gilt ein
+   API-Schlüssel dort nur, wenn das TOTP seines Erstellers vor dem Schlüssel eingerichtet wurde
+   (`403 MFA_TOTP_NEWER_THAN_KEY` sonst). Migration 280 übernimmt als Einrichtungszeitpunkt
+   bestehender TOTPs deren letzte Änderung (`updated_at`); wurde danach ein Backup-Code verbraucht
+   oder `rotate-key` ausgeführt, liegt er später als die echte Einrichtung. Betroffene Schlüssel
+   unter *Einstellungen → API-Schlüssel* neu anlegen. Prüfen, welche Schlüssel betroffen sind:
+   ```sql
+   SELECT k.name, k.created_at, t.enrolled_at FROM api_keys k
+   JOIN totp_secrets t ON t.user_id = k.created_by
+   WHERE k.revoked_at IS NULL AND COALESCE(k.rotated_at, k.created_at) <= t.enrolled_at;
+   ```
+4. **Eigene Skripte gegen die API prüfen.** `DELETE /api/v1/admin/org/oidc-config` gibt es nicht
+   mehr (`404`/`405`); Deaktivieren ist `PUT` mit `enabled: false`. `PUT` verlangt
+   `current_password` oder `totp_code` (sonst `403 reauth_required`), `client_secret` ist beim
+   Ändern optional (Pflicht, sobald sich `provider_url` ändert: sonst `422 oidc_secret_required`), und die Antwort ist die neue Ansicht (`OrgOIDCConfig`) statt einer leeren
+   `200`.
+
+**Unlesbares Secret.** Lässt sich das gespeicherte Client-Secret nicht entschlüsseln (etwa nach einem
+Wechsel von `VAKT_SECRET_KEY` ohne `rotate-key`), ist OIDC aus und das Log nennt die
+Organisation. Vakt fällt dann absichtlich nicht auf `CASDOOR_*` zurück. Secret neu eintragen oder
+die Konfiguration deaktivieren.
+
 ### MFA wird zum echten zweiten Faktor (ab v0.42.35)
 
 Bis v0.42.34 war MFA **enrollment-only**: ein korrektes Passwort stellte sofort

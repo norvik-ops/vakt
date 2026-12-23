@@ -154,9 +154,27 @@ export class RateLimitedError extends Error {
  * main.tsx) keep working untouched.
  */
 export class ApiError extends Error {
-  constructor(message: string, public readonly status: number) {
+  constructor(
+    message: string,
+    public readonly status: number,
+    /** The machine-readable `code` of the answer, if the server sent one. */
+    public readonly code?: string,
+  ) {
     super(message)
     this.name = 'ApiError'
+  }
+}
+
+/**
+ * A 403 that is not MFA_REQUIRED. Deliberately NOT an ApiError: callers that
+ * tell "server rejected" from "server never answered" (TopBar sign-out) treated
+ * a 403 as a plain Error before, and keep doing so. Additive: the message is the
+ * server text as before; `code` lets a page show its own translated text.
+ */
+export class ForbiddenError extends Error {
+  constructor(message: string, public readonly code?: string) {
+    super(message)
+    this.name = 'ForbiddenError'
   }
 }
 
@@ -378,7 +396,7 @@ export async function apiFetch<T>(
         window.location.href = '/account'
         throw new MFARequiredError()
       }
-      throw new Error(body.error ?? 'Keine Berechtigung für diese Aktion')
+      throw new ForbiddenError(body.error ?? 'Keine Berechtigung für diese Aktion', body.code)
     }
 
     if (res.status === 429) {
@@ -397,13 +415,13 @@ export async function apiFetch<T>(
     }
 
     if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string }
+      const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string }
       // Map common HTTP status codes to user-friendly German messages
       const fallback =
         res.status >= 500
           ? 'Interner Fehler — bitte erneut versuchen'
           : `HTTP ${res.status.toString()}`
-      throw new ApiError(body.error ?? fallback, res.status)
+      throw new ApiError(body.error ?? fallback, res.status, body.code)
     }
 
     if (res.status === 204) return undefined as T

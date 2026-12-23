@@ -12,13 +12,15 @@ Aufruf nur ueber scripts/ssowege/ssowege.sh. Legt ueber die Casdoor-API an:
     Audience in die Antwort, Vakt liest je Audience-Block nur eine (enterprise-sso.md 1.0).
     Die ACS-URL liegt auf demselben Host und gilt damit als erlaubt. Zertifikat
     `cert-built-in` aus der Vorlage; Standard-Attribute (Email, DisplayName) unveraendert.
-  * fuenf Testnutzer, alle mit bestaetigter E-Mail:
+  * sechs Testnutzer, alle mit bestaetigter E-Mail:
       sso-admin  E-Mail = E-Mail des Vakt-Admins  -> verknuepft ein bestehendes Konto
       sso-neu    unbekannte E-Mail                -> JIT aus: abgelehnt; JIT an: Viewer
       sso-saml   unbekannte E-Mail, nur fuer den SAML-Weg (eigene Adresse, damit der
                  OIDC-JIT-Test ihn nicht vorher anlegt); Passwort wie sso-neu
       sso-eingeladen       E-Mail mit offener Vakt-Einladung -> OIDC nimmt sie an (F6, G-6a)
       sso-saml-eingeladen  dasselbe fuer den Direkt-SAML-Weg; Passwort wie sso-neu
+      sso-ui-neu  unbekannte E-Mail fuer OIDC per Oberflaeche (Teil B, B-7): JIT der
+                 Oberflaeche aus -> abgelehnt, an -> Viewer; Passwort wie sso-neu
 
 Eingaben (Umgebung): SSO_SECRETS (Pfad zu secrets.env), SSO_CASDOOR_LOCAL (Basis-URL
 vom Host aus), SSO_REDIRECT_URI. Ausgegeben werden nur Schritte und Status — nie ein
@@ -47,6 +49,8 @@ INVITED_USER_EMAIL = "eingeladen@ssowege.test"
 INVITED_USER_NAME = "Ida Eingeladen (SSO)"
 SAML_INVITED_USER_EMAIL = "saml-eingeladen@ssowege.test"
 SAML_INVITED_USER_NAME = "Ines SAML-Eingeladen (SSO)"
+UI_NEW_USER_EMAIL = "ui-neu@ssowege.test"
+UI_NEW_USER_NAME = "Uta UI-Neu (SSO)"
 
 
 def load_env(path: str) -> dict[str, str]:
@@ -136,6 +140,7 @@ def main() -> int:
         ("sso-saml", SAML_USER_EMAIL, SAML_USER_NAME, "SSO_USER_NEU_PW"),
         ("sso-eingeladen", INVITED_USER_EMAIL, INVITED_USER_NAME, "SSO_USER_NEU_PW"),
         ("sso-saml-eingeladen", SAML_INVITED_USER_EMAIL, SAML_INVITED_USER_NAME, "SSO_USER_NEU_PW"),
+        ("sso-ui-neu", UI_NEW_USER_EMAIL, UI_NEW_USER_NAME, "SSO_USER_NEU_PW"),
     ):
         c.ok(f"Nutzer {name} anlegen", "POST", "/api/add-user", {
             "owner": ORG, "name": name, "displayName": display, "email": email,

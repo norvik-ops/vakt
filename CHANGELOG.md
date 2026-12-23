@@ -7,6 +7,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Breaking
+- **Sensible Aktionen nach dem Update: einmal neu anmelden, ältere API-Schlüssel neu anlegen.**
+  Sitzungen von vor dem Update tragen keinen Anmeldezeitpunkt (`auth_time_ms`). Für sie zählt
+  kein TOTP: Ändern der OIDC-Konfiguration ohne Passwort und Aktionen hinter „MFA für sensible
+  Aktionen“ verlangen einmal Ab- und Anmelden (`403 reauth_relogin_required` bzw.
+  `403 MFA_RELOGIN_REQUIRED`). Ist „MFA für sensible Aktionen“ an, gilt ein API-Schlüssel dort nur,
+  wenn das TOTP seines Erstellers vor dem Schlüssel eingerichtet wurde; ältere Schlüssel enden mit
+  `403 MFA_TOTP_NEWER_THAN_KEY` und müssen neu angelegt werden. Migration 280 setzt den
+  Einrichtungszeitpunkt bestehender TOTPs auf ihre letzte Änderung (vorsichtige Richtung).
+- **OIDC-Konfiguration der Oberfläche: `DELETE /api/v1/admin/org/oidc-config` entfällt, `PUT` ändert
+  sich.** Deaktivieren ist ein `PUT` mit `enabled: false`. Jedes `PUT` verlangt `current_password`
+  oder `totp_code` (sonst `403 reauth_required`), `client_secret` ist beim Ändern optional (Pflicht bei geänderter `provider_url`), neu ist
+  `jit_provisioning`. Die Antwort ist die neue Ansicht (`OrgOIDCConfig`) statt einer leeren `200`.
+  Migration 280 schaltet jede schon gespeicherte Oberflächen-Konfiguration aus (sie entstand ohne
+  Re-Authentifizierung und Audit); ein Admin schaltet sie bewusst wieder ein, dann gilt sie vor
+  `CASDOOR_*`. Hinweise in `docs/UPGRADE.md`.
 - **Casdoor-SAML-Proxy entfernt: `POST /api/v1/auth/saml/callback` gibt es nicht mehr.** Der Weg
   reichte die SAML-Antwort an Casdoor `POST /api/saml/login` weiter. Diesen Endpunkt hat Casdoor
   v4.38.0 nicht (404, gemessen am 2026-12-23); der Proxy konnte also niemanden anmelden. Es gab
@@ -37,6 +52,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   gesperrt; Hinweise in `docs/UPGRADE.md`.
 
 ### Hinzugefügt
+- **OIDC per Oberfläche.** Unter *Einstellungen → Zugriff & SSO* lässt sich OIDC (Casdoor) ohne
+  `CASDOOR_*` einrichten; der Login nutzt die Konfiguration. Ist sie aktiv, hat sie Vorrang vor
+  `CASDOOR_*`, ohne Felder zu mischen. Das Formular zeigt die Redirect-URI, die gerade gültige
+  Quelle und ob `CASDOOR_*` gesetzt ist, hat einen eigenen JIT-Schalter (Standard aus) und sagt vor
+  dem Deaktivieren, was danach gilt. Migration 280.
 - **Einladung per SSO annehmen.** Wer unter *Team → Einladen* eingeladen ist und noch kein Konto
   hat, kann sich direkt per SSO anmelden (OIDC, Direkt-SAML). Vakt legt das
   Konto ohne Passwort an, gibt ihm die Rolle aus der Einladung und markiert die Einladung als
@@ -53,6 +73,33 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   funktioniert mit seinen Standard-Attributen.
 
 ### Sicherheit
+- **Änderungen an der OIDC-Konfiguration sind geschützt.** Jede Änderung verlangt eine erneute
+  Bestätigung: das Passwort, bei Konten ohne Passwort einen TOTP-Code. Ein TOTP zählt nur, wenn es
+  vor der aktuellen Anmeldung eingerichtet wurde (sonst `403 reauth_relogin_required`); eine
+  gestohlene Sitzung kann also nicht ein eigenes TOTP einrichten und damit bestätigen. Fehlversuche
+  zählen in die Login-Sperre. Sie steht im Audit-Log
+  (`oidc_config_updated`, ohne Secret) und geht per Mail an alle aktiven Admins. Ein Login, der vor
+  einer Änderung begann, endet mit `sso_state_invalid`, bevor Vakt Casdoor nach einem Token fragt.
+  Ist das gespeicherte Secret unlesbar, ist OIDC aus statt still auf `CASDOOR_*` zurückzufallen.
+  Casdoor-URLs auf Link-Local-, Multicast- oder unspezifizierte Adressen (etwa `169.254.169.254`)
+  lehnt Vakt beim Speichern und beim Verbinden ab. Der Back-Channel zu Casdoor folgt keiner
+  Weiterleitung (ein 3xx endet als `sso_unavailable`), damit Token-Anfrage und Client-Secret nie
+  an ein anderes Ziel gehen. Ändert sich die Casdoor-URL, muss das Client-Secret neu eingegeben
+  werden (`422 oidc_secret_required`), auch beim Speichern im deaktivierten Zustand. `http://` ist
+  nur für Adressen im eigenen Netz erlaubt. Zwei gleichzeitige erste Speichervorgänge enden mit
+  `409 oidc_config_conflict` statt `500`. `/health` und `GET /auth/sso/methods` entschlüsseln das
+  Secret nicht mehr bei jedem Aufruf, nur nach einer Änderung der Zeile.
+- **MFA für sensible Aktionen: ein TOTP aus derselben Sitzung zählt nicht.** Ist
+  „MFA für sensible Aktionen“ an, muss das TOTP vor der Anmeldung eingerichtet sein; sonst
+  `403 MFA_RELOGIN_REQUIRED` (einmal ab- und wieder anmelden). Der Tausch eines
+  Wiederherstellungscodes (`/auth/2fa/recovery`) setzt den Anmeldezeitpunkt nicht neu. Ein
+  API-Schlüssel zählt nur, wenn das TOTP vor dem Schlüssel (bzw. seiner letzten Rotation)
+  eingerichtet wurde, sonst `403 MFA_TOTP_NEWER_THAN_KEY`. Das alte Secret eines rotierten
+  Schlüssels zählt in der Gnadenfrist nicht (`403 MFA_ROTATED_KEY_NOT_ACCEPTED`). Sitzungen von vor dem Update kennen
+  ihren Anmeldezeitpunkt nicht: Dort zählt ein TOTP erst nach der nächsten Anmeldung.
+- **API-Schlüssel verwalten keine Faktoren.** `/auth/2fa/setup`, `/confirm`, `/disable`,
+  `/recovery`, `/recovery-codes/regenerate` und `PUT /admin/org/oidc-config` lehnen API-Schlüssel
+  ab (`403 AUTH_SESSION_REQUIRED`).
 - **Eine SAML-Antwort meldet genau einmal an.** Die ACS verbraucht die Anfrage-ID atomar in Redis,
   bevor sie die Antwort prüft. Eine wiederholte oder gleichzeitig doppelt gesendete Antwort wird
   abgelehnt, auch mit dem Original-Cookie. Ohne Redis lehnt die ACS ab (`sso_unavailable`).

@@ -24,6 +24,14 @@ type Claims struct {
 	// in THIS login, not merely that the user has TOTP enrolled (S124-1/SA14-01).
 	// MFAEnforceMiddleware requires MFA==true when the org mandates MFA.
 	MFA bool `json:"mfa"`
+	// AuthTime is when the user last actually signed in (password, TOTP, SSO) —
+	// not when this access token was minted. A refresh carries it over unchanged,
+	// so it marks the start of the session. Re-authentication uses it to refuse a
+	// TOTP that was set up inside the same session (a stolen session must not be
+	// able to enrol its own second factor and then pass the step-up with it).
+	// Zero for tokens minted before the claim existed: such a session counts as
+	// "started unknown", and no TOTP counts for it.
+	AuthTime time.Time `json:"-"`
 }
 
 // MFAPendingTTL bounds the window between a correct password and the second
@@ -114,6 +122,11 @@ func IssueAccessTokenWithTTL(key paseto.V4SymmetricKey, claims Claims, ttl time.
 	}
 	if err := token.Set("mfa", claims.MFA); err != nil {
 		return "", fmt.Errorf("set mfa claim: %w", err)
+	}
+	if !claims.AuthTime.IsZero() {
+		if err := token.Set("auth_time_ms", claims.AuthTime.UnixMilli()); err != nil {
+			return "", fmt.Errorf("set auth_time_ms claim: %w", err)
+		}
 	}
 	return token.V4Encrypt(key, nil), nil
 }
@@ -213,11 +226,20 @@ func ParseAccessToken(key paseto.V4SymmetricKey, tokenStr string) (*Claims, erro
 	var mfa bool
 	_ = token.Get("mfa", &mfa)
 
+	// auth_time_ms is absent in tokens minted before it existed; zero = unknown.
+	var authMS int64
+	_ = token.Get("auth_time_ms", &authMS)
+	var authTime time.Time
+	if authMS > 0 {
+		authTime = time.UnixMilli(authMS)
+	}
+
 	return &Claims{
 		UserID:    userID,
 		OrgID:     orgID,
 		Roles:     roles,
 		PwVersion: pwVersion,
 		MFA:       mfa,
+		AuthTime:  authTime,
 	}, nil
 }
