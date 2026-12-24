@@ -6,6 +6,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+---
+## [0.46.25] — 2026-12-23
+
+> **Upgrade-Hinweis:** Migration 280 (läuft beim Update mit). Sie schaltet eine schon in der
+> Oberfläche gespeicherte OIDC-Konfiguration aus; wer sie weiter will, schaltet sie bewusst wieder
+> ein. **Breaking für alle:** Nach dem Update einmal ab- und wieder anmelden, bevor sensible
+> Aktionen gehen. Ist „MFA für sensible Aktionen“ an, ältere API-Schlüssel neu anlegen.
+> **Breaking für eigene Skripte:** `DELETE /api/v1/admin/org/oidc-config`,
+> `POST /api/v1/auth/saml/callback` und `POST /api/v1/admin/users/invite` entfallen; SAML-Einstieg
+> und ACS sind Weiterleitungen statt JSON. **Wer Direkt-SAML nutzt:** HTTPS und eine stabile NameID
+> beim IdP. Details: `docs/UPGRADE.md`, Abschnitt „Von v0.46.24 auf v0.46.25: SSO und MFA“.
+
 ### Breaking
 - **Sensible Aktionen nach dem Update: einmal neu anmelden, ältere API-Schlüssel neu anlegen.**
   Sitzungen von vor dem Update tragen keinen Anmeldezeitpunkt (`auth_time_ms`). Für sie zählt
@@ -130,6 +142,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **JIT legt keinen Zwilling an.** Gibt es ein Konto mit derselben E-Mail in anderer
   Schreibweise (etwa deaktiviert), lehnt die JIT-Anlage per SSO ab (`sso_account_inactive`,
   bei Direkt-SAML weiter `saml_provision_failed`), statt ein zweites, aktives Konto anzulegen.
+- **Bibliothek es-toolkit auf 1.54.0 aktualisiert** (GHSA-mc5p-3gj7-h877, high; betroffen
+  1.26.0 bis vor 1.53.1). Sie kommt nur indirekt über die Diagramm-Bibliothek recharts ins Frontend.
 
 ### Behoben
 - **Eine abgelaufene Pro-Lizenz wirkt sofort, nicht erst nach dem Neustart.** Vakt prüfte das
@@ -145,10 +159,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Framework-PDF, Kontroll-Export und das ZIP im Auditor-Portal prüfen die Antwort. Fehlt die
   Pro-Lizenz, zeigt Vakt den Lizenz-Hinweis, statt eine JSON-Fehlermeldung als `.pdf` oder `.zip`
   herunterzuladen.
-
-### Sicherheit
-- **Bibliothek es-toolkit auf 1.54.0 aktualisiert** (GHSA-mc5p-3gj7-h877, high; betroffen
-  1.26.0 bis vor 1.53.1). Sie kommt nur indirekt über die Diagramm-Bibliothek recharts ins Frontend.
 
 ---
 ## [0.46.24] — 2026-12-22

@@ -289,6 +289,10 @@ Noch nicht enthalten: SSO-Login per SAML im Browser, Einladung per SSO und eine 
 über die Oberfläche. OIDC wird weiter über die Umgebungsvariablen eingerichtet; die
 OIDC-Einstellungen in der Oberfläche weisen darauf hin.
 
+> Hinweis (2026-12-23): Alle drei kommen mit v0.46.25, Abschnitt „Von v0.46.24 auf v0.46.25: SSO
+> und MFA“ unten. Ab dann wirkt eine in der Oberfläche aktivierte OIDC-Konfiguration auch beim
+> Login.
+
 **Was sich ändert.** Der OIDC-Login läuft jetzt ganz über den Server: Casdoor schickt den Browser an
 das Backend zurück, das die Sitzung setzt und auf `/auth/sso-complete` weiterleitet. Der State ist an
 den Browser gebunden (Cookie `oidc_state`). Das schließt einen Login-CSRF, bei dem ein fremder Link
@@ -332,14 +336,102 @@ Was sich sonst ändert:
   TOTP in Vakt einrichten, sonst bekommen sie `MFA_REQUIRED`. Mit eingerichtetem TOTP gilt der
   SSO-Login als zweiter Faktor, Vakt fragt kein TOTP zusätzlich ab.
 
-### SSO: SAML als Browserweg (nächstes Release nach v0.46.24)
+### Von v0.46.24 auf v0.46.25: SSO und MFA
 
-Keine Migration. Betrifft nur Instanzen mit Direkt-SAML (in der Oberfläche eingerichtet) oder
-eigenen Skripten gegen die SAML-Endpunkte. Wer kein SAML nutzt, muss nichts tun.
+Eine Migration: **280** (läuft beim Update mit, `./scripts/update.sh` wie immer). Sie legt zwei
+Spalten in `org_oidc_configs` an (`jit_provisioning`, `config_version`), eine in `totp_secrets`
+(`enrolled_at`), und **schaltet jede schon in der Oberfläche gespeicherte OIDC-Konfiguration aus**.
+Ein Rückweg (`migrate down`) schaltet diese Zeilen nicht wieder ein.
 
-**Was sich ändert.** Die Anmeldeseite zeigt „Mit SAML anmelden“, sobald Direkt-SAML aktiv ist.
-Der Knopf leitet zum IdP, der IdP schickt den Browser an die ACS zurück, und Vakt setzt die
-Sitzung wie beim Passwort-Login.
+Wen was betrifft:
+
+| Wer | Was zu tun ist | Abschnitt |
+|---|---|---|
+| alle | nach dem Update einmal ab- und wieder anmelden | Schritte 1–2 unten |
+| „MFA für sensible Aktionen“ an, mit API-Schlüsseln | ältere Schlüssel prüfen, ggf. neu anlegen | Schritt 3 unten |
+| eigene Skripte gegen die API | entfallene und geänderte Endpunkte prüfen | Schritt 4 unten |
+| OIDC in der Oberfläche gespeichert | bewusst wieder einschalten | „OIDC per Oberfläche“ |
+| Direkt-SAML | HTTPS, stabile NameID, eine Audience | „SAML als Browserweg“ |
+| Konten aus dem Casdoor-SAML-Proxy oder aus `POST /admin/users/invite` | Altkonten prüfen | „Casdoor-SAML-Proxy entfernt“, „Einladung per SSO“ |
+
+Wer weder SSO noch „MFA für sensible Aktionen“ noch eigene Skripte nutzt, muss nach Schritt 2
+nichts weiter tun.
+
+Was du tun musst:
+1. **Update einspielen.** `./scripts/update.sh`; Migration 280 läuft im `migrate`-Container mit.
+2. **Einmal ab- und wieder anmelden.** Sitzungen von vor dem Update kennen ihren
+   Anmeldezeitpunkt nicht (`auth_time_ms`). Für sie zählt kein TOTP: Ändern der
+   OIDC-Konfiguration ohne Passwort und Aktionen hinter „MFA für sensible Aktionen“ enden mit
+   `403 reauth_relogin_required` bzw. `403 MFA_RELOGIN_REQUIRED`, bis sich die Person neu
+   angemeldet hat. Ein TOTP, das in der laufenden Sitzung eingerichtet wurde, zählt ebenfalls
+   nicht; der Tausch eines Wiederherstellungscodes setzt den Anmeldezeitpunkt nicht neu.
+3. **API-Schlüssel für sensible Aktionen prüfen.** Ist „MFA für sensible Aktionen“ an, gilt ein
+   API-Schlüssel dort nur, wenn das TOTP seines Erstellers vor dem Schlüssel (bzw. seiner letzten
+   Rotation) eingerichtet wurde, sonst `403 MFA_TOTP_NEWER_THAN_KEY`. Migration 280 übernimmt als
+   Einrichtungszeitpunkt bestehender TOTPs deren letzte Änderung (`updated_at`); wurde danach ein
+   Backup-Code verbraucht oder `rotate-key` ausgeführt, liegt er später als die echte Einrichtung.
+   Betroffene Schlüssel unter *Einstellungen → API-Schlüssel* neu anlegen. Das alte Secret eines
+   rotierten Schlüssels zählt in der Gnadenfrist nicht (`403 MFA_ROTATED_KEY_NOT_ACCEPTED`).
+   Prüfen, welche Schlüssel betroffen sind:
+   ```sql
+   SELECT k.name, k.created_at, t.enrolled_at FROM api_keys k
+   JOIN totp_secrets t ON t.user_id = k.created_by
+   WHERE k.revoked_at IS NULL AND COALESCE(k.rotated_at, k.created_at) <= t.enrolled_at;
+   ```
+4. **Eigene Skripte gegen die API prüfen.**
+   - `DELETE /api/v1/admin/org/oidc-config` gibt es nicht mehr (`404`/`405`); Deaktivieren ist
+     `PUT` mit `enabled: false`. `PUT` verlangt `current_password` oder `totp_code` (sonst
+     `403 reauth_required`), `client_secret` ist beim Ändern optional (Pflicht, sobald sich
+     `provider_url` ändert: sonst `422 oidc_secret_required`), und die Antwort ist die neue
+     Ansicht (`OrgOIDCConfig`) statt einer leeren `200`.
+   - `POST /api/v1/auth/saml/callback` gibt es nicht mehr (`404`/`405`).
+   - `POST /api/v1/admin/users/invite` gibt es nicht mehr. Stattdessen
+     `POST /api/v1/admin/invitations` mit `email` und `role`.
+   - `GET /api/v1/auth/saml/initiate` antwortet mit `302` zum IdP statt mit JSON
+     `{redirect_url}`. `POST /api/v1/auth/saml/acs` gibt keine Tokens mehr als JSON zurück,
+     sondern setzt Cookies und leitet weiter; sie nimmt nur das Formular des IdP (`SAMLResponse`)
+     an, keinen JSON-Body. Jeder Fehler ist eine Weiterleitung auf `/login?error=<code>`.
+   - `GET /api/v1/auth/saml/metadata` antwortet ohne aktive Direkt-SAML-Konfiguration mit 404
+     `AUTH_SAML_NOT_CONFIGURED` statt mit den Metadaten von Casdoor; ist die Konfiguration gerade
+     nicht lesbar, 503 `AUTH_SAML_UNAVAILABLE`.
+   - API-Schlüssel verwalten keine Faktoren mehr: `/auth/2fa/setup`, `/confirm`, `/disable`,
+     `/recovery`, `/recovery-codes/regenerate` und `PUT /admin/org/oidc-config` lehnen sie ab
+     (`403 AUTH_SESSION_REQUIRED`).
+   - Der alte `POST /api/v1/auth/oidc/callback` entfiel schon mit v0.46.24 (Abschnitt oben).
+
+#### OIDC per Oberfläche
+
+**Was sich ändert.** Die OIDC-Einstellungen unter *Einstellungen → Zugriff & SSO* wirken jetzt
+beim Login. Ist dort eine Konfiguration **aktiv**, hat sie Vorrang vor `CASDOOR_*`, samt eigenem
+JIT-Schalter (Standard aus). Jede Änderung verlangt das Passwort (Konten ohne Passwort: TOTP-Code),
+steht im Audit-Log (`oidc_config_updated`) und geht per Mail an alle Admins. Wer OIDC nur über
+`CASDOOR_*` betreibt und in der Oberfläche nichts gespeichert hat, muss nichts tun.
+
+Was du tun musst:
+1. **Alte Oberflächen-Konfiguration bewusst wieder einschalten, falls gewollt.** Migration 280 hat
+   sie ausgeschaltet, weil sie ohne Re-Authentifizierung, Audit und Mail entstand. URL, Client-ID
+   und Secret bleiben erhalten. Nach dem Update gilt `CASDOOR_*` (oder kein OIDC). Soll die
+   Oberflächen-Konfiguration gelten: unter *Einstellungen → Zugriff & SSO* URL und Client-ID
+   prüfen, „Aktiviert“ setzen und mit Passwort bestätigen. Ab dann hat sie Vorrang vor `CASDOOR_*`.
+2. **JIT:** Eine übernommene Oberflächen-Konfiguration hat JIT aus, auch wenn
+   `CASDOOR_JIT_PROVISIONING=true` gesetzt ist. Bei Bedarf in der Oberfläche einschalten.
+3. **Admin ohne Passwort (nur SSO):** Zum Ändern der OIDC-Einstellungen zuerst TOTP einrichten,
+   dann **ab- und wieder anmelden** (Schritt 2 oben). Konten mit Passwort bestätigen immer mit dem
+   Passwort.
+
+**Unlesbares Secret.** Lässt sich das gespeicherte Client-Secret nicht entschlüsseln (etwa nach
+einem Wechsel von `VAKT_SECRET_KEY` ohne `rotate-key`), ist OIDC aus und das Log nennt die
+Organisation. Vakt fällt dann absichtlich nicht auf `CASDOOR_*` zurück. Secret neu eintragen oder
+die Konfiguration deaktivieren.
+
+#### SAML als Browserweg
+
+Betrifft nur Instanzen mit Direkt-SAML (in der Oberfläche eingerichtet). Wer kein SAML nutzt, muss
+nichts tun.
+
+**Was sich ändert.** Die Anmeldeseite zeigt „Mit SAML anmelden“, sobald Direkt-SAML aktiv ist und
+die Lizenz SAML enthält. Der Knopf leitet zum IdP, der IdP schickt den Browser an die ACS zurück,
+und Vakt setzt die Sitzung wie beim Passwort-Login.
 
 Was du tun musst:
 1. **HTTPS für SAML.** Das Cookie `saml_req_id` trägt immer `Secure`. Über reines HTTP (außer
@@ -352,38 +444,28 @@ Was du tun musst:
    senden in der Standardeinstellung eine stabile Kennung; bei AD FS die Claim-Regel prüfen.
 3. **Genau eine Audience.** Der IdP darf nur die SP Entity ID als Audience senden. In Casdoor
    heißt das: genau eine Redirect-URL in der SAML-Anwendung, die SP Entity ID.
-4. **Eigene Skripte prüfen.** `GET /api/v1/auth/saml/initiate` antwortet mit `302` zum IdP statt
-   mit JSON `{redirect_url}`. `POST /api/v1/auth/saml/acs` gibt keine Tokens mehr als JSON zurück,
-   sondern setzt Cookies und leitet weiter; sie nimmt nur noch das Formular des IdP
-   (`SAMLResponse`) an, keinen JSON-Body. Jeder Fehler ist eine Weiterleitung auf
-   `/login?error=<code>`.
-5. **Kein Rückfall mehr auf den Casdoor-Proxy.** Ohne aktive Direkt-SAML-Konfiguration antwortet
-   die ACS mit `sso_unavailable`, statt die Antwort an Casdoor weiterzureichen. Den Proxy-Weg
-   `POST /api/v1/auth/saml/callback` gibt es nicht mehr (Abschnitt „Casdoor-SAML-Proxy entfernt“).
 
 Was sich sonst ändert:
+- Ohne aktive Direkt-SAML-Konfiguration antwortet die ACS mit `sso_unavailable`, statt die Antwort
+  an Casdoor weiterzureichen.
 - Eine Antwort des IdP meldet genau einmal an; eine Wiederholung lehnt Vakt ab. Die ACS braucht
   dafür Redis — ist Redis weg, lehnt sie ab (`sso_unavailable`).
-- Ein Konto, das an Direkt-SAML gebunden ist, übernimmt kein OIDC-Login per E-Mail. Ein Werkzeug, das diese Bindung löst, gibt es noch nicht.
+- Ein Konto, das an Direkt-SAML gebunden ist, übernimmt kein OIDC-Login per E-Mail. Ein Werkzeug,
+  das diese Bindung löst, gibt es noch nicht.
 - SAML-Altkonten (vor 2026-11-09 angelegt, Provider `saml` mit roher NameID) werden nur dann auf
   Direkt-SAML übernommen, wenn ihre E-Mail mit der E-Mail aus der Assertion übereinstimmt.
 
-### SSO: Casdoor-SAML-Proxy entfernt (nächstes Release nach v0.46.24)
+#### Casdoor-SAML-Proxy entfernt
 
-Keine Migration. Betrifft nur, wer eigene Skripte gegen `POST /api/v1/auth/saml/callback`
-gerichtet hat oder Konten aus diesem Weg hat. Die Oberfläche hatte dafür keinen Knopf.
+Betrifft nur, wer eigene Skripte gegen `POST /api/v1/auth/saml/callback` gerichtet hat oder Konten
+aus diesem Weg hat. Die Oberfläche hatte dafür keinen Knopf.
 
-- **Was sich ändert:** `POST /api/v1/auth/saml/callback` gibt es nicht mehr (Antwort 404 oder
-  405). Der Weg reichte die SAML-Antwort an Casdoor `POST /api/saml/login` weiter. Diesen
-  Endpunkt hat Casdoor v4.38.0 nicht; der Proxy konnte damit nie anmelden. Ob ältere
+- **Was sich ändert:** Der Weg reichte die SAML-Antwort an Casdoor `POST /api/saml/login` weiter.
+  Diesen Endpunkt hat Casdoor v4.38.0 nicht; der Proxy konnte damit nie anmelden. Ob ältere
   Casdoor-Versionen ihn hatten, ist nicht gemessen.
 - **Was du tun musst:** SAML über Direkt-SAML einrichten (*Einstellungen → Zugriff & SSO →
   SAML*, `docs/wiki/enterprise-sso.md`). Casdoor kann dabei weiter der IdP sein (Abschnitt 1.5a
   dort).
-- **`GET /api/v1/auth/saml/metadata`** liefert nur noch die SP-Metadaten der Direkt-SAML-
-  Konfiguration. Ohne aktive Konfiguration antwortet er 404 `AUTH_SAML_NOT_CONFIGURED` statt mit
-  den Metadaten von Casdoor; ist die Konfiguration gerade nicht lesbar, 503
-  `AUTH_SAML_UNAVAILABLE`.
 - **Altkonten aus dem Proxy** tragen `oidc_provider = 'saml'`. Vakt ändert diese Zeilen beim
   Update nicht. Finden:
   `SELECT id, email, oidc_subject FROM users WHERE oidc_provider = 'saml';`
@@ -397,9 +479,9 @@ gerichtet hat oder Konten aus diesem Weg hat. Die Oberfläche hatte dafür keine
     Danach verknüpft der nächste Direkt-SAML-Login das Konto über die E-Mail der signierten
     Assertion.
 
-### SSO: Einladung per SSO, alter Einladungs-Endpunkt entfernt (nächstes Release nach v0.46.24)
+#### Einladung per SSO, alter Einladungs-Endpunkt entfernt
 
-Keine Migration. Wer Nutzer über *Team → Einladen* einlädt, muss nichts tun.
+Wer Nutzer über *Team → Einladen* einlädt, muss nichts tun.
 
 **Was sich ändert.** Eine eingeladene Person ohne Konto kann sich direkt per SSO anmelden. Vakt
 legt das Konto mit der Rolle aus der Einladung an, auch bei ausgeschalteter JIT-Anlage. Bei OIDC
@@ -407,7 +489,7 @@ muss der IdP die E-Mail als bestätigt melden.
 
 **`POST /api/v1/admin/users/invite` gibt es nicht mehr.** Der Endpunkt legte ein Konto mit
 `is_active = FALSE` an, ohne Mail und ohne Weg, es zu aktivieren. Die Oberfläche nutzte ihn nicht
-mehr. Eigene Skripte rufen stattdessen `POST /api/v1/admin/invitations` mit `email` und `role` auf.
+mehr.
 
 **Konten aus dem alten Endpunkt bleiben gesperrt.** Ein deaktiviertes Konto zählt nie als
 Einladung, denn so sieht auch ein per SCIM deaktiviertes Konto aus. So findest du sie:
@@ -426,53 +508,11 @@ Person, die nur eingeladen war:
 2. Unter *Team → Einladen* neu einladen und die Rolle wählen.
 3. Die Person meldet sich per SSO an oder folgt dem Link aus der Einladungsmail.
 
-### SSO: OIDC per Oberfläche (nächstes Release nach v0.46.24)
+#### Lizenzablauf ohne Neustart
 
-Migration 280 (zwei Spalten in `org_oidc_configs`, eine in `totp_secrets`: `enrolled_at`; läuft beim Update mit). Sie **schaltet jede
-schon gespeicherte Oberflächen-Konfiguration aus**: Diese Zeilen entstanden ohne
-Re-Authentifizierung, Audit und Mail. URL, Client-ID und Secret bleiben erhalten. Wer OIDC nur über
-`CASDOOR_*` betreibt und in der Oberfläche nichts gespeichert hat, muss nichts tun. Ein Rückweg
-(`migrate down`) schaltet die Zeilen nicht wieder ein.
-
-**Was sich ändert.** Die OIDC-Einstellungen unter *Einstellungen → Zugriff & SSO* wirken jetzt
-beim Login. Ist dort eine Konfiguration **aktiv**, hat sie Vorrang vor `CASDOOR_*`, samt eigenem
-JIT-Schalter (Standard aus). Jede Änderung verlangt das Passwort (Konten ohne Passwort: TOTP-Code), steht im Audit-Log
-(`oidc_config_updated`) und geht per Mail an alle Admins.
-
-Was du tun musst:
-1. **Alte Oberflächen-Konfiguration bewusst wieder einschalten, falls gewollt.** Nach dem Update
-   ist sie aus, und es gilt `CASDOOR_*` (oder kein OIDC). Soll die Oberflächen-Konfiguration
-   gelten: unter *Einstellungen → Zugriff & SSO* URL und Client-ID prüfen, „Aktiviert“ setzen und
-   mit Passwort bestätigen. Ab dann hat sie Vorrang vor `CASDOOR_*`.
-2. **JIT:** Eine übernommene Oberflächen-Konfiguration hat JIT aus, auch wenn
-   `CASDOOR_JIT_PROVISIONING=true` gesetzt ist. Bei Bedarf in der Oberfläche einschalten.
-3. **Admin ohne Passwort (nur SSO):** Zum Ändern der OIDC-Einstellungen zuerst TOTP einrichten,
-   dann **ab- und wieder anmelden**. Ein TOTP, das in der laufenden Sitzung eingerichtet wurde,
-   zählt nicht als Bestätigung. Konten mit Passwort bestätigen immer mit dem Passwort.
-4. **Einmal neu anmelden.** Sitzungen von vor dem Update kennen ihren Anmeldezeitpunkt nicht. Für
-   sie zählt kein TOTP: Wer ohne Passwort bestätigt oder „MFA für sensible Aktionen“ nutzt, meldet
-   sich nach dem Update einmal ab und wieder an.
-5. **API-Schlüssel für sensible Aktionen prüfen.** Ist „MFA für sensible Aktionen“ an, gilt ein
-   API-Schlüssel dort nur, wenn das TOTP seines Erstellers vor dem Schlüssel eingerichtet wurde
-   (`403 MFA_TOTP_NEWER_THAN_KEY` sonst). Migration 280 übernimmt als Einrichtungszeitpunkt
-   bestehender TOTPs deren letzte Änderung (`updated_at`); wurde danach ein Backup-Code verbraucht
-   oder `rotate-key` ausgeführt, liegt er später als die echte Einrichtung. Betroffene Schlüssel
-   unter *Einstellungen → API-Schlüssel* neu anlegen. Prüfen, welche Schlüssel betroffen sind:
-   ```sql
-   SELECT k.name, k.created_at, t.enrolled_at FROM api_keys k
-   JOIN totp_secrets t ON t.user_id = k.created_by
-   WHERE k.revoked_at IS NULL AND COALESCE(k.rotated_at, k.created_at) <= t.enrolled_at;
-   ```
-4. **Eigene Skripte gegen die API prüfen.** `DELETE /api/v1/admin/org/oidc-config` gibt es nicht
-   mehr (`404`/`405`); Deaktivieren ist `PUT` mit `enabled: false`. `PUT` verlangt
-   `current_password` oder `totp_code` (sonst `403 reauth_required`), `client_secret` ist beim
-   Ändern optional (Pflicht, sobald sich `provider_url` ändert: sonst `422 oidc_secret_required`), und die Antwort ist die neue Ansicht (`OrgOIDCConfig`) statt einer leeren
-   `200`.
-
-**Unlesbares Secret.** Lässt sich das gespeicherte Client-Secret nicht entschlüsseln (etwa nach einem
-Wechsel von `VAKT_SECRET_KEY` ohne `rotate-key`), ist OIDC aus und das Log nennt die
-Organisation. Vakt fällt dann absichtlich nicht auf `CASDOOR_*` zurück. Secret neu eintragen oder
-die Konfiguration deaktivieren.
+Keine Handlung nötig. Eine abgelaufene Pro-Lizenz wirkt jetzt ab dem Ablaufzeitpunkt, nicht erst
+nach dem nächsten Neustart: Pro-Daten bleiben lesbar, Schreiben antwortet `402`, SSO ist gesperrt.
+Ein erneuerter Schlüssel hebt die Sperre auf.
 
 ### MFA wird zum echten zweiten Faktor (ab v0.42.35)
 
