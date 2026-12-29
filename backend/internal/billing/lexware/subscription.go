@@ -499,7 +499,7 @@ func (h *Handler) mailExpiringOnce(ctx context.Context) {
 
 		body := expiringKeyMail(d.org, key, expiry, d.token, h.issuer.Signature())
 
-		if err := h.issuer.Send(d.email, "Dein neuer Vakt-Lizenzschlüssel", body, nil, ""); err != nil {
+		if err := h.issuer.Send(d.email, subjectExpiringKey, body, nil, ""); err != nil {
 			// Do NOT store the key if the mail failed: the customer does not have it, and
 			// pretending they do would leave them locked out with a key only we can see.
 			log.Error().Err(err).Str("org", d.org).

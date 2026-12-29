@@ -18,6 +18,19 @@ import (
 // Weitere Texte: renewalInvoiceMail und portalLinkMail (mailout.go),
 // licensing.licenseMailSigned (Mails 1–3).
 
+// Betreffzeilen der Mails 4–9. Benannt, damit Versand und Lese-Vorschau (PreviewMails)
+// denselben Betreff zeigen; die Mails 1–3 bekommen ihren aus licenseMailSigned.
+const (
+	subjectRenewalInvoice = "Deine Vakt-Rechnung für den nächsten Zeitraum"
+	subjectResendKey      = "Dein Vakt-Lizenzschlüssel"
+	subjectFreeKey        = "Euer Vakt-Lizenzschlüssel"
+	subjectExpiringKey    = "Dein neuer Vakt-Lizenzschlüssel"
+	subjectPortalLink     = "Eure Vakt-Lizenzverwaltung"
+)
+
+// reminderSubject: Betreff der Zahlungserinnerung (Mail 5).
+func reminderSubject(company string) string { return "Erinnerung: offene Rechnung für " + company }
+
 // reminderMail: Zahlungserinnerung (Knopf „Erinnern“ im Panel, Mail 5).
 func reminderMail(created time.Time, cents int64, sig string) string {
 	return licensing.Signed(fmt.Sprintf(`Hallo,

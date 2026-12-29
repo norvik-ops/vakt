@@ -1,7 +1,8 @@
 {{define "content"}}
 <h1>Signatur der Kunden-Mails</h1>
 <p class="lede">Steht unter allen neun Mails an Kunden — Rechnung, Schlüssel, Erinnerung, Portal-Link.
-  {{if .IsDefault}}Zurzeit gilt der <strong>Standard</strong>.{{else}}Zurzeit gilt ein <strong>eigener Text</strong>.{{end}}</p>
+  {{if .IsDefault}}Zurzeit gilt der <strong>Standard</strong>.{{else}}Zurzeit gilt ein <strong>eigener Text</strong>.{{end}}
+  <a href="/mails">Alle Kunden-Mails ansehen</a>.</p>
 
 {{if .Flash}}<div class="notice info" role="status" aria-live="polite"><b>›</b><span>{{.Flash}}</span></div>{{end}}
 {{if .Error}}<div class="notice warn" role="alert"><b>⚠</b><span>{{.Error}} Nichts gespeichert.</span></div>{{end}}

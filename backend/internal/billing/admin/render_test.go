@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/matharnica/vakt/internal/billing/licensing"
 )
 
 // TestEveryPageRenders exists because nothing else in this repo would notice a broken
@@ -298,6 +300,7 @@ func samplePages() map[string]any {
 			Err: "Die Firma fehlt.", Form: newCustomer{Email: "eva@mueller.example"}},
 		"followups.html": followupsData{page: page{CSRF: "tok"}, Open: []followupRow{sampleFollowup()}, Due: 1},
 		"signature.html": sampleSignaturePage(),
+		"mails.html":     samplePreviewPage(licensing.DefaultSignature),
 	}
 }
 

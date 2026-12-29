@@ -262,7 +262,7 @@ func (h *Handler) SendReminder(ctx context.Context, invoiceID, by string) error 
 
 	body := reminderMail(created, cents, h.issuer.Signature())
 
-	if err := h.issuer.Send(email, "Erinnerung: offene Rechnung für "+company, body, pdf, "Rechnung-Vakt.pdf"); err != nil {
+	if err := h.issuer.Send(email, reminderSubject(company), body, pdf, "Rechnung-Vakt.pdf"); err != nil {
 		return fmt.Errorf("Mail konnte nicht verschickt werden: %w", err)
 	}
 
@@ -306,7 +306,7 @@ func (h *Handler) ResendKey(ctx context.Context, renewalToken, sendTo, by string
 
 	body := resendKeyMail(orgName, key, expires, h.issuer.Signature())
 
-	if err := h.issuer.Send(sendTo, "Dein Vakt-Lizenzschlüssel", body, nil, ""); err != nil {
+	if err := h.issuer.Send(sendTo, subjectResendKey, body, nil, ""); err != nil {
 		return fmt.Errorf("Mail konnte nicht verschickt werden: %w", err)
 	}
 	// Erledigt ist damit NUR die Vollschlüssel-Mail, und nur, wenn genau der Schlüssel

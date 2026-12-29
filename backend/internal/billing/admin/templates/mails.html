@@ -1,0 +1,18 @@
+{{define "content"}}
+<h1>Kunden-Mails</h1>
+<p class="lede">Alle Mails, die Kunden von vakt-billing bekommen — in jeder Variante und mit der
+  {{if .IsDefault}}<strong>Standard-Signatur</strong>{{else}}<strong>eigenen Signatur</strong>{{end}},
+  die die nächste Mail trägt. Die Texte stehen im Code; ändern lässt sich hier nur die
+  <a href="/mails/signatur">Signatur</a>.</p>
+
+<div class="notice info" role="note"><b>›</b><span>Beispielwerte — so sieht die Mail aus, nicht an wen sie ging.</span></div>
+
+{{range $i, $m := .Mails}}
+<h2 id="mail-{{$i}}">{{$m.No}}. {{$m.Title}}{{if $m.Variant}} — {{$m.Variant}}{{end}}</h2>
+<div class="card pad" data-mail="{{$m.Kind}}">
+  <p><strong>Betreff:</strong> {{$m.Subject}}</p>
+  {{if $m.Attachment}}<p class="muted hint">Anhang: {{$m.Attachment}}</p>{{end}}
+  <pre style="white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.5;margin:0">{{$m.Body}}</pre>
+</div>
+{{end}}
+{{end}}

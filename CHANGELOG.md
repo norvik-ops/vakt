@@ -17,6 +17,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   reiner Text. Lässt sich die gespeicherte Signatur nicht lesen, geht die Mail mit der
   Standard-Signatur raus — der Versand scheitert nie an der Signatur. Neue Standard-Signatur:
   „Viele Grüße / Stefan / NorvikOps / vakt.norvikops.de · hello@norvikops.de“.
+- **Billing-Panel: alle Kunden-Mails ansehen** (`/mails`, nur Betreiber von vakt-billing). Zeigt
+  die neun Mails an Kunden in allen 16 Varianten mit Betreff und vollständigem Text, so wie sie mit
+  der aktuellen Signatur rausgingen — mit Beispielwerten, nie mit echten Schlüsseln, Token oder
+  Adressen. Nur lesen; die Texte stammen aus denselben Funktionen wie der Versand.
 
 ---
 ## [0.46.25] — 2026-12-23

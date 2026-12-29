@@ -191,7 +191,7 @@ func (h *Handler) sendQueued(ctx context.Context, invoiceRowID, kind string) err
 		if err != nil {
 			return err
 		}
-		return h.issuer.Send(email, "Deine Vakt-Rechnung für den nächsten Zeitraum",
+		return h.issuer.Send(email, subjectRenewalInvoice,
 			renewalInvoiceMail(periodStart, periodEnd, h.issuer.Signature()), pdf, "Rechnung-Vakt.pdf")
 
 	case mailFirstInvoice, mailFullKey:
@@ -315,7 +315,7 @@ func (h *Handler) sendPortalLink(ctx context.Context, invoiceRowID string) {
 		return
 	}
 	body := portalLinkMail(quantity, link, h.issuer.Signature())
-	if err := h.issuer.Send(email, "Eure Vakt-Lizenzverwaltung", body, nil, ""); err != nil {
+	if err := h.issuer.Send(email, subjectPortalLink, body, nil, ""); err != nil {
 		log.Error().Err(err).Str("subscription_id", subID).Msg("billing: portal link mail failed")
 	}
 }

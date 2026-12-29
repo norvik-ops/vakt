@@ -49,12 +49,22 @@ func (i *Issuer) SetSignatureSource(src SignatureSource) {
 // Signatur scheitern (AK 5). Gelesen wird bei jedem Aufruf, damit eine im Panel
 // gespeicherte Signatur sofort für die nächste Mail gilt.
 func (i *Issuer) Signature() string {
-	if i == nil || i.signatures == nil {
+	if i == nil {
+		return DefaultSignature
+	}
+	return SignatureFrom(i.signatures)
+}
+
+// SignatureFrom ist die Regel hinter Issuer.Signature, ohne Issuer: Die Lese-Vorschau
+// im Panel (GET /mails) zeigt damit genau die Signatur, die die nächste Mail trägt —
+// mit demselben Rückfall auf DefaultSignature.
+func SignatureFrom(src SignatureSource) string {
+	if src == nil {
 		return DefaultSignature
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), signatureTimeout)
 	defer cancel()
-	sig, ok, err := i.signatures.CurrentSignature(ctx)
+	sig, ok, err := src.CurrentSignature(ctx)
 	if err != nil {
 		// Ohne Signaturtext: Der Fehler stammt aus der Quelle, die ihn bewusst nicht
 		// enthält (SignatureSource).
@@ -79,12 +89,19 @@ func Signed(text, sig string) string {
 const (
 	PreviewKey   = "BEISPIEL-SCHLUESSEL"
 	PreviewToken = "BEISPIEL-TOKEN"
+	PreviewOrg   = "Beispiel GmbH"
+	// PreviewEmail steht in keinem Mailtext; nur der Versand braucht einen Empfänger.
+	PreviewEmail      = "kunde@example.invalid"
+	PreviewPortalLink = "https://billing.example.invalid/portal/BEISPIEL-LINK"
 )
+
+// PreviewExpires ist das Beispiel-Ablaufdatum der Vorschau (31.12.2027).
+func PreviewExpires() time.Time { return time.Date(2027, 12, 31, 12, 0, 0, 0, time.UTC) }
 
 // PreviewFullKeyMail baut die Vollschlüssel-Mail (Mail 2, nach Zahlungseingang)
 // mit Beispielwerten und der übergebenen Signatur — dieselbe Funktion wie der
 // Versand, damit die Vorschau zeigt, was rausgeht.
 func PreviewFullKeyMail(sig string) (subject, body string) {
-	l := ForLicence(PreviewToken, "Beispiel GmbH", "kunde@example.invalid", "year")
-	return licenseMailSigned(l.r, PreviewKey, time.Date(2027, 12, 31, 12, 0, 0, 0, time.UTC), sig)
+	l := ForLicence(PreviewToken, PreviewOrg, PreviewEmail, "year")
+	return licenseMailSigned(l.r, PreviewKey, PreviewExpires(), sig)
 }

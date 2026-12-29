@@ -152,7 +152,7 @@ func (h *Handler) approveFree(ctx context.Context, id, company, email, product, 
 
 	body := freeKeyMail(key, entitledTo, renewalToken, h.issuer.Signature())
 
-	mailErr := h.issuer.Send(email, "Euer Vakt-Lizenzschlüssel", body, nil, "")
+	mailErr := h.issuer.Send(email, subjectFreeKey, body, nil, "")
 
 	log.Info().Str("request_id", id).Str("by", by).
 		Str("expires", entitledTo.Format("2006-01-02")).

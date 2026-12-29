@@ -61,6 +61,7 @@ func Register(e *echo.Echo, h *Handler, cfg Config) {
 	g.GET("/customers/new", h.NewCustomerForm)
 	g.GET("/customers/:id", h.Customer)
 	g.GET("/followups", h.Followups)
+	g.GET("/mails", h.MailPreview)
 	g.GET("/mails/signatur", h.SignatureEdit)
 
 	g.POST("/new", h.CreateSubscription)
