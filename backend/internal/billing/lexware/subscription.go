@@ -519,7 +519,7 @@ uns, und deine Instanz spricht nie mit uns.
 
 Viele Grüße
 Stefan
-Norvik Ops
+NorvikOps
 `, d.org, key, expiry.Format("02.01.2006"), d.token)
 
 		if err := h.issuer.Send(d.email, "Dein neuer Vakt-Lizenzschlüssel", body, nil, ""); err != nil {

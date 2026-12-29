@@ -280,7 +280,7 @@ das Abo zum Ende des laufenden Zeitraums.
 
 Viele Grüße
 Stefan
-Norvik Ops
+NorvikOps
 `, from.Format("02.01.2006"), to.Format("02.01.2006"))
 }
 
@@ -313,7 +313,7 @@ func (h *Handler) sendPortalLink(ctx context.Context, invoiceRowID string) {
 		"neuen, sagt Bescheid — dann wird der alte ungültig.\n\n" +
 		"Wichtig: Der Name der Organisation wird in den Schlüssel signiert und erscheint in\n" +
 		"der Vakt-Instanz eures Kunden. Er lässt sich nachträglich nicht ändern.\n\n" +
-		"Viele Grüße\nStefan\nNorvik Ops\n"
+		"Viele Grüße\nStefan\nNorvikOps\n"
 	if err := h.issuer.Send(email, "Eure Vakt-Lizenzverwaltung", body, nil, ""); err != nil {
 		log.Error().Err(err).Str("subscription_id", subID).Msg("billing: portal link mail failed")
 	}

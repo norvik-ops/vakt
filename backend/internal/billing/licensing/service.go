@@ -325,7 +325,7 @@ Fragen? Antworte einfach auf diese Mail.
 
 Viele Grüße
 Stefan
-Norvik Ops
+NorvikOps
 `, intro, key, key, renewal)
 
 	return subject, body

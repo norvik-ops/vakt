@@ -275,7 +275,7 @@ Fragen? Antworte einfach auf diese Mail.
 
 Viele Grüße
 Stefan
-Norvik Ops
+NorvikOps
 `, created.Format("02.01.2006"), fmtEUR(float64(cents)/100))
 
 	if err := h.issuer.Send(email, "Erinnerung: offene Rechnung für "+company, body, pdf, "Rechnung-Vakt.pdf"); err != nil {
@@ -335,7 +335,7 @@ So aktivierst du ihn:
 
 Viele Grüße
 Stefan
-Norvik Ops
+NorvikOps
 `, orgName, key, expires.Format("02.01.2006"))
 
 	if err := h.issuer.Send(sendTo, "Dein Vakt-Lizenzschlüssel", body, nil, ""); err != nil {

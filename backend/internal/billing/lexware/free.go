@@ -172,7 +172,7 @@ keine Nutzungsstatistik, nichts über eure Compliance.
 
 Viele Grüße
 Stefan
-Norvik Ops
+NorvikOps
 `, key, entitledTo.Format("02.01.2006"), renewalToken)
 
 	mailErr := h.issuer.Send(email, "Euer Vakt-Lizenzschlüssel", body, nil, "")
