@@ -385,6 +385,7 @@
       <a href="/licences"      aria-label="Lizenzen" {{if eq .Nav "licences"}}class="on" aria-current="page"{{end}}>{{icon "key-round"}}<span class="tip">Lizenzen</span></a>
       <a href="/lexware"       aria-label="Abgleich mit Lexware" {{if eq .Nav "lexware"}}class="on" aria-current="page"{{end}}>{{icon "git-compare"}}<span class="tip">Abgleich</span></a>
       <a href="/steuern"       aria-label="Steuern" {{if eq .Nav "tax"}}class="on" aria-current="page"{{end}}>{{icon "landmark"}}<span class="tip">Steuern</span></a>
+      <a href="/mails/signatur" aria-label="Signatur der Kunden-Mails" {{if eq .Nav "mails"}}class="on" aria-current="page"{{end}}>{{icon "mail"}}<span class="tip">Signatur</span></a>
       {{if .ShowLogout}}<a href="/cdn-cgi/access/logout" aria-label="Abmelden">{{icon "log-out"}}<span class="tip">Abmelden</span></a>{{end}}
     </nav>
 

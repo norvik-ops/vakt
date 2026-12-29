@@ -25,6 +25,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/matharnica/vakt/internal/billing/licensing"
+	"github.com/matharnica/vakt/internal/billing/mailtext"
 	"github.com/matharnica/vakt/internal/license"
 	shareddb "github.com/matharnica/vakt/internal/shared/db"
 	"github.com/matharnica/vakt/internal/shared/logsafe"
@@ -83,6 +84,12 @@ func (h *Handler) WithPortalLink(f func(context.Context, string) (string, error)
 }
 
 func NewHandler(db *pgxpool.Pool, c *Client, iss *licensing.Issuer, smtpCfg licensing.SMTPConfig, baseURL, notifyTo string) *Handler {
+	// Die Signatur der Kunden-Mails kommt aus dem Panel (billing_mail_texts), mit
+	// Rückfall auf den Standard aus dem Code. Hier statt in cmd/billing, weil hier
+	// Datenbank und Issuer zusammenkommen; derselbe Issuer geht auch an NewSeats.
+	if iss != nil && db != nil {
+		iss.SetSignatureSource(mailtext.NewStore(db))
+	}
 	return &Handler{db: db, client: c, issuer: iss, smtp: smtpCfg, baseURL: strings.TrimRight(baseURL, "/"), notifyTo: notifyTo}
 }
 

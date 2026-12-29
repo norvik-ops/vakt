@@ -41,6 +41,10 @@ type SMTPConfig struct {
 type Issuer struct {
 	privateKeyPEM string
 	smtp          SMTPConfig
+
+	// signatures liefert die im Panel gespeicherte Signatur (signature.go). nil =
+	// immer DefaultSignature.
+	signatures SignatureSource
 }
 
 func NewIssuer(privateKeyPEM string, smtpCfg SMTPConfig) *Issuer {
@@ -243,14 +247,20 @@ func (i *Issuer) Issue(r Request, invoicePDF []byte, invoiceName string) (string
 }
 
 func (i *Issuer) sendMail(r Request, key string, expires time.Time, pdf []byte, pdfName string) error {
-	subject, body := licenseMail(r, key, expires)
+	subject, body := licenseMailSigned(r, key, expires, i.Signature())
 	return i.Send(r.Email, subject, body, pdf, pdfName)
 }
 
-// licenseMail builds the mail. Pure on purpose: it is the only claim we make to a
-// paying customer about what he just bought, and a function that needs an SMTP
-// server to run is a function nobody tests.
+// licenseMail builds the mail with the default signature — what the content tests
+// read. The send path uses licenseMailSigned with the signature from the panel.
 func licenseMail(r Request, key string, expires time.Time) (subject, body string) {
+	return licenseMailSigned(r, key, expires, DefaultSignature)
+}
+
+// licenseMailSigned builds the mail. Pure on purpose: it is the only claim we make to
+// a paying customer about what he just bought, and a function that needs an SMTP
+// server to run is a function nobody tests.
+func licenseMailSigned(r Request, key string, expires time.Time, sig string) (subject, body string) {
 	// Zwei Mails, zwei Texte. Der Nicht-Trial-Fall ist die Mail NACH dem
 	// Zahlungseingang — sie traegt keinen Anhang mehr, weil die Rechnung schon
 	// mit der ersten Mail rausging. Ein "anbei findest du deine Rechnung" haette
@@ -322,13 +332,9 @@ Alternativ per Umgebungsvariable in der .env deiner Instanz:
   VAKT_LICENSE_KEY=%s
 %s
 Fragen? Antworte einfach auf diese Mail.
-
-Viele Grüße
-Stefan
-NorvikOps
 `, intro, key, key, renewal)
 
-	return subject, body
+	return subject, Signed(body, sig)
 }
 
 // Send delivers one mail. It is the only place that talks to SMTP.

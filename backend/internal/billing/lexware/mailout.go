@@ -192,7 +192,7 @@ func (h *Handler) sendQueued(ctx context.Context, invoiceRowID, kind string) err
 			return err
 		}
 		return h.issuer.Send(email, "Deine Vakt-Rechnung für den nächsten Zeitraum",
-			renewalInvoiceMail(periodStart, periodEnd), pdf, "Rechnung-Vakt.pdf")
+			renewalInvoiceMail(periodStart, periodEnd, h.issuer.Signature()), pdf, "Rechnung-Vakt.pdf")
 
 	case mailFirstInvoice, mailFullKey:
 		// Die Lizenz des Kunden — dieselbe Zeile, die Freigabe und settle beschreiben.
@@ -266,8 +266,8 @@ func (h *Handler) invoicePDFForMail(ctx context.Context, lexwareID string) ([]by
 
 // renewalInvoiceMail ist der Text der Folgerechnung. Rein, damit Erstversand und
 // Wiederholung denselben Text schicken.
-func renewalInvoiceMail(from, to time.Time) string {
-	return fmt.Sprintf(`Hallo,
+func renewalInvoiceMail(from, to time.Time, sig string) string {
+	return licensing.Signed(fmt.Sprintf(`Hallo,
 
 anbei die Rechnung für den nächsten Abrechnungszeitraum (%s – %s).
 
@@ -277,11 +277,20 @@ Lizenz automatisch.
 
 Du möchtest nicht verlängern? Antworte einfach auf diese Mail, dann beenden wir
 das Abo zum Ende des laufenden Zeitraums.
+`, from.Format("02.01.2006"), to.Format("02.01.2006")), sig)
+}
 
-Viele Grüße
-Stefan
-NorvikOps
-`, from.Format("02.01.2006"), to.Format("02.01.2006"))
+// portalLinkMail ist der Text der Mail mit dem Link zur MSP-Lizenzverwaltung. Rein,
+// damit der Text ohne SMTP prüfbar ist.
+func portalLinkMail(quantity int, link, sig string) string {
+	return licensing.Signed("Hallo,\n\nihr habt "+fmt.Sprint(quantity)+" Vakt-Pro-Lizenzen gekauft.\n\n"+
+		"Unter diesem Link seht ihr, wie viele Plätze noch frei sind, und stellt euch die\n"+
+		"Schlüssel für eure Kunden selbst aus — ihr müsst uns dafür nicht schreiben:\n\n"+
+		link+"\n\n"+
+		"Der Link ist euer Zugang, bitte behandelt ihn wie ein Passwort. Braucht ihr einen\n"+
+		"neuen, sagt Bescheid — dann wird der alte ungültig.\n\n"+
+		"Wichtig: Der Name der Organisation wird in den Schlüssel signiert und erscheint in\n"+
+		"der Vakt-Instanz eures Kunden. Er lässt sich nachträglich nicht ändern.\n", sig)
 }
 
 // sendPortalLink: Mehr als ein Platz heißt MSP (oder eine Gruppe mit mehreren
@@ -305,15 +314,7 @@ func (h *Handler) sendPortalLink(ctx context.Context, invoiceRowID string) {
 		log.Error().Err(err).Str("subscription_id", subID).Msg("billing: could not create portal link")
 		return
 	}
-	body := "Hallo,\n\nihr habt " + fmt.Sprint(quantity) + " Vakt-Pro-Lizenzen gekauft.\n\n" +
-		"Unter diesem Link seht ihr, wie viele Plätze noch frei sind, und stellt euch die\n" +
-		"Schlüssel für eure Kunden selbst aus — ihr müsst uns dafür nicht schreiben:\n\n" +
-		link + "\n\n" +
-		"Der Link ist euer Zugang, bitte behandelt ihn wie ein Passwort. Braucht ihr einen\n" +
-		"neuen, sagt Bescheid — dann wird der alte ungültig.\n\n" +
-		"Wichtig: Der Name der Organisation wird in den Schlüssel signiert und erscheint in\n" +
-		"der Vakt-Instanz eures Kunden. Er lässt sich nachträglich nicht ändern.\n\n" +
-		"Viele Grüße\nStefan\nNorvikOps\n"
+	body := portalLinkMail(quantity, link, h.issuer.Signature())
 	if err := h.issuer.Send(email, "Eure Vakt-Lizenzverwaltung", body, nil, ""); err != nil {
 		log.Error().Err(err).Str("subscription_id", subID).Msg("billing: portal link mail failed")
 	}

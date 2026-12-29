@@ -497,30 +497,7 @@ func (h *Handler) mailExpiringOnce(ctx context.Context) {
 			continue
 		}
 
-		body := fmt.Sprintf(`Hallo,
-
-hier ist der neue Lizenzschlüssel für %s. Der bisherige läuft demnächst aus —
-trag den neuen einfach in deiner Vakt-Instanz ein (Einstellungen → Lizenz) oder in
-die .env:
-
-  VAKT_LICENSE_KEY=%s
-
-Gültig bis %s.
-
-Das geht auch von allein: Trägst du zusätzlich
-
-  VAKT_LICENSE_TOKEN=%s
-
-ein, holt sich deine Instanz den jeweils aktuellen Schlüssel selbst und du bekommst
-diese Mail nie wieder. Übertragen wird dabei ausschließlich dieser Token — keine
-Daten aus deiner Instanz, keine Nutzungsstatistik, nichts über deine Compliance.
-Freiwillig: Ohne den Token bekommst du weiter alle paar Wochen einen Schlüssel von
-uns, und deine Instanz spricht nie mit uns.
-
-Viele Grüße
-Stefan
-NorvikOps
-`, d.org, key, expiry.Format("02.01.2006"), d.token)
+		body := expiringKeyMail(d.org, key, expiry, d.token, h.issuer.Signature())
 
 		if err := h.issuer.Send(d.email, "Dein neuer Vakt-Lizenzschlüssel", body, nil, ""); err != nil {
 			// Do NOT store the key if the mail failed: the customer does not have it, and

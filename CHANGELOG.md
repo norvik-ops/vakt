@@ -6,6 +6,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+> **Upgrade-Hinweis:** Migration 281 (läuft beim Update mit, nur neue Tabelle
+> `billing_mail_texts`; in der ISMS-Datenbank bleibt sie leer).
+
+### Hinzugefügt
+- **Billing-Panel: Signatur der Kunden-Mails im Panel ändern** (`/mails/signatur`, nur Betreiber
+  von vakt-billing). Textfeld mit Vorschau einer Beispiel-Mail, Verlauf jeder Änderung (wann, wer)
+  und „Auf Standard zurücksetzen“. Alle neun Mails an Kunden tragen die Signatur aus einer Stelle.
+  Höchstens 500 Zeichen und 8 Zeilen, keine Platzhalter, keine Steuerzeichen; die Mails bleiben
+  reiner Text. Lässt sich die gespeicherte Signatur nicht lesen, geht die Mail mit der
+  Standard-Signatur raus — der Versand scheitert nie an der Signatur. Neue Standard-Signatur:
+  „Viele Grüße / Stefan / NorvikOps / vakt.norvikops.de · hello@norvikops.de“.
+
 ---
 ## [0.46.25] — 2026-12-23
 

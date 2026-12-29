@@ -18,7 +18,7 @@ import (
 // fill it in and no page can silently render without navigation.
 type page struct {
 	Title      string
-	Nav        string // overview | customers | followups | subs | invoices | licences | lexware | tax
+	Nav        string // overview | customers | followups | subs | invoices | licences | lexware | tax | mails
 	Who        string
 	CSRF       string
 	Flash      string

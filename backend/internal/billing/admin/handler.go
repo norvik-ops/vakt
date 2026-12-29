@@ -61,6 +61,7 @@ func Register(e *echo.Echo, h *Handler, cfg Config) {
 	g.GET("/customers/new", h.NewCustomerForm)
 	g.GET("/customers/:id", h.Customer)
 	g.GET("/followups", h.Followups)
+	g.GET("/mails/signatur", h.SignatureEdit)
 
 	g.POST("/new", h.CreateSubscription)
 	g.POST("/subscriptions/:id/approve", h.ApproveSubscription)
@@ -72,6 +73,7 @@ func Register(e *echo.Echo, h *Handler, cfg Config) {
 	g.POST("/followups/:id/done", h.DoneFollowup)
 	g.POST("/followups/:id/postpone", h.PostponeFollowup)
 	g.POST("/followups/:id/delete", h.DeleteFollowup)
+	g.POST("/mails/signatur", h.SignatureSave)
 	g.POST("/customers/:id/notes/:note/delete", h.DeleteNote)
 	g.POST("/subscriptions/:id/delete", h.DeleteSubscription)
 	g.POST("/licences/:id/delete", h.DeleteLicence)

@@ -260,23 +260,7 @@ func (h *Handler) SendReminder(ctx context.Context, invoiceID, by string) error 
 		return fmt.Errorf("das Rechnungs-PDF ist gerade nicht abrufbar, bitte später erneut versuchen")
 	}
 
-	body := fmt.Sprintf(`Hallo,
-
-eine kurze Erinnerung: Die Rechnung vom %s über %s ist bei uns noch nicht als bezahlt
-eingegangen. Anbei noch einmal die Rechnung.
-
-Falls die Überweisung schon unterwegs ist, betrachte diese Mail bitte als gegenstandslos —
-Zahlungen brauchen ein paar Tage, bis sie bei uns ankommen.
-
-Dein Lizenzschlüssel läuft weiter. Er wird nur nicht verlängert, solange die Rechnung
-offen ist.
-
-Fragen? Antworte einfach auf diese Mail.
-
-Viele Grüße
-Stefan
-NorvikOps
-`, created.Format("02.01.2006"), fmtEUR(float64(cents)/100))
+	body := reminderMail(created, cents, h.issuer.Signature())
 
 	if err := h.issuer.Send(email, "Erinnerung: offene Rechnung für "+company, body, pdf, "Rechnung-Vakt.pdf"); err != nil {
 		return fmt.Errorf("Mail konnte nicht verschickt werden: %w", err)
@@ -320,23 +304,7 @@ func (h *Handler) ResendKey(ctx context.Context, renewalToken, sendTo, by string
 		sendTo = subEmail
 	}
 
-	body := fmt.Sprintf(`Hallo,
-
-hier ist der Lizenzschlüssel für %s noch einmal — es ist derselbe wie beim ersten Mal,
-es wurde nichts neu ausgestellt.
-
-  VAKT_LICENSE_KEY=%s
-
-Gültig bis %s.
-
-So aktivierst du ihn:
-  1. In deiner Vakt-Instanz auf "Einstellungen" → "Lizenz"
-  2. Schlüssel einfügen, speichern — fertig.
-
-Viele Grüße
-Stefan
-NorvikOps
-`, orgName, key, expires.Format("02.01.2006"))
+	body := resendKeyMail(orgName, key, expires, h.issuer.Signature())
 
 	if err := h.issuer.Send(sendTo, "Dein Vakt-Lizenzschlüssel", body, nil, ""); err != nil {
 		return fmt.Errorf("Mail konnte nicht verschickt werden: %w", err)

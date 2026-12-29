@@ -1,0 +1,54 @@
+{{define "content"}}
+<h1>Signatur der Kunden-Mails</h1>
+<p class="lede">Steht unter allen neun Mails an Kunden — Rechnung, Schlüssel, Erinnerung, Portal-Link.
+  {{if .IsDefault}}Zurzeit gilt der <strong>Standard</strong>.{{else}}Zurzeit gilt ein <strong>eigener Text</strong>.{{end}}</p>
+
+{{if .Flash}}<div class="notice info" role="status" aria-live="polite"><b>›</b><span>{{.Flash}}</span></div>{{end}}
+{{if .Error}}<div class="notice warn" role="alert"><b>⚠</b><span>{{.Error}} Nichts gespeichert.</span></div>{{end}}
+{{if and .Draft (not .Error)}}<div class="notice info" role="status"><b>›</b><span>Vorschau eines Entwurfs — noch nicht gespeichert.</span></div>{{end}}
+
+<div class="card">
+  <form method="post" action="/mails/signatur" class="pad">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label class="lbl" for="signature">Signatur</label>
+    <textarea id="signature" name="signature" rows="{{.MaxLines}}" required
+              aria-describedby="signature-hint">{{.Text}}</textarea>
+    <p id="signature-hint" class="muted hint">Höchstens {{.MaxRunes}} Zeichen und {{.MaxLines}} Zeilen. Nur Text —
+      keine Platzhalter, keine Steuerzeichen. Die Mails sind reiner Text, HTML wird wörtlich angezeigt.</p>
+    <button type="submit" name="action" value="preview" class="ghost sm">{{icon "eye"}} Vorschau</button>
+    <button type="submit" name="action" value="save" class="sm">{{icon "check"}} Speichern</button>
+  </form>
+</div>
+
+<h2>Vorschau</h2>
+<div class="card pad">
+  <p class="muted hint">Beispiel: Schlüssel-Mail nach Zahlungseingang, mit Beispielwerten.</p>
+  <p><strong>Betreff:</strong> {{.PreviewSubject}}</p>
+  <pre style="white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.5;margin:0">{{.PreviewBody}}</pre>
+</div>
+
+{{if not .IsDefault}}
+<h2>Auf Standard zurücksetzen</h2>
+<div class="card pad">
+  <form method="post" action="/mails/signatur">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="action" value="reset">
+    <label class="confirm"><input type="checkbox" name="confirm" value="ja" required>
+      Ja, wieder die Standard-Signatur verwenden. Der eigene Text bleibt im Verlauf.</label>
+    <button type="submit" class="sm">{{icon "history"}} Auf Standard zurücksetzen</button>
+  </form>
+</div>
+{{end}}
+
+<h2>Verlauf</h2>
+<div class="card">
+  {{if .History}}
+  <table>
+    <thead><tr><th>Zeitpunkt</th><th>Änderung</th><th>Von</th></tr></thead>
+    <tbody>
+    {{range .History}}<tr><td>{{.When}}</td><td>{{.Label}}</td><td>{{.By}}</td></tr>{{end}}
+    </tbody>
+  </table>
+  {{else}}<div class="empty">Noch keine Änderung — es gilt der Standard.</div>{{end}}
+</div>
+{{end}}

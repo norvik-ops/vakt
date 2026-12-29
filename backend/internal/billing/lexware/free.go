@@ -150,30 +150,7 @@ func (h *Handler) approveFree(ctx context.Context, id, company, email, product, 
 		return ApproveResult{Free: true, Company: company, Message: "FEHLER: Freilizenz konnte nicht verbucht werden.\n\n" + err.Error()}
 	}
 
-	body := fmt.Sprintf(`Hallo,
-
-hier ist euer Lizenzschlüssel für Vakt Pro — kostenlos, es kommt keine Rechnung.
-
-  VAKT_LICENSE_KEY=%s
-
-Gültig bis %s.
-
-So aktiviert ihr ihn:
-  1. In eurer Vakt-Instanz auf "Einstellungen" → "Lizenz"
-  2. Schlüssel einfügen, speichern — fertig.
-
-Damit er sich von allein verlängert, könnt ihr zusätzlich
-
-  VAKT_LICENSE_TOKEN=%s
-
-eintragen. Dann holt sich eure Instanz den jeweils aktuellen Schlüssel selbst.
-Übertragen wird dabei ausschließlich dieser Token — keine Daten aus eurer Instanz,
-keine Nutzungsstatistik, nichts über eure Compliance.
-
-Viele Grüße
-Stefan
-NorvikOps
-`, key, entitledTo.Format("02.01.2006"), renewalToken)
+	body := freeKeyMail(key, entitledTo, renewalToken, h.issuer.Signature())
 
 	mailErr := h.issuer.Send(email, "Euer Vakt-Lizenzschlüssel", body, nil, "")
 

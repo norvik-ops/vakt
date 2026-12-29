@@ -64,7 +64,7 @@ func NewRenderer() (*Renderer, error) {
 	// NICHT — sie waere vorhanden, eingebettet und trotzdem nicht aufrufbar
 	// ("no such page"). Wer hier eine Seite ergaenzt, ergaenzt sie auch in
 	// TestEveryPageRenders; genau der Test hat das Fehlen von tax.html gefangen.
-	for _, page := range []string{"dashboard.html", "subscriptions.html", "invoices.html", "licences.html", "lexware.html", "subscription.html", "new.html", "tax.html", "customers.html", "customer.html", "customer_new.html", "followups.html"} {
+	for _, page := range []string{"dashboard.html", "subscriptions.html", "invoices.html", "licences.html", "lexware.html", "subscription.html", "new.html", "tax.html", "customers.html", "customer.html", "customer_new.html", "followups.html", "signature.html"} {
 		t, err := template.New(page).Funcs(funcs).ParseFS(files, "templates/layout.html", "templates/"+page)
 		if err != nil {
 			return nil, fmt.Errorf("billing admin: parse %s: %w", page, err)

@@ -297,6 +297,7 @@ func samplePages() map[string]any {
 		"customer_new.html": newCustomerData{page: page{CSRF: "tok"}, MaxNote: maxNoteLen,
 			Err: "Die Firma fehlt.", Form: newCustomer{Email: "eva@mueller.example"}},
 		"followups.html": followupsData{page: page{CSRF: "tok"}, Open: []followupRow{sampleFollowup()}, Due: 1},
+		"signature.html": sampleSignaturePage(),
 	}
 }
 
