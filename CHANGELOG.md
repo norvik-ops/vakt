@@ -6,8 +6,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+---
+## [0.46.26] — 2026-12-30
+
 > **Upgrade-Hinweis:** Migration 281 (läuft beim Update mit, nur neue Tabelle
-> `billing_mail_texts`; in der ISMS-Datenbank bleibt sie leer).
+> `billing_mail_texts`; in der ISMS-Datenbank bleibt sie leer). Betrifft nur den Billing-Dienst
+> von NorvikOps; für Betreiber einer Vakt-Instanz ändert sich außer dem Schema-Stand nichts,
+> keine Schritte nötig.
 
 ### Hinzugefügt
 - **Billing-Panel: Signatur der Kunden-Mails im Panel ändern** (`/mails/signatur`, nur Betreiber
@@ -21,6 +26,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   die neun Mails an Kunden in allen 16 Varianten mit Betreff und vollständigem Text, so wie sie mit
   der aktuellen Signatur rausgingen — mit Beispielwerten, nie mit echten Schlüsseln, Token oder
   Adressen. Nur lesen; die Texte stammen aus denselben Funktionen wie der Versand.
+
+### Behoben
+- **Billing: Signatur der Kunden-Mails schreibt „NorvikOps“ zusammen** statt „Norvik Ops“, in
+  allen Mails an Kunden (Rechnung, Lizenzschlüssel, Freilizenz, Verlängerung). Ein Test schlägt an,
+  wenn die getrennte Schreibweise wieder in einen Mailtext gerät.
 
 ---
 ## [0.46.25] — 2026-12-23

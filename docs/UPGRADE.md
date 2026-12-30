@@ -514,6 +514,12 @@ Keine Handlung nötig. Eine abgelaufene Pro-Lizenz wirkt jetzt ab dem Ablaufzeit
 nach dem nächsten Neustart: Pro-Daten bleiben lesbar, Schreiben antwortet `402`, SSO ist gesperrt.
 Ein erneuerter Schlüssel hebt die Sperre auf.
 
+### Von v0.46.25 auf v0.46.26
+
+Keine Schritte nötig. Migration **281** läuft beim Update mit (`./scripts/update.sh` wie immer) und
+legt nur die Tabelle `billing_mail_texts` für den Billing-Dienst von NorvikOps an; in einer
+Vakt-Instanz bleibt sie leer. Alle Änderungen dieses Releases betreffen nur diesen Billing-Dienst.
+
 ### MFA wird zum echten zweiten Faktor (ab v0.42.35)
 
 Bis v0.42.34 war MFA **enrollment-only**: ein korrektes Passwort stellte sofort
